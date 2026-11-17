@@ -1,8 +1,79 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* render: backend-neutral draw list, palettes, glyphs, cached unit views, GLES2 and software composition. */
+/* render (L0-3): scene API host + backend dispatch. AUTO tries GLES2 first
+ * (GPU targets) and falls back to the software rasterizer — never the other
+ * way round (software is not the default on GPU-equipped targets). */
 #include "render/render.h"
+
+#include <stdlib.h>
+
+#include "core/log.h"
+#include "render/backend.h"
 
 const char *smac_render_component(void)
 {
   return "render";
+}
+
+struct smac_renderer {
+  const struct smac_backend_ops *ops;
+  void *state;
+};
+
+struct smac_renderer *smac_renderer_create(enum smac_render_path path,
+                                           void *sdl_window, unsigned w,
+                                           unsigned h, int vsync)
+{
+  struct smac_renderer *r = calloc(1, sizeof *r);
+  if (!r)
+    return NULL;
+
+  if (path == SMAC_RENDER_GLES2 || path == SMAC_RENDER_AUTO) {
+    r->state = smac_gles2_create(sdl_window, w, h, vsync);
+    if (r->state) {
+      r->ops = &smac_gles2_ops;
+    } else if (path == SMAC_RENDER_GLES2) {
+      free(r);
+      return NULL;
+    }
+  }
+  if (!r->ops) { /* SOFT, or AUTO after a GLES2 miss */
+    r->state = smac_soft_create(sdl_window, w, h, vsync);
+    if (!r->state) {
+      free(r);
+      return NULL;
+    }
+    r->ops = &smac_soft_ops;
+    if (path == SMAC_RENDER_AUTO)
+      smac_log(SMAC_LOG_WARN, "render",
+               "auto: falling back to software rasterizer");
+  }
+  return r;
+}
+
+void smac_renderer_destroy(struct smac_renderer *r)
+{
+  if (!r)
+    return;
+  r->ops->destroy(r->state);
+  free(r);
+}
+
+int smac_renderer_draw(struct smac_renderer *r, const struct smac_scene *s)
+{
+  return r->ops->draw(r->state, s);
+}
+
+int smac_renderer_readback(struct smac_renderer *r, uint32_t *px, size_t n)
+{
+  return r->ops->readback(r->state, px, n);
+}
+
+int smac_renderer_present(struct smac_renderer *r)
+{
+  return r->ops->present(r->state);
+}
+
+const char *smac_renderer_name(const struct smac_renderer *r)
+{
+  return r->ops->name;
 }

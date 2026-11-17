@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# ctest harness (L0-1/L0-2). Plain C11 tests, no framework: the CHECK macro
+# ctest harness (L0-1/L0-2/L0-3). Plain C11 tests, no framework: the CHECK macro
 # returns nonzero on first failure (NDEBUG-safe, unlike assert()).
 add_executable(test_components test_components.c)
 target_include_directories(test_components PRIVATE ${CMAKE_SOURCE_DIR}/src)
@@ -20,6 +20,57 @@ set_tests_properties(platform PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy")
 # dummy driver and exits cleanly after --ticks.
 add_test(NAME platform_ticks COMMAND $<TARGET_FILE:smacport> --ticks 7 --headless)
 set_tests_properties(platform_ticks PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy")
+
+# L0-3 gate (MASTER-PLAN §8): the deterministic test-pattern scene renders
+# via BOTH present paths (GLES2 + software rasterizer) at 640x480 and
+# 800x600, bit-exact (probes + full-frame cross-path compare). Part 1 runs
+# the pure software rasterizer with no SDL video; part 2 drives both
+# backends through SDL — the offscreen video driver gives the opengles2
+# path a real EGL context headless (llvmpipe), dummy has none (AUTO->soft).
+add_executable(test_render test_render.c)
+target_include_directories(test_render PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(test_render PRIVATE smac_render smac_core PkgConfig::SDL2)
+add_test(NAME render COMMAND test_render)
+# ASAN_OPTIONS=detect_leaks=0: bringing up EGL/llvmpipe (offscreen GLES2)
+# leaves one-time Mesa driver allocations past SDL_Quit — LSan sees only
+# those (<unknown module>, no engine frames). ASan memory-bug checks stay on.
+set_tests_properties(render PROPERTIES
+  ENVIRONMENT "SDL_VIDEODRIVER=offscreen;SDL_AUDIODRIVER=dummy;ASAN_OPTIONS=detect_leaks=0")
+
+# End-to-end: the real binary creates the GLES2 backend on an offscreen EGL
+# window (--render parsing, platform window handoff, clean teardown).
+add_test(NAME render_e2e_gles2
+  COMMAND $<TARGET_FILE:smacport> --ticks 2 --render gles2)
+set_tests_properties(render_e2e_gles2 PROPERTIES
+  ENVIRONMENT "SDL_VIDEODRIVER=offscreen;SDL_AUDIODRIVER=dummy;ASAN_OPTIONS=detect_leaks=0")
+
+# L0-4: seat registry (active-player authority, handover epoch, hotplug slot
+# recycling), data-driven bindings, pure touch recognizer and the SDL adapter.
+# Events are synthesized in-process on the dummy driver — no hardware needed.
+add_executable(test_input test_input.c)
+target_include_directories(test_input PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(test_input PRIVATE smac_input smac_core PkgConfig::SDL2 m)
+add_test(NAME input COMMAND test_input)
+set_tests_properties(input PROPERTIES
+  ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy")
+
+# L0-5 gate (MASTER-PLAN §5, AGENTS.md rule 6, family D-009): canonical
+# FNV-1a/64 field hashes (published vectors), seedable combat RNG stream and
+# the same scripted input sequence through the REAL input layer hashing
+# bit-identical across runs — any input/seed/tick/handover change diverges.
+add_executable(test_replay test_replay.c)
+target_include_directories(test_replay PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(test_replay PRIVATE smac_core smac_input PkgConfig::SDL2)
+add_test(NAME replay COMMAND test_replay)
+set_tests_properties(replay PROPERTIES
+  ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy")
+
+# L0-5 engine level: --replay N drives the fixed synthetic script (inputs +
+# hotseat handover + seeded combat rolls) through the real binary N times;
+# every pass must yield the identical digest (exit 0) — headless by design.
+add_test(NAME replay_e2e COMMAND $<TARGET_FILE:smacport> --replay 8)
+set_tests_properties(replay_e2e PROPERTIES
+  ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy")
 
 # Family rule (AGENTS.md rule 4): C11 only — no C++ sources under src/ or tests/.
 add_test(NAME no_cxx

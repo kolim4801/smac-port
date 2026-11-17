@@ -31,8 +31,16 @@ endforeach()
 
 # Dependency boundaries per MASTER-PLAN.md §3. L0-2: core gains the diagnostics
 # sink (log.c), platform gains the settings reader + fixed-tick accumulator.
-target_sources(smac_core PRIVATE src/core/version.c src/core/log.c)
+# L0-5: core gains the canonical FNV-1a/64 replay hash + seedable combat RNG.
+target_sources(smac_core PRIVATE src/core/version.c src/core/log.c
+  src/core/replay.c src/core/rng.c)
 target_sources(smac_platform PRIVATE src/platform/settings.c src/platform/tickloop.c)
+# L0-3: render gains the deterministic scene builder + both present backends.
+target_sources(smac_render PRIVATE src/render/scene.c src/render/gles2.c src/render/soft.c)
+# L0-4: input gains the seat registry, data-driven bindings, pure touch
+# recognizer and the SDL2 event adapter (input.c keeps the module identity).
+target_sources(smac_input PRIVATE src/input/seats.c src/input/bindings.c
+  src/input/touch.c src/input/sdl.c)
 target_link_libraries(smac_platform PUBLIC PkgConfig::SDL2 smac_core)
 target_link_libraries(smac_render PUBLIC smac_fmt smac_vfs m
   PRIVATE PkgConfig::SDL2 smac_core)
@@ -40,7 +48,7 @@ target_link_libraries(smac_fmt PUBLIC m)
 target_link_libraries(smac_rules PUBLIC smac_fmt m)
 target_link_libraries(smac_sim PUBLIC smac_rules smac_fmt smac_vfs smac_input m)
 target_link_libraries(smac_ui PUBLIC smac_sim smac_render m)
-target_link_libraries(smac_input PRIVATE PkgConfig::SDL2 smac_core)
+target_link_libraries(smac_input PRIVATE PkgConfig::SDL2 smac_core m)
 target_link_libraries(smac_vfs PUBLIC smac_core)
 target_link_libraries(smac_audio PUBLIC m)
 

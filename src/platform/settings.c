@@ -129,6 +129,15 @@ static void apply(smac_settings *s, const char *sec, const char *key, const char
       memcpy(s->language, val, n);
       s->language[n] = '\0';
     }
+  } else if (eq_ci(sec, "input")) {
+    if (eq_ci(key, "bindings")) {
+      /* data-driven pad/key binding file (L0-4); empty keeps the defaults */
+      size_t n = strlen(val);
+      if (n >= sizeof(s->input_bindings))
+        n = sizeof(s->input_bindings) - 1;
+      memcpy(s->input_bindings, val, n);
+      s->input_bindings[n] = '\0';
+    }
   }
   /* unknown sections ignored: forward compatibility */
 }

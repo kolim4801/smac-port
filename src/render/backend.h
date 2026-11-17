@@ -1,0 +1,28 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* render internal: backend vtable shared by gles2.c and soft.c. Not installed,
+ * not part of the public scene API. */
+#ifndef SMAC_RENDER_BACKEND_H
+#define SMAC_RENDER_BACKEND_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "render/render.h"
+
+struct smac_backend_ops {
+  const char *name;
+  int (*draw)(void *state, const struct smac_scene *s);
+  int (*readback)(void *state, uint32_t *px, size_t n);
+  int (*present)(void *state);
+  void (*destroy)(void *state);
+};
+
+/* Both return NULL on failure (reason logged). soft_create tolerates
+ * sdl_window == NULL (headless/CI mode: rasterize + readback only). */
+void *smac_gles2_create(void *sdl_window, unsigned w, unsigned h, int vsync);
+void *smac_soft_create(void *sdl_window, unsigned w, unsigned h, int vsync);
+
+extern const struct smac_backend_ops smac_gles2_ops;
+extern const struct smac_backend_ops smac_soft_ops;
+
+#endif

@@ -24,6 +24,7 @@ typedef struct {
   uint32_t max_catchup; /* [game] max_catchup, clamp 1..60,     default 5     */
   int32_t audio_volume; /* [audio] volume,    clamp 0..100,     default 100   */
   char language[32];    /* [ui] language string,                default "en"  */
+  char input_bindings[256]; /* [input] bindings file,           default ""    */
 } smac_settings;
 
 void smac_settings_defaults(smac_settings *s);
@@ -50,16 +51,22 @@ uint32_t smac_tickloop_advance(smac_tickloop *tl, double frame_dt);
 /* Render interpolation factor in [0, 1). */
 double smac_tickloop_alpha(const smac_tickloop *tl);
 
-/* ---- SDL2 window + main loop (platform.c) --------------------------------- */
+/* ---- SDL2 window + main loop (platform.c) ---------------------------------
+ * L0-3 splits the window lifecycle out of the loop runner: the render module
+ * owns presenting (scene -> GLES2/soft backend), platform owns the window
+ * and paces the loop that drives the on_render callback. */
 typedef enum {
-  SMAC_PACE_REALTIME, /* wall-clock frames, vsync-paced (interactive)            */
-  SMAC_PACE_INSTANT,  /* one tick per frame; no renderer output or vsync waiting */
+  SMAC_PACE_REALTIME, /* wall-clock frames; on_render every frame             */
+  SMAC_PACE_INSTANT,  /* one tick per frame; no renderer output, no vsync wait */
 } smac_pacing;
 
 typedef struct {
   const smac_settings *settings;
   uint32_t max_ticks; /* 0 = run until window quit */
   smac_pacing pacing;
+  /* Every polled SDL event is forwarded here before platform handling
+   * (const SDL_Event* kept opaque — L0-4 input adapter hooks in here). */
+  void (*on_event)(void *user, const void *sdl_event);
   void (*on_tick)(void *user, uint32_t tick_index);
   void (*on_render)(void *user, double alpha);
   void *user;
@@ -68,10 +75,26 @@ typedef struct {
 /* Seconds since first call (SDL performance counter). */
 double smac_platform_now_s(void);
 
-/* Boot SDL2 + window + renderer (accelerated -> vsync-off -> software
- * fallback), run the fixed-tick loop. Returns 0 on success (*ticks_run gets
- * the number of executed ticks) or -1 on init failure (*ticks_run = 0).
- * SMAC_PACE_INSTANT skips all renderer output: no vsync request, no present. */
+/* Boot SDL2 video and open the window described by the settings (re-openable:
+ * closes any previous window first). 0 = ok, -1 on init/window failure. */
+int smac_platform_open_window(const smac_settings *st);
+
+/* The live SDL_Window as an opaque void* (this header stays SDL-free);
+ * NULL when no window is open. */
+void *smac_platform_window(void);
+
+void smac_platform_close_window(void);
+
+/* Close the window and shut SDL video down (safe when never booted). */
+void smac_platform_shutdown(void);
+
+/* Fixed-tick loop over the open window (open_window must have run first).
+ * Drawing and presenting are the on_render callback's job — platform only
+ * paces: the settings' vsync flag reaches the present path via
+ * smac_renderer_create; without backend vsync the loop delays towards the
+ * next tick budget so it never spins unthrottled. Returns 0 on success (*ticks_run
+ * gets the number of executed ticks) or -1 on bad cfg / missing window.
+ * SMAC_PACE_INSTANT skips on_render entirely (deterministic smoke passes). */
 int smac_platform_run(const smac_platform_cfg *cfg, uint32_t *ticks_run);
 
 #endif

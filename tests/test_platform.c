@@ -251,6 +251,8 @@ static void test_platform_run_headless(void)
   hl_alpha_max = 0.0;
 
   ran = 999;
+  CHECK(smac_platform_open_window(&s) == 0);
+  CHECK(smac_platform_window() != NULL);
   CHECK(smac_platform_run(&cfg, &ran) == 0);
   CHECK(ran == 5);
   CHECK(hl_tick_count == 5);
@@ -260,6 +262,9 @@ static void test_platform_run_headless(void)
   CHECK(hl_render_count == 0);
 
   /* a second boot/teardown cycle must work (SDL_Init/Quit is repeatable) */
+  smac_platform_shutdown();
+  CHECK(smac_platform_window() == NULL);
+  CHECK(smac_platform_open_window(&s) == 0);
   cfg.max_ticks = 1;
   hl_tick_count = 0;
   ran = 999;
@@ -289,6 +294,9 @@ static void test_platform_run_headless(void)
     CHECK(dur >= 5.0 * dt); /* paced, not instantaneous */
     CHECK(dur < 3.0);       /* and not starved by lost frame time */
   }
+
+  smac_platform_shutdown();
+  CHECK(smac_platform_window() == NULL);
 }
 
 int main(void)

@@ -1,15 +1,66 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* smacport entry point. L0-2: settings INI + SDL2 window + fixed-tick loop;
- * --ticks N runs a deterministic, display-free smoke pass (SDL dummy driver). */
+/* smacport entry point. L0-3: settings INI + SDL2 window + fixed-tick loop
+ * presenting the test-pattern scene over the selected render path (AUTO =
+ * GLES2 with software fallback; the headless dummy driver lands on soft).
+ * --ticks N stays the deterministic, present-free smoke pass. L0-5 adds the
+ * --replay N determinism gate: a fixed synthetic script (inputs + hotseat
+ * handover + seeded combat rolls) hashed per turn over canonical field
+ * bytes must yield the identical FNV-1a/64 digest in every pass. */
 #define _POSIX_C_SOURCE 200809L
 #include "core/core.h"
 #include "core/log.h"
+#include "core/replay.h"
+#include "core/rng.h"
+#include "input/input.h"
 #include "platform/platform.h"
+#include "render/render.h"
 
+#include <SDL2/SDL.h>
 #include <errno.h>
+#include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+struct app {
+  struct smac_renderer *ren;
+  struct smac_scene scene;
+  struct smac_input *input;
+  uint32_t input_events;
+};
+
+static void on_event(void *user, const void *sdl_event)
+{
+  struct app *a = user;
+
+  smac_input_handle_sdl(a->input, sdl_event);
+}
+
+static void on_tick(void *user, uint32_t index)
+{
+  struct app *a = user;
+  smac_input_event ev;
+
+  (void)index;
+  /* time-driven input (touch long-press) + drain the command stream */
+  smac_input_poll(a->input);
+  while (smac_input_next(a->input, &ev)) {
+    a->input_events++;
+    smac_log(SMAC_LOG_TRACE, "input", "tick %u: %s (device %d, player %u)",
+             (unsigned)index, smac_command_name(ev.cmd), ev.device,
+             ev.player);
+  }
+}
+
+static void on_render(void *user, double alpha)
+{
+  struct app *a = user;
+
+  (void)alpha;
+  if (smac_renderer_draw(a->ren, &a->scene) != 0 ||
+      smac_renderer_present(a->ren) != 0)
+    smac_log(SMAC_LOG_WARN, "render", "frame dropped (draw/present)");
+}
 
 static void print_banner(void)
 {
@@ -27,6 +78,9 @@ static void usage(FILE *out)
           "  -v, --version      print version and exit\n"
           "  -h, --help         this help\n"
           "  --ticks N          run N fixed ticks, then exit (0 = until window quit)\n"
+          "  --replay N         run N headless replay passes; same scripted inputs\n"
+          "                     must yield the identical digest, then exit\n"
+          "  --render PATH      auto|gles2|soft present path (default: auto)\n"
           "  --settings PATH    settings INI (default: ./smacport.ini if present)\n"
           "  --log-level L      trace|debug|info|warn|error (default: info; env SMAC_LOG)\n"
           "  --headless         force the SDL dummy video driver (no display needed)\n");
@@ -49,16 +103,155 @@ static int parse_u32(const char *s, uint32_t *out)
   return 1;
 }
 
+/* ---- L0-5 determinism gate (MASTER-PLAN §5, family swat3-port D-009) -----
+ * One pass = the fixed synthetic script below through the REAL input layer
+ * (SDL events -> seat-authority gate -> command queue), a hotseat handover
+ * bracket (player 2 adopts the mouse seat at turn 32, back to neutral at
+ * 48) and seeded combat rolls, hashed per turn over canonical field bytes.
+ * N independent passes must produce the identical FNV-1a/64 digest. Fingers
+ * never stay down across a turn, so the wall-clock driven long-press path
+ * can never fire — the digest is a pure function of seed + ordered inputs. */
+#define REPLAY_TURNS 96u
+#define REPLAY_SEED 0x534d4143ull /* "SMAC" */
+
+static void rp_mouse(struct smac_input *in, int32_t x, int32_t y)
+{
+  SDL_Event e;
+
+  SDL_zero(e);
+  e.type = SDL_MOUSEMOTION;
+  e.motion.x = x; /* the adapter tracks absolute positions, not xrel/yrel */
+  e.motion.y = y;
+  smac_input_handle_sdl(in, &e);
+}
+
+static void rp_key(struct smac_input *in, SDL_Scancode sc)
+{
+  SDL_Event e;
+
+  SDL_zero(e);
+  e.type = SDL_KEYDOWN;
+  e.key.keysym.scancode = sc;
+  smac_input_handle_sdl(in, &e);
+  e.type = SDL_KEYUP;
+  smac_input_handle_sdl(in, &e);
+}
+
+static void rp_touch(struct smac_input *in, float nx, float ny, uint32_t t0)
+{
+  SDL_Event e;
+
+  SDL_zero(e);
+  e.type = SDL_FINGERDOWN;
+  e.tfinger.fingerId = 0;
+  e.tfinger.x = nx;
+  e.tfinger.y = ny;
+  e.tfinger.timestamp = t0;
+  smac_input_handle_sdl(in, &e);
+  e.type = SDL_FINGERUP;
+  e.tfinger.timestamp = t0 + 80; /* quick tap: SELECT, not long-press */
+  smac_input_handle_sdl(in, &e);
+}
+
+static uint64_t replay_pass(void)
+{
+  struct smac_input *in = smac_input_create(800, 600);
+  struct smac_replay rp;
+  smac_rng combat;
+  smac_input_event evs[SMAC_INPUT_QUEUE_CAP];
+  uint64_t digest = 0;
+
+  if (in == NULL)
+    return 0;
+  smac_rng_seed(&combat, REPLAY_SEED);
+  smac_replay_init(&rp);
+  for (uint32_t t = 0; t < REPLAY_TURNS; t++) {
+    smac_input_event ev;
+    uint32_t n = 0;
+
+    rp_mouse(in, 320 + (int32_t)(t * 7 % 23) - 11,
+             240 + (int32_t)(t * 13 % 19) - 9);
+    if (t % 4 == 0)
+      rp_key(in, (t % 8 == 0) ? SDL_SCANCODE_M : SDL_SCANCODE_RIGHT);
+    if (t % 16 == 8)
+      rp_touch(in, 0.2f + 0.01f * (float)(t % 16),
+               0.6f - 0.01f * (float)(t % 16), t * 100 + 10);
+
+    /* hotseat handover bracket (AGENTS.md rule 3): only player 2's mouse
+     * seat passes between turns 32..47 — the touch seat's commands are
+     * dropped by the authority gate, and that filtering is replay state */
+    if (t == 32) {
+      smac_seats *seats = smac_input_seats(in);
+      int mouse = smac_seats_find(seats, SMAC_SEAT_MOUSE_INSTANCE);
+
+      smac_seats_adopt(seats, mouse, 2);
+      smac_seats_set_active(seats, 2);
+    }
+    if (t == 48)
+      smac_seats_set_active(smac_input_seats(in), 0);
+
+    smac_input_poll(in);
+    while (smac_input_next(in, &ev) && n < SMAC_INPUT_QUEUE_CAP)
+      evs[n++] = ev;
+
+    smac_replay_mix_turn(&rp, t, smac_input_seats(in)->active_player,
+                         smac_input_seats(in)->epoch, n);
+    for (uint32_t i = 0; i < n; i++)
+      smac_replay_mix_event(&rp, (uint32_t)evs[i].cmd, evs[i].device,
+                            evs[i].player, evs[i].x, evs[i].y, evs[i].dx,
+                            evs[i].dy, evs[i].zoom);
+    if (t % 8 == 7) { /* scripted skirmish: two rand-0..10 combat rolls */
+      smac_replay_mix_u32(&rp, 'a', smac_rng_below(&combat, 11));
+      smac_replay_mix_u32(&rp, 'e', smac_rng_below(&combat, 11));
+    }
+    smac_replay_mix_rng(&rp, &combat);
+  }
+  digest = smac_replay_digest(&rp);
+  smac_input_destroy(in);
+  return digest;
+}
+
+static int run_replay_gate(uint32_t passes)
+{
+  uint64_t ref = replay_pass();
+
+  if (ref == 0) {
+    smac_log(SMAC_LOG_ERROR, "replay", "input layer init failed");
+    return 1;
+  }
+  for (uint32_t p = 1; p < passes; p++) {
+    uint64_t d = replay_pass();
+
+    if (d != ref) {
+      printf("replay=%u digest=%016" PRIx64 " MISMATCH at pass %u\n",
+             passes, ref, p + 1);
+      smac_log(SMAC_LOG_ERROR, "replay",
+               "pass %u diverged — determinism broken", p + 1);
+      return 1;
+    }
+  }
+  printf("replay=%u digest=%016" PRIx64 " ok\n", passes, ref);
+  smac_log(SMAC_LOG_INFO, "replay",
+           "%u passes, identical digest %016" PRIx64, passes, ref);
+  return 0;
+}
+
 int main(int argc, char **argv)
 {
   uint32_t ticks = 0;
+  uint32_t replay_passes = 0;
   const char *settings_path = "smacport.ini";
   smac_log_level lvl = SMAC_LOG_INFO;
+  enum smac_render_path path = SMAC_RENDER_AUTO;
   int headless = 0;
   int have_log_level = 0;
   smac_settings s;
   smac_platform_cfg cfg;
+  struct app a;
   uint32_t ran = 0;
+  int rc = 0;
+
+  memset(&a, 0, sizeof a); /* callbacks read input_events before first tick */
 
   for (int i = 1; i < argc; i++) {
     if (strcmp(argv[i], "--version") == 0 || strcmp(argv[i], "-v") == 0) {
@@ -81,6 +274,30 @@ int main(int argc, char **argv)
     if (strcmp(argv[i], "--ticks") == 0) {
       if (!parse_u32(argv[++i], &ticks)) {
         fprintf(stderr, "smacport: invalid tick count: %s\n", argv[i]);
+        return 2;
+      }
+      continue;
+    }
+    if (strcmp(argv[i], "--replay") == 0) {
+      if (!parse_u32(argv[++i], &replay_passes) || replay_passes == 0) {
+        fprintf(stderr, "smacport: invalid replay pass count: %s\n", argv[i]);
+        return 2;
+      }
+      continue;
+    }
+    if (strcmp(argv[i], "--render") == 0) {
+      /* value-fetch guarded by the shared i+1 check above; NULL-safe
+       * anyway so a future reorder can never strcmp(NULL) */
+      const char *v = argv[++i];
+      if (v != NULL && strcmp(v, "auto") == 0)
+        path = SMAC_RENDER_AUTO;
+      else if (v != NULL && strcmp(v, "gles2") == 0)
+        path = SMAC_RENDER_GLES2;
+      else if (v != NULL && strcmp(v, "soft") == 0)
+        path = SMAC_RENDER_SOFT;
+      else {
+        fprintf(stderr, "smacport: invalid --render value: %s\n",
+                v != NULL ? v : "(missing)");
         return 2;
       }
       continue;
@@ -121,13 +338,59 @@ int main(int argc, char **argv)
 
   print_banner();
 
+  /* L0-5: the determinism gate is headless and present-free — it runs (and
+   * exits) before any window/video bring-up. */
+  if (replay_passes > 0)
+    return run_replay_gate(replay_passes);
+
+  if (smac_platform_open_window(&s) != 0) {
+    smac_platform_shutdown(); /* guarded — releases anything half-booted */
+    return 1;
+  }
+
+  a.ren = smac_renderer_create(path, smac_platform_window(),
+                               (unsigned)s.window_w, (unsigned)s.window_h,
+                               s.vsync);
+  if (a.ren == NULL) {
+    smac_log(SMAC_LOG_ERROR, "render", "backend init failed (%dx%d)",
+             (int)s.window_w, (int)s.window_h);
+    smac_platform_shutdown();
+    return 1;
+  }
+  smac_scene_test_pattern(&a.scene, (unsigned)s.window_w,
+                          (unsigned)s.window_h);
+  smac_log(SMAC_LOG_INFO, "render", "backend %s @ %ux%u, test pattern",
+           smac_renderer_name(a.ren), a.scene.w, a.scene.h);
+
+  a.input = smac_input_create((unsigned)s.window_w, (unsigned)s.window_h);
+  if (a.input == NULL) {
+    smac_log(SMAC_LOG_ERROR, "input", "input layer init failed");
+    smac_renderer_destroy(a.ren);
+    smac_platform_shutdown();
+    return 1;
+  }
+  if (s.input_bindings[0] != '\0' &&
+      smac_input_load_bindings(a.input, s.input_bindings) != 0)
+    smac_log(SMAC_LOG_WARN, "input", "bindings file %s not loaded — defaults",
+             s.input_bindings);
+
   memset(&cfg, 0, sizeof(cfg));
   cfg.settings = &s;
   cfg.max_ticks = ticks;
   cfg.pacing = ticks > 0 ? SMAC_PACE_INSTANT : SMAC_PACE_REALTIME;
+  cfg.on_event = on_event;
+  cfg.on_tick = on_tick;
+  cfg.on_render = on_render;
+  cfg.user = &a;
 
   if (smac_platform_run(&cfg, &ran) != 0)
-    return 1;
-  printf("ticks=%u\n", (unsigned)ran);
-  return 0;
+    rc = 1;
+  smac_log(SMAC_LOG_INFO, "input", "%u commands routed",
+           (unsigned)a.input_events);
+  smac_input_destroy(a.input);
+  smac_renderer_destroy(a.ren);
+  smac_platform_shutdown();
+  if (rc == 0)
+    printf("ticks=%u\n", (unsigned)ran);
+  return rc;
 }
