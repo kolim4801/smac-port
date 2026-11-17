@@ -1,9 +1,77 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* platform: SDL2 lifecycle, clocks, filesystem adapter, device discovery, OS input identity and suspend/resume (MASTER-PLAN §3). L0-1 skeleton: module identity only. */
+/* platform: SDL2 lifecycle, clocks, filesystem adapter, device discovery, OS input
+ * identity and suspend/resume (MASTER-PLAN.md §3). L0-2 adds the settings INI
+ * reader, the pure fixed-tick accumulator and the window + main-loop runner. */
 #ifndef SMAC_PLATFORM_H
 #define SMAC_PLATFORM_H
 
+#include <stdint.h>
+
 /* Module id as listed in MASTER-PLAN.md §3 / smac_components(). */
 const char *smac_platform_component(void);
+
+/* ---- settings (settings.c) ------------------------------------------------
+ * INI subset: "[section]" headers, "key = value", ";" / "#" comments, CRLF
+ * tolerant. Forward compatibility is the rule: unknown sections and keys are
+ * ignored, malformed values keep the previous value, out-of-range integers are
+ * clamped (with a WARN). A missing file yields defaults, never an error. */
+typedef struct {
+  int32_t window_w;     /* [video] width,     clamp 320..4096, default 1024   */
+  int32_t window_h;     /* [video] height,    clamp 320..4096, default 768    */
+  int fullscreen;       /* [video] fullscreen bool (0/1),       default 0     */
+  int vsync;            /* [video] vsync bool (0/1),            default 1     */
+  uint32_t tick_hz;     /* [game] tick_hz,    clamp 10..240,    default 60    */
+  uint32_t max_catchup; /* [game] max_catchup, clamp 1..60,     default 5     */
+  int32_t audio_volume; /* [audio] volume,    clamp 0..100,     default 100   */
+  char language[32];    /* [ui] language string,                default "en"  */
+} smac_settings;
+
+void smac_settings_defaults(smac_settings *s);
+/* Load + parse `path` on top of defaults. 0 = ok (missing file falls back to
+ * defaults), -1 = unreadable file / oversized (> 64 KiB). */
+int smac_settings_load(smac_settings *s, const char *path);
+/* Parse INI text on top of the current values (never resets, never fails). */
+void smac_settings_parse(smac_settings *s, const char *text);
+
+/* ---- fixed-tick accumulator (tickloop.c) ----------------------------------
+ * Pure function of its inputs — no SDL, no wall clock. Deterministic for a
+ * given sequence of frame deltas. */
+typedef struct {
+  double dt;         /* fixed tick length in seconds (1 / tick_hz) */
+  double accum;      /* pending simulated time, always >= 0        */
+  uint32_t max_catchup; /* spiral-of-death cap: max ticks per frame */
+  uint64_t ticks;    /* total ticks dispatched                     */
+} smac_tickloop;
+
+void smac_tickloop_init(smac_tickloop *tl, uint32_t tick_hz, uint32_t max_catchup);
+/* Feed one frame delta (clamped to [0, max_catchup * dt]); returns how many
+ * fixed ticks to run this frame. */
+uint32_t smac_tickloop_advance(smac_tickloop *tl, double frame_dt);
+/* Render interpolation factor in [0, 1). */
+double smac_tickloop_alpha(const smac_tickloop *tl);
+
+/* ---- SDL2 window + main loop (platform.c) --------------------------------- */
+typedef enum {
+  SMAC_PACE_REALTIME, /* wall-clock frames, vsync-paced (interactive)            */
+  SMAC_PACE_INSTANT,  /* one tick per frame; no renderer output or vsync waiting */
+} smac_pacing;
+
+typedef struct {
+  const smac_settings *settings;
+  uint32_t max_ticks; /* 0 = run until window quit */
+  smac_pacing pacing;
+  void (*on_tick)(void *user, uint32_t tick_index);
+  void (*on_render)(void *user, double alpha);
+  void *user;
+} smac_platform_cfg;
+
+/* Seconds since first call (SDL performance counter). */
+double smac_platform_now_s(void);
+
+/* Boot SDL2 + window + renderer (accelerated -> vsync-off -> software
+ * fallback), run the fixed-tick loop. Returns 0 on success (*ticks_run gets
+ * the number of executed ticks) or -1 on init failure (*ticks_run = 0).
+ * SMAC_PACE_INSTANT skips all renderer output: no vsync request, no present. */
+int smac_platform_run(const smac_platform_cfg *cfg, uint32_t *ticks_run);
 
 #endif

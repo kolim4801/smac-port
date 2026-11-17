@@ -29,8 +29,10 @@ foreach(comp IN LISTS SMAC_COMPONENTS)
   target_include_directories(smac_${comp} PUBLIC src)
 endforeach()
 
-# Dependency boundaries per MASTER-PLAN.md §3 (L0-1: identity stubs only).
-target_sources(smac_core PRIVATE src/core/version.c)
+# Dependency boundaries per MASTER-PLAN.md §3. L0-2: core gains the diagnostics
+# sink (log.c), platform gains the settings reader + fixed-tick accumulator.
+target_sources(smac_core PRIVATE src/core/version.c src/core/log.c)
+target_sources(smac_platform PRIVATE src/platform/settings.c src/platform/tickloop.c)
 target_link_libraries(smac_platform PUBLIC PkgConfig::SDL2 smac_core)
 target_link_libraries(smac_render PUBLIC smac_fmt smac_vfs m
   PRIVATE PkgConfig::SDL2 smac_core)
