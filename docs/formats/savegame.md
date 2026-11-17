@@ -74,33 +74,93 @@ Facts established first-hand (all log lines verbatim in `x.log` there):
 
 ## Why this stays open
 
-No `.sav` fixture could be minted this slice: every rendering-capable
-configuration (24 bpp + GLX) still trips the game's own 800x600x8
-mode-set requirement, and PRACX (which removes the crash) exits on the
-same failed mode set unless configured to run windowed/at-current-mode.
-Layout, versioning, compression/checksums, RNG state, password and probe
-state therefore remain unobservable. The only community lead (Thinker
-author: patch-modified saves mostly interoperate, expanded unit limits
-change layout) is second-hand and unverified (research-notes §3).
+No `.sav` fixture minted yet: the game now boots and plays headlessly
+(see below), but the SAVE GAME dialog interaction is not yet confirmed
+(no `.sav` materialised, no dialog window appeared) — one focused UI
+session away.
 
-## Mint plan (follow-up slice L1-SAV-WINE)
+## Breakthrough (2026-11-17, slice L1-SAV-WINE): game boots & plays headlessly
 
-1. Configure PRACX for windowed/current-resolution operation (probe
-   `Alpha Centauri.ini` PRACX keys; candidates from binary strings +
-   changelog: `MoviePlayerCommand`, `Disabled`, `ResolutionScale`,
-   windowed via ALT+ENTER default), launch `terranx_PRACX.exe` under the
-   existing Xorg-dummy rig (`/srv/storage/tmp/smac-mint/`, scripts
-   `boot.sh`/`act.sh` are keep-alive + input/screenshot helpers).
-   Fallback candidates: `terranx_mod.exe`-style loaders, or a DDraw
-   wrapper that reports 8 bpp success at 24 bpp (e.g. DDrawCompat-style
-   native ddraw.dll via WINEDLLOVERRIDES=ddraw=native).
-2. Drive UI headlessly (xdotool + scrot, vision-assisted): Quick Start →
-   save (pre-endturn) → end turn → save (post-endturn) for both exes;
-   then hotseat setup with per-player passwords.
-3. Mint early/mid/late fixtures (mid/late via scripted long-play or
-   owner session), hash them, keep them in
-   `/srv/storage/games/smac-port/fixtures/` (private owner storage,
-   outside the repo); only hashes/counts/deltas enter the repo.
+Working launch recipe (all verified first-hand, rig
+`/srv/storage/tmp/smac-mint/`, launcher `runpracx.sh [xp|bp]`):
+
+1. `Alpha Centauri.ini` in the game root (CRLF) is THE switch. The GOG
+   `terranx_widescreen.bat` proves it: widescreen path = `DirectDraw=0`.
+   Working file (rig game root):
+   `[PREFERENCES] ForceOldVoxelAlgorithm=1` /
+   `[Alpha Centauri] ds3d=0 eax=0 DirectDraw=0 DisableOpeningMovie=1` /
+   `[PRACX] ScreenWidth=1024 ScreenHeight=768 WindowWidth=1024
+   WindowHeight=768 Disabled=0`.
+   With `DirectDraw=0` + `DisableOpeningMovie=1` + PRACX exe there is
+   **no 800x600x8 mode-set at all** — the earlier `-2`
+   (DISPCHANGE_FAILED → 0x5F7E90 null-deref) was the DirectDraw init
+   path. `terranx_PRACX.exe` boots straight to a fully rendered
+   1024x768 SMAX main menu, stable (36 % CPU), no fault, no `-2`.
+2. Complete `[PRACX]` ini schema (from `prac.dll` strings,
+   pracxsettings.cpp): `Disabled, ScreenWidth, ScreenHeight,
+   WindowWidth, WindowHeight, ZoomLevels, ScrollMin, ScrollMax,
+   ScrollArea, MouseOverTileInfo, ShowUnworkedCityResources,
+   ListScrollLines, ZoomedOutShowDetails, MoviePlayerCommand` — plus
+   `WindowsFileBox` (v1.01 changelog). `pracx.log` = optional logging
+   (`Log=1` did not create it; mechanism unresolved).
+3. **prac.dll is NOT loaded** in this configuration (WINEDEBUG=+loaddll
+   shows only builtin `DDRAW.dll` native exe); the stability comes from
+   the patched exe + ini, not from prac features. Wine loads builtin
+   ddraw despite the app-local PRACX `ddraw.dll` (default loadorder);
+   `WINEDLLOVERRIDES=ddraw=native,builtin` would be needed to test the
+   D3D9 wrapper path.
+4. UI automation facts (no WM on :71 → focus is broken,
+   `XGetInputFocus` = window 1):
+   - Keys via `xdotool key --window 0xa00001 …` (XSendEvent) WORK.
+   - XTest clicks (plain `xdotool mousemove X Y; xdotool click 1`) work
+     ONLY after `xdotool windowfocus --sync 0xa00001` — always focus first.
+   - Game window: `0xa00001 "Sid Meier's Alpha Centauri" 1024x768+0+0`.
+   - Main menu → `Escape`+`Return` started a game (Quick-Start-like
+     defaults); first-base dialog confirmed with `Return` (base
+     "…Prime" founded, Mission Year 2100→2101, Scout Patrol present).
+   - Verified click targets (fractions of 1024x768): main menu column
+     x≈0.82 (START 0.37 / QUICK 0.46 / SCENARIO 0.56 / LOAD 0.66 /
+     MULTI 0.76 / CREDITS 0.86 / EXIT 0.95); in-game MENU (0.07,0.70),
+     COMMLINK (0.93,0.70), TURN COMPLETE (0.86,0.76); left command menu
+     GAME (0.07,0.438) opens a 12-item dropdown (Simple Menus, 6×
+     Preferences, Save Game…Ctrl+S, Load Game…Ctrl+L, Resign, Start New
+     Game, Quit).
+   - **Dropdown y-estimates from screenshots are unreliable**: a click
+     aimed at "Save Game…" (235,576) opened *Preferences…*. `Ctrl+S`
+     with the dropdown open is swallowed; `Ctrl+S` in-game opened no
+     dialog and wrote no `.sav`. `prac.dll` exports
+     `PRACXGetSaveFileName` → when prac features are active the save UI
+     may be a Windows common dialog (separate window) — not yet
+     observed (prac.dll unloaded). Next session must measure the real
+     dropdown geometry from a screenshot before clicking.
+5. Save target: none written yet; candidates are game root (classic) or
+   `app/saves/` (GOG portable; currently only `auto/`). `game/app/`
+   holds only fx/, ico, humanludes.txt, saves/, webcache.zip — the
+   install root is the game dir itself.
+6. Audio dead (`mmdevapi null` driver) — non-blocking for saves.
+
+### Evidence in the rig
+
+`shots/`: p1 main menu, q3 first-base dialog (in-game), m1/m2 command
+menu, g1 GAME dropdown, s2 Preferences dialog (mis-click proof), s3/e1
+save attempts, final.png; `state.txt` = window tree + sav search +
+x.log tail; `runpracx.sh` = launch + loaddll diagnostics. Game process
+was left running; next session should `pkill` + re-launch fresh.
+
+## Mint plan (follow-up slices)
+
+1. L1-SAV-FIX1: re-launch `runpracx.sh xp`, windowfocus, screenshot the
+   open GAME dropdown, measure "Save Game…" precisely (or toggle simple
+   menus F11 for fewer items), save pre-endturn; TURN COMPLETE; save
+   post-endturn; verify `.sav` location; copy to
+   `/srv/storage/games/smac-port/fixtures/`, SHA-256 into repo.
+2. L1-SAV-FIX2: same flow `runpracx.sh bp` (terran_PRACX.exe, SMAC
+   base); also probe whether plain `terran.exe`/`terranx.exe` boot with
+   the `DirectDraw=0` ini (would give vanilla-executable fixtures);
+   diff SMAC vs SMAX save headers.
+3. L1-SAV-FIX3: hotseat via MULTIPLAYER (0.82, 0.76) → hotseat setup,
+   2 human players, per-player passwords; mint password/hotseat pair
+   fixtures for the field map.
 4. Derive the field map clean-room from controlled save pairs (same
    state ± password, ± one turn, ± hotseat player count).
 
