@@ -61,7 +61,7 @@ No complete original archive is a public test fixture.
 |---|---|---|---|---|
 | L1-01 | None | Identify installer/installed edition, patch and language profile | Hash-labelled source; pristine and optional patch paths separated | Partial (8e1a4c8 1771-file manifest; optional extractor open) |
 | L1-02 | L1-01 | Manifest generation/verification for one file class | Required/missing/modified classifications reproduce | Partial (8e1a4c8 1771-file manifest; optional extractor open) |
-| L1-03 | L1-02 | Safe installed-tree import and immutable VFS root | Original unchanged; traversal/case-collision negative tests | Pending |
+| L1-03 | L1-02 | Safe installed-tree import and immutable VFS root | Original unchanged; traversal/case-collision negative tests | Partial (read-only base+overlay VFS, SHA-256, negative traversal/symlink/special-file/case-collision tests, and 1,769-file owner manifest verify green; XDG copy-import helper open) |
 | L1-04 | L1-01 | One menu/manual/catalogue census batch | ≤20 entries mapped to P-* and probes, with unknowns | Pending |
 | L1-05 | L1-03/04 | One rules/faction/text section grammar and invariants | Independent input perturbation confirms prose specification | Notes started (e8851ce) |
 | L1-06 | L1-05 | Reader/interpreter for that section | Synthetic boundaries and private owner records agree | Pending |

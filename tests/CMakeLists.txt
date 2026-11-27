@@ -88,3 +88,13 @@ add_test(NAME perf_budgets_documented
   COMMAND ${CMAKE_COMMAND} -DSMAC_ROOT=${CMAKE_SOURCE_DIR}
           -P ${CMAKE_SOURCE_DIR}/cmake/perf_budgets.cmake)
 set_tests_properties(perf_budgets_documented PROPERTIES LABELS "perf")
+
+# L1-VFS: FIPS 180-4 SHA-256 vectors, immutable base+overlay VFS, traversal/symlink/collision rejection.
+add_executable(test_vfs test_vfs.c)
+target_include_directories(test_vfs PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_compile_definitions(test_vfs PRIVATE
+  SMAC_REPO_ROOT="${CMAKE_SOURCE_DIR}"
+  SMAC_TEST_SCRATCH_DIR="${CMAKE_CURRENT_BINARY_DIR}")
+target_link_libraries(test_vfs PRIVATE smac_vfs smac_core)
+add_test(NAME vfs COMMAND test_vfs)
+set_tests_properties(vfs PROPERTIES TIMEOUT 180)

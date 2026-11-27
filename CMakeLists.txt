@@ -3,6 +3,9 @@
 # The src/ tree mirrors MASTER-PLAN.md §3 1:1 — one static lib per module.
 cmake_minimum_required(VERSION 3.20)
 project(smacport VERSION 0.1.0 LANGUAGES C)
+if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  message(FATAL_ERROR "smacport targets Linux (x86_64/ARM64) per MASTER-PLAN.md")
+endif()
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -33,7 +36,7 @@ endforeach()
 # sink (log.c), platform gains the settings reader + fixed-tick accumulator.
 # L0-5: core gains the canonical FNV-1a/64 replay hash + seedable combat RNG.
 target_sources(smac_core PRIVATE src/core/version.c src/core/log.c
-  src/core/replay.c src/core/rng.c)
+  src/core/replay.c src/core/rng.c src/core/sha256.c)
 target_sources(smac_platform PRIVATE src/platform/settings.c src/platform/tickloop.c)
 # L0-3: render gains the deterministic scene builder + both present backends.
 target_sources(smac_render PRIVATE src/render/scene.c src/render/gles2.c src/render/soft.c)
