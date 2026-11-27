@@ -67,7 +67,7 @@ No complete original archive is a public test fixture.
 | L1-06 | L1-05 | Reader/interpreter for that section | Synthetic boundaries and private owner records agree | Pending |
 | L1-07 | L1-04 | Map topology or one map/scenario record family notes | Save/edit/reload observations identify stable fields/invariants | Notes started (e8851ce) |
 | L1-08 | L1-07 | Corresponding bounded map/scenario reader | Counts/relationships match observations; truncation rejected | Pending |
-| L1-09 | L1-04 | One save version/record family notes | Phase/identity/RNG/password unknowns explicit; no byte dumps | In progress (a981912/5fbc452 Wine rig boots; .sav minting pending) |
+| L1-09 | L1-04 | One save version/record family notes | Phase/identity/RNG/password unknowns explicit; no byte dumps | Partial (6 SMAC/SMAX/hotseat .sav fixtures minted + manifest + initial header/curtain notes; full version/record-family notes pending follow-up L1-09 RE slice) |
 | L1-10 | L1-09 | Corresponding save reader and native mapping | Private reference state matches; malformed inputs rejected | Pending |
 | L1-11 | L1-03 | PCX/palette transparency notes then separate decoder slice | Pixel/color/alpha probes match; bounded decoding | Notes started (e8851ce) |
 | L1-12 | L1-03 | One CVR part/assembly/animation question | Prose geometry/ordering evidence; no inferred untested normals | Notes started (e8851ce) |

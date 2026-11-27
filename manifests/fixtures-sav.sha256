@@ -1,0 +1,7 @@
+# Private verification .sav fixtures (staged outside git under /srv/storage/games/smac-port/fixtures/)
+89618b8c498d5270a6563ea4acca03325589fe2d3da69ef7409bb23d90ffbcd6  smac_t1_pre.sav
+31384a53427de0ad167eca8a892ce0146d9466429575dc4e0f88cacbe645d1e8  smac_t2_post.sav
+d320c1f15a3260fc60201215946ffb05f2f7662c6f8289b198ba3791a19e8633  smax_t1_pre.sav
+0639b2286b7a74096046b4dc12fd8b887636a64fc5685c99c024a5500225de6c  smax_t2_post.sav
+48aa453a9e1bbcfad432514cec797f95b982a46cfaa5f70651e1521e0bb56fde  smax_hotseat_2p_nopw.sav
+34fcd298806b380e4f015345f2e904192cf7ed239e9b77274ae34196378c22da  smax_hotseat_2p_pw.sav

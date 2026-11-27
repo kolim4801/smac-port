@@ -1,4 +1,4 @@
-# Savegame (.sav) — status: format not yet observable; mint rig mostly solved
+# Savegame (.sav) — status: minted SMAC/SMAX/hotseat fixtures; initial structural observations (2026-11-27)
 
 Provenance/build context: owner's GOG Planetary Pack v1.1 installed tree
 (`/srv/storage/games/smac-port/installed`, manifest committed as 8e1a4c8).
@@ -72,12 +72,63 @@ Facts established first-hand (all log lines verbatim in `x.log` there):
    choice (pipewire/pulse or dsound fallback via ini `ds3d=1`) before
    hotseat voice-critical paths matter; not blocking map/save flow.
 
-## Why this stays open
+## Minted fixtures & structural observations (2026-11-27)
 
-No `.sav` fixture minted yet: the game now boots and plays headlessly
-(see below), but the SAVE GAME dialog interaction is not yet confirmed
-(no `.sav` materialised, no dialog window appeared) — one focused UI
-session away.
+1. **Rig corrections enabling save minting on `aio-rs`:**
+   - The shipped `ddraw.dll` in the game folder is DDrawCompat, which aborts under
+     Wine (`WINEDLLOVERRIDES="ddraw=b"` forces Wine's builtin `ddraw` cleanly).
+   - The settings file is capital-`I` `Alpha Centauri.Ini` (`__support/app/`
+     template); keeping only `Alpha Centauri.Ini` with `DirectDraw=0` and
+     `DisableOpeningMovie=1` avoids case-collision stale INI reads.
+   - Running inside `wine explorer /desktop=smac,1024x768` under a persistent
+     daemon keeps `terranx_PRACX.exe`, `terran_PRACX.exe`, AND vanilla
+     `terranx.exe`/`terran.exe` (`DirectDraw=0`, builtin `ddraw`) running
+     stably at `1024x768` without crashing. (Earlier `<15s` desktop exits were
+     shell child cleanup after non-daemon commands returned.)
+   - Pressing `Ctrl+S` opens the native `SAVE` dialog; entering the save name
+     and confirming with `Return` writes `.SAV` files directly to `saves/`
+     (with single-player autosaves in `saves/auto/`).
+   - In `HOTSEAT/EMAIL MULTIPLAYER`, confirming that `SAVE` dialog performs
+     Save-and-Exit; reloading a passwordless hotseat turn re-displays the
+     player curtain prompting `"Set Password or Press ENTER:"`, enabling
+     controlled comparison saves after reload (with exact same-filename reload
+     controls deferred to a follow-up `L1-09` slice).
+2. **Six verified fixtures** (stored outside git under
+   `/srv/storage/games/smac-port/fixtures/`, SHA-256 recorded in
+   [manifests/fixtures-sav.sha256](../../manifests/fixtures-sav.sha256)):
+   - SMAC (`terran_PRACX.exe`, Standard Quick Start): `smac_t1_pre.sav` (MY 2101,
+     `196,490` B) and `smac_t2_post.sav` (MY 2102, `196,594` B; `2,909` changed
+     bytes over common prefix).
+   - SMAX (`terranx_PRACX.exe`, Standard Quick Start): `smax_t1_pre.sav` (MY 2101,
+     `287,148` B) and `smax_t2_post.sav` (MY 2102, `287,200` B; `1,795` changed
+     bytes over common prefix).
+   - SMAX 2-human hotseat (`Tiny Planet`, MY 2101, reload/save comparison pair):
+     `smax_hotseat_2p_nopw.sav` (`212,506` B) and `smax_hotseat_2p_pw.sav`
+     (`212,506` B, saved after reloading `smax_hotseat_2p_nopw` and entering
+     a Player 1 curtain value).
+3. **Observed structural facts (prose only):**
+   - **Header signature across minted fixtures:** All six minted GOG v1.1 /
+     PRACX fixtures (both SMAC and SMAX) begin with the 8-byte ASCII signature
+     `TERRAN` followed by `NUL` and `0x1A`, then a 32-bit little-endian version
+     integer (`86`) at byte offset `8`. Older releases, expansions, or scenario
+     saves may carry different version values and remain to be sampled in a
+     follow-up `L1-09` slice.
+   - **Header layout split:** In the four minted SMAX saves, UTF-16LE save-path
+     metadata starts directly after the version integer at offset `12`, whereas
+     the two minted SMAC saves place binary header words at offset `12` and
+     narrow-character save-path text later in the header.
+   - **Hotseat reload comparison (`smax_hotseat_2p_nopw` vs `_pw`):** Comparing
+     these identically sized (`212,506`-byte) saves shows `63` differing byte
+     positions distributed across header save-path strings, header metadata words,
+     one localized `14`-byte span in the body, and trailing footer bytes. No
+     byte range is attributed to filename, timestamp, or curtain state alone
+     until a matched same-filename reload control is collected in a follow-up
+     `L1-09` slice.
+4. **Remaining unknowns (`OPEN-006`, `OPEN-017`):**
+   - Exact compression/chunk framing for post-header state records, full entity
+     counts (bases/units/tiles/faction structs), exact turn-counter/RNG seed
+     offsets inside the Turn 1 vs Turn 2 delta, password obfuscation key schedule,
+     and vanilla vs PRACX exe save-file identity check.
 
 ## Breakthrough (2026-11-17, slice L1-SAV-WINE): game boots & plays headlessly
 
@@ -144,25 +195,21 @@ Working launch recipe (all verified first-hand, rig
 `shots/`: p1 main menu, q3 first-base dialog (in-game), m1/m2 command
 menu, g1 GAME dropdown, s2 Preferences dialog (mis-click proof), s3/e1
 save attempts, final.png; `state.txt` = window tree + sav search +
-x.log tail; `runpracx.sh` = launch + loaddll diagnostics. Game process
-was left running; next session should `pkill` + re-launch fresh.
+x.log tail; `runpracx.sh` = launch + loaddll diagnostics. (Historical note:
+that earlier session left processes active; stop only the staged
+`/srv/storage/tmp/smac-mint/pfx` prefix with
+`WINEPREFIX=/srv/storage/tmp/smac-mint/pfx wineserver -k` rather than broad
+`pkill` across unrelated sessions.)
 
-## Mint plan (follow-up slices)
+## Next bounded RE slices (`L1-09` follow-up -> `L1-10`)
 
-1. L1-SAV-FIX1: re-launch `runpracx.sh xp`, windowfocus, screenshot the
-   open GAME dropdown, measure "Save Game…" precisely (or toggle simple
-   menus F11 for fewer items), save pre-endturn; TURN COMPLETE; save
-   post-endturn; verify `.sav` location; copy to
-   `/srv/storage/games/smac-port/fixtures/`, SHA-256 into repo.
-2. L1-SAV-FIX2: same flow `runpracx.sh bp` (terran_PRACX.exe, SMAC
-   base); also probe whether plain `terran.exe`/`terranx.exe` boot with
-   the `DirectDraw=0` ini (would give vanilla-executable fixtures);
-   diff SMAC vs SMAX save headers.
-3. L1-SAV-FIX3: hotseat via MULTIPLAYER (0.82, 0.76) → hotseat setup,
-   2 human players, per-player passwords; mint password/hotseat pair
-   fixtures for the field map.
-4. Derive the field map clean-room from controlled save pairs (same
-   state ± password, ± one turn, ± hotseat player count).
+1. Follow-up `L1-09` notes: mint matching vanilla `terran.exe`/`terranx.exe`
+   save pairs and a same-filename no-password hotseat reload control under the
+   verified `DirectDraw=0` desktop launch to document post-header chunk framing,
+   RNG seed, turn counter, and hotseat curtain field bounds before implementation.
+2. `L1-10` reader: implement a bounded C11 save reader covering the documented
+   `TERRAN` v86 header and verified record families from synthetic and private
+   fixtures.
 
 ## Dependencies
 
