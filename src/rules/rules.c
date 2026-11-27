@@ -1,8 +1,1209 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* rules: runtime text parsing/interpretation, typed catalogues, prerequisites and semantic rule evaluation. */
 #include "rules/rules.h"
+
+#include "fmt/txt.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct {
+    char scratch[1024];
+    const char *fields[1024];
+} rules_csv;
+
+typedef int (*parse_row_fn)(const smac_rules *, const char *, void *);
 
 const char *smac_rules_component(void)
 {
-  return "rules";
+    return "rules";
+}
+
+void smac_rules_free(smac_rules *r)
+{
+    if (!r)
+        return;
+
+    free(r->rules);
+    free(r->world_sizes);
+    free(r->techs);
+    free(r->chassis);
+    free(r->reactors);
+    free(r->weapons);
+    free(r->defenses);
+    free(r->abilities);
+    free(r->units);
+    free(r->facilities);
+    free(r->factions);
+    memset(r, 0, sizeof *r);
+}
+
+int smac_rules_find_tech(const smac_rules *r, const char *id)
+{
+    if (!r || !r->techs || r->tech_count > SMAC_RULES_MAX_TECHS ||
+        !id || !*id)
+        return -1;
+
+    for (size_t i = 0; i < r->tech_count; ++i) {
+        const char *tech_id = r->techs[i].id;
+        if (memchr(tech_id, '\0', sizeof r->techs[i].id) &&
+            smac_txt_ieq(tech_id, id))
+            return (int)i;
+    }
+    return -1;
+}
+
+static int resolve_preq(const smac_rules *r, const char *id, int32_t *idx)
+{
+    if (smac_txt_ieq(id, "None"))
+        *idx = SMAC_PREQ_NONE;
+    else if (smac_txt_ieq(id, "Disable"))
+        *idx = SMAC_PREQ_DISABLE;
+    else {
+        int tech = smac_rules_find_tech(r, id);
+        if (tech < 0)
+            return -1;
+        *idx = tech;
+    }
+    return 0;
+}
+
+static size_t split_row(rules_csv *csv, const char *line)
+{
+    return smac_txt_split_csv(line, csv->scratch, sizeof csv->scratch,
+                              csv->fields, sizeof csv->fields / sizeof csv->fields[0]);
+}
+
+static int copy_text(char *dest, size_t cap, const char *src)
+{
+    size_t len = strlen(src);
+    if (len >= cap)
+        return -1;
+    memcpy(dest, src, len + 1);
+    return 0;
+}
+
+#define COPY(dest, src) copy_text((dest), sizeof(dest), (src))
+
+static int parse_preq(const smac_rules *r, const char *field, char *id,
+                      size_t cap, int32_t *idx)
+{
+    return copy_text(id, cap, field) || resolve_preq(r, id, idx);
+}
+
+#define PREQ(row, field) \
+    parse_preq(r, (field), (row)->preq_id, sizeof (row)->preq_id, &(row)->preq_idx)
+
+static int parse_i32_strict(const char *field, int32_t *out)
+{
+    if (!field || strchr(field, ';') != NULL)
+        return -1;
+    return smac_txt_parse_i32(field, out);
+}
+
+static int parse_ints_strict(const char *const *fields, int32_t *values, size_t count)
+{
+    for (size_t i = 0; i < count; ++i) {
+        if (parse_i32_strict(fields[i], &values[i]) != 0)
+            return -1;
+    }
+    return 0;
+}
+
+static int copy_raw_field_range(const char *line, size_t first_field,
+                                size_t last_field, int to_eol, char *dest, size_t cap)
+{
+    const char *p = line;
+    for (size_t i = 0; i < first_field; ++i) {
+        p = strchr(p, ',');
+        if (!p)
+            return -1;
+        ++p;
+    }
+
+    const char *end;
+    if (to_eol) {
+        end = p + strlen(p);
+    } else {
+        if (last_field < first_field)
+            return -1;
+
+        const char *q = p;
+        size_t remaining = last_field - first_field;
+        for (;;) {
+            q = strchr(q, ',');
+            if (!q)
+                return -1;
+            if (!remaining)
+                break;
+            --remaining;
+            ++q;
+        }
+        end = q;
+    }
+
+    while (p < end && (*p == ' ' || *p == '\t'))
+        ++p;
+    while (end > p && (end[-1] == ' ' || end[-1] == '\t'))
+        --end;
+    size_t len = (size_t)(end - p);
+    if (!len || len >= cap)
+        return -1;
+    memcpy(dest, p, len);
+    dest[len] = '\0';
+    return 0;
+}
+
+static int valid_tech_id(const char *id, size_t cap)
+{
+    if (!id || !memchr(id, '\0', cap) || !id[0])
+        return 0;
+
+    char c = id[0];
+    if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')))
+        return 0;
+
+    for (size_t k = 1; id[k]; ++k) {
+        c = id[k];
+        if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+              (c >= '0' && c <= '9') || c == '_' || c == '=' || c == '-'))
+            return 0;
+    }
+
+    if (smac_txt_ieq(id, "None") || smac_txt_ieq(id, "Disable"))
+        return 0;
+    return 1;
+}
+
+static int strip_comment_after_commas(const char *line, size_t skip_commas,
+                                      char *out, size_t cap)
+{
+    const char *p = line;
+    for (size_t i = 0; i < skip_commas; ++i) {
+        p = strchr(p, ',');
+        if (!p)
+            break;
+        ++p;
+    }
+    const char *semi = p ? strchr(p, ';') : NULL;
+    size_t len = semi ? (size_t)(semi - line) : strlen(line);
+    if (len >= cap)
+        return -1;
+    memcpy(out, line, len);
+    out[len] = '\0';
+    return 0;
+}
+
+static int parse_tech(const smac_rules *r, const char *line, void *entry)
+{
+    rules_csv csv;
+    const char **f = csv.fields;
+    smac_tech *tech = entry;
+    (void)r;
+
+    char clean[1024];
+    if (strip_comment_after_commas(line, 8u, clean, sizeof clean))
+        return -1;
+
+    return split_row(&csv, clean) != 9 || !f[0][0] ||
+           COPY(tech->name, f[0]) || COPY(tech->id, f[1]) ||
+           !valid_tech_id(tech->id, sizeof tech->id) ||
+           parse_ints_strict(f + 2, tech->ai, 4) ||
+           COPY(tech->preq1_id, f[6]) || COPY(tech->preq2_id, f[7]) ||
+           smac_txt_parse_bin_u32(f[8], &tech->flags);
+}
+
+static int unique_tech_ids(const smac_rules *r)
+{
+    for (size_t i = 0; i < r->tech_count; ++i) {
+        const char *id = r->techs[i].id;
+        if (!valid_tech_id(id, sizeof r->techs[i].id))
+            return 0;
+        for (size_t j = 0; j < i; ++j) {
+            if (smac_txt_ieq(id, r->techs[j].id))
+                return 0;
+        }
+    }
+    return 1;
+}
+
+static int tech_cycle_dfs(const smac_rules *r, size_t idx, uint8_t *state)
+{
+    if (state[idx] == 1u)
+        return 1;
+    if (state[idx] == 2u)
+        return 0;
+
+    state[idx] = 1u;
+    const smac_tech *tech = &r->techs[idx];
+    const int32_t prereqs[] = {tech->preq1_idx, tech->preq2_idx};
+    for (size_t i = 0; i < sizeof prereqs / sizeof prereqs[0]; ++i) {
+        int32_t p = prereqs[i];
+        if (p >= 0 &&
+            ((size_t)p >= r->tech_count || tech_cycle_dfs(r, (size_t)p, state)))
+            return 1;
+    }
+    state[idx] = 2u;
+    return 0;
+}
+
+static int has_tech_cycle(const smac_rules *r)
+{
+    if (r->tech_count > SMAC_RULES_MAX_TECHS)
+        return 1;
+
+    uint8_t state[SMAC_RULES_MAX_TECHS] = {0};
+    for (size_t i = 0; i < r->tech_count; ++i) {
+        if (tech_cycle_dfs(r, i, state))
+            return 1;
+    }
+    return 0;
+}
+
+static int resolve_techs(smac_rules *r)
+{
+    if (!unique_tech_ids(r))
+        return -1;
+
+    for (size_t i = 0; i < r->tech_count; ++i) {
+        smac_tech *tech = &r->techs[i];
+        if (resolve_preq(r, tech->preq1_id, &tech->preq1_idx) ||
+            resolve_preq(r, tech->preq2_id, &tech->preq2_idx))
+            return -1;
+    }
+    return has_tech_cycle(r) ? -1 : 0;
+}
+
+static int parse_rule(const smac_rules *r, const char *line, void *entry)
+{
+    char prefix[1024];
+    char scratch[1024];
+    const char *fields[16];
+    smac_rule_row *row = entry;
+
+    const char *semi = strchr(line, ';');
+    size_t len = semi ? (size_t)(semi - line) : strlen(line);
+    if (len >= sizeof prefix)
+        return -1;
+    memcpy(prefix, line, len);
+    prefix[len] = '\0';
+
+    size_t cols = smac_txt_split_csv(prefix, scratch, sizeof scratch, fields, 16);
+    while (cols && !fields[cols - 1][0])
+        --cols;
+    if (!cols || cols > 5)
+        return -1;
+
+    row->col_count = (uint8_t)cols;
+    if (smac_txt_parse_i32(fields[0], &row->values[0]) == 0) {
+        row->is_num[0] = 1;
+    } else {
+        int32_t idx;
+        if (copy_text(row->raw[0], sizeof row->raw[0], fields[0]) ||
+            !row->raw[0][0] || resolve_preq(r, row->raw[0], &idx))
+            return -1;
+    }
+    for (size_t i = 1u; i < cols; ++i) {
+        if (smac_txt_parse_i32(fields[i], &row->values[i]) != 0)
+            return -1;
+        row->is_num[i] = 1;
+    }
+    return 0;
+}
+
+static int parse_world_size(const smac_rules *r, const char *line, void *entry)
+{
+    rules_csv csv;
+    const char **f = csv.fields;
+    smac_world_size *row = entry;
+    (void)r;
+
+    char clean[1024];
+    if (strip_comment_after_commas(line, 2u, clean, sizeof clean))
+        return -1;
+
+    size_t cols = split_row(&csv, clean);
+    return !(cols == 3u || (cols == 4u && !f[3][0])) ||
+           !f[0][0] || COPY(row->name, f[0]) ||
+           parse_i32_strict(f[1], &row->width) || row->width <= 0 ||
+           smac_txt_parse_i32(f[2], &row->height) || row->height <= 0;
+}
+
+static int parse_chassis(const smac_rules *r, const char *line, void *entry)
+{
+    rules_csv csv;
+    const char **f = csv.fields;
+    smac_chassis *row = entry;
+
+    return split_row(&csv, line) < 15 || !f[0][0] || COPY(row->name, f[0]) ||
+           parse_i32_strict(f[8], &row->speed) ||
+           parse_i32_strict(f[9], &row->triad) ||
+           row->triad < 0 || row->triad > 2 ||
+           parse_i32_strict(f[10], &row->range) ||
+           parse_i32_strict(f[11], &row->missile) ||
+           parse_i32_strict(f[12], &row->cargo) ||
+           parse_i32_strict(f[13], &row->cost) || PREQ(row, f[14]);
+}
+
+static int parse_reactor(const smac_rules *r, const char *line, void *entry)
+{
+    rules_csv csv;
+    const char **f = csv.fields;
+    smac_reactor *row = entry;
+
+    return split_row(&csv, line) < 4 || !f[0][0] || !f[1][0] ||
+           COPY(row->name, f[0]) || COPY(row->short_name, f[1]) ||
+           parse_i32_strict(f[2], &row->power) || row->power <= 0 ||
+           PREQ(row, f[3]);
+}
+
+static int parse_weapon(const smac_rules *r, const char *line, void *entry)
+{
+    rules_csv csv;
+    const char **f = csv.fields;
+    smac_weapon *row = entry;
+
+    return split_row(&csv, line) < 7 || !f[0][0] || !f[1][0] ||
+           COPY(row->name, f[0]) || COPY(row->short_name, f[1]) ||
+           parse_i32_strict(f[2], &row->offense) ||
+           parse_i32_strict(f[3], &row->mode) ||
+           parse_i32_strict(f[4], &row->cost) ||
+           parse_i32_strict(f[5], &row->icon) || PREQ(row, f[6]);
+}
+
+static int parse_defense(const smac_rules *r, const char *line, void *entry)
+{
+    rules_csv csv;
+    const char **f = csv.fields;
+    smac_defense *row = entry;
+
+    return split_row(&csv, line) < 6 || !f[0][0] || !f[1][0] ||
+           COPY(row->name, f[0]) || COPY(row->short_name, f[1]) ||
+           parse_i32_strict(f[2], &row->defense) ||
+           parse_i32_strict(f[3], &row->mode) ||
+           row->mode < 0 || row->mode > 2 ||
+           parse_i32_strict(f[4], &row->cost) || PREQ(row, f[5]);
+}
+
+static int parse_ability(const smac_rules *r, const char *line, void *entry)
+{
+    rules_csv csv;
+    const char **f = csv.fields;
+    smac_ability *row = entry;
+    size_t cols = split_row(&csv, line);
+    size_t end_c = (cols > 6u && !f[cols - 1u][0]) ? cols - 1u : cols;
+
+    if (end_c < 6u || !f[0][0] || COPY(row->name, f[0]) ||
+        parse_i32_strict(f[1], &row->cost) || PREQ(row, f[2]) ||
+        COPY(row->abbrev, f[3]) || strchr(f[4], ';') != NULL ||
+        smac_txt_parse_bin_u32(f[4], &row->flags))
+        return -1;
+    return copy_raw_field_range(line, 5u, end_c - 1u, cols == end_c,
+                                row->desc, sizeof row->desc);
+}
+
+static int unique_components(const smac_rules *r)
+{
+    if (r->chassis_count > SMAC_RULES_MAX_CHASSIS ||
+        r->weapon_count > SMAC_RULES_MAX_WEAPONS ||
+        r->defense_count > SMAC_RULES_MAX_DEFENSES)
+        return 0;
+
+    for (size_t i = 0; i < r->chassis_count; ++i) {
+        const smac_chassis *row = &r->chassis[i];
+        if (!row->name[0] || !memchr(row->name, '\0', sizeof row->name))
+            return 0;
+        for (size_t j = 0; j < i; ++j) {
+            if (smac_txt_ieq(row->name, r->chassis[j].name))
+                return 0;
+        }
+    }
+
+    for (size_t i = 0; i < r->weapon_count; ++i) {
+        const smac_weapon *row = &r->weapons[i];
+        if (!row->name[0] || !row->short_name[0] ||
+            !memchr(row->name, '\0', sizeof row->name) ||
+            !memchr(row->short_name, '\0', sizeof row->short_name))
+            return 0;
+        for (size_t j = 0; j < i; ++j) {
+            const smac_weapon *prev = &r->weapons[j];
+            if (smac_txt_ieq(row->name, prev->name) ||
+                smac_txt_ieq(row->name, prev->short_name) ||
+                smac_txt_ieq(row->short_name, prev->name) ||
+                smac_txt_ieq(row->short_name, prev->short_name))
+                return 0;
+        }
+    }
+
+    for (size_t i = 0; i < r->defense_count; ++i) {
+        const smac_defense *row = &r->defenses[i];
+        if (!row->name[0] || !row->short_name[0] ||
+            !memchr(row->name, '\0', sizeof row->name) ||
+            !memchr(row->short_name, '\0', sizeof row->short_name))
+            return 0;
+        for (size_t j = 0; j < i; ++j) {
+            const smac_defense *prev = &r->defenses[j];
+            if (smac_txt_ieq(row->name, prev->name) ||
+                smac_txt_ieq(row->name, prev->short_name) ||
+                smac_txt_ieq(row->short_name, prev->name) ||
+                smac_txt_ieq(row->short_name, prev->short_name))
+                return 0;
+        }
+    }
+    return 1;
+}
+
+static int find_chassis(const smac_rules *r, const char *name)
+{
+    for (size_t i = 0; i < r->chassis_count; ++i) {
+        const smac_chassis *row = &r->chassis[i];
+        if (memchr(row->name, '\0', sizeof row->name) && smac_txt_ieq(row->name, name))
+            return (int)i;
+    }
+    return -1;
+}
+
+static int find_weapon(const smac_rules *r, const char *name)
+{
+    for (size_t i = 0; i < r->weapon_count; ++i) {
+        const smac_weapon *row = &r->weapons[i];
+        if ((memchr(row->name, '\0', sizeof row->name) && smac_txt_ieq(row->name, name)) ||
+            (memchr(row->short_name, '\0', sizeof row->short_name) &&
+             smac_txt_ieq(row->short_name, name)))
+            return (int)i;
+    }
+    return -1;
+}
+
+static int find_defense(const smac_rules *r, const char *name)
+{
+    for (size_t i = 0; i < r->defense_count; ++i) {
+        const smac_defense *row = &r->defenses[i];
+        if ((memchr(row->name, '\0', sizeof row->name) && smac_txt_ieq(row->name, name)) ||
+            (memchr(row->short_name, '\0', sizeof row->short_name) &&
+             smac_txt_ieq(row->short_name, name)))
+            return (int)i;
+    }
+    return -1;
+}
+
+static int parse_unit(const smac_rules *r, const char *line, void *entry)
+{
+    rules_csv csv;
+    const char **f = csv.fields;
+    smac_unit_proto *row = entry;
+
+    char clean[1024];
+    if (strip_comment_after_commas(line, 9u, clean, sizeof clean))
+        return -1;
+
+    if (split_row(&csv, clean) < 10 || !f[0][0] || COPY(row->name, f[0]) ||
+        COPY(row->chassis_name, f[1]) || COPY(row->weapon_name, f[2]) ||
+        COPY(row->defense_name, f[3]) ||
+        parse_i32_strict(f[4], &row->plan) ||
+        parse_i32_strict(f[5], &row->cost) ||
+        parse_i32_strict(f[6], &row->carry) || PREQ(row, f[7]) ||
+        parse_i32_strict(f[8], &row->icon) ||
+        strchr(f[9], ';') != NULL ||
+        smac_txt_parse_bin_u32(f[9], &row->ability_bits) ||
+        find_chassis(r, row->chassis_name) < 0 ||
+        find_weapon(r, row->weapon_name) < 0 ||
+        find_defense(r, row->defense_name) < 0)
+        return -1;
+
+    uint32_t valid_mask = (r->ability_count >= 32u) ? UINT32_MAX :
+                          ((UINT32_C(1) << r->ability_count) - 1u);
+    if ((row->ability_bits & ~valid_mask) != 0u)
+        return -1;
+    return 0;
+}
+
+static int parse_facility_head(const smac_rules *r, const char *const *f,
+                               smac_facility *row)
+{
+    return !f[0][0] || COPY(row->name, f[0]) ||
+           parse_i32_strict(f[1], &row->cost) ||
+           parse_i32_strict(f[2], &row->maint) || PREQ(row, f[3]) ||
+           parse_preq(r, f[4], row->free_tech_id, sizeof row->free_tech_id,
+                      &row->free_tech_idx);
+}
+
+static int parse_regular_facility(const smac_rules *r, const char *line, smac_facility *row)
+{
+    rules_csv csv;
+    const char **f = csv.fields;
+    size_t cols = split_row(&csv, line);
+    if (cols < 6u || parse_facility_head(r, f, row))
+        return -1;
+
+    row->is_project = 0;
+    memset(row->ai, 0, sizeof row->ai);
+    return copy_raw_field_range(line, 5u, 0u, 1, row->desc, sizeof row->desc);
+}
+
+static int parse_project_ai(const char *const *p, int32_t ai[5])
+{
+    return parse_ints_strict(p, ai, 4u) || smac_txt_parse_i32(p[4], &ai[4]);
+}
+
+static int parse_project_facility(const smac_rules *r, const char *line, smac_facility *row)
+{
+    rules_csv csv;
+    const char **f = csv.fields;
+    size_t cols = split_row(&csv, line);
+    size_t eol_end = (cols > 11u && !f[cols - 1u][0]) ? cols - 1u : cols;
+    size_t best_end = 0u;
+    size_t matches = 0u;
+    int32_t cand_ai[5], best_ai[5];
+    int eol_matched = 0;
+
+    if (eol_end >= 11u) {
+        int has_comment_field = 0;
+        for (size_t j = 5u; j < eol_end - 5u; ++j) {
+            if (f[j][0] == ';') {
+                has_comment_field = 1;
+                break;
+            }
+        }
+        if (!has_comment_field && parse_project_ai(f + eol_end - 5u, cand_ai) == 0) {
+            eol_matched = 1;
+            best_end = eol_end;
+            memcpy(best_ai, cand_ai, sizeof cand_ai);
+            matches = 1u;
+        }
+    }
+    for (size_t k = 5u; k < cols; ++k) {
+        if (strchr(f[k], ';') == NULL)
+            continue;
+        int starts_comment = (f[k][0] == ';');
+        if (k >= 10u) {
+            size_t cand = starts_comment ? k : (k + 1u);
+            size_t trim = (cand > 11u && !f[cand - 1u][0]) ? cand - 1u : cand;
+            if ((!eol_matched || trim != eol_end) && trim >= 11u &&
+                parse_project_ai(f + trim - 5u, cand_ai) == 0) {
+                if (!matches) {
+                    best_end = trim;
+                    memcpy(best_ai, cand_ai, sizeof cand_ai);
+                }
+                ++matches;
+                break;
+            }
+        }
+        if (starts_comment)
+            break;
+    }
+    if (matches != 1u || parse_facility_head(r, f, row) != 0)
+        return -1;
+
+    memcpy(row->ai, best_ai, sizeof best_ai);
+    row->is_project = 1;
+    return copy_raw_field_range(line, 5u, best_end - 6u, 0,
+                                row->desc, sizeof row->desc);
+}
+
+static int lookup_section(const smac_txt_doc *doc, const char *name, int required,
+                          const smac_txt_section **out_sec)
+{
+    if (!out_sec)
+        return -1;
+    *out_sec = NULL;
+    if (!doc || !name)
+        return -1;
+
+    const smac_txt_section *match = NULL;
+    for (size_t i = 0; i < doc->section_count; ++i) {
+        const smac_txt_section *sec = &doc->sections[i];
+        if (smac_txt_ieq(sec->name, name)) {
+            if (match)
+                return -1;
+            match = sec;
+        }
+    }
+    if (required && !match)
+        return -1;
+    *out_sec = match;
+    return 0;
+}
+
+static void *load_table(const smac_txt_doc *doc, const char *name,
+                        size_t limit, int counted, size_t stride,
+                        parse_row_fn parse, const smac_rules *r, size_t *count)
+{
+    const smac_txt_section *sec;
+    size_t first = counted ? 1u : 0u;
+    if (lookup_section(doc, name, 1, &sec) ||
+        sec->line_count <= first || sec->line_count - first > limit)
+        return NULL;
+
+    size_t rows = sec->line_count - first;
+    if (counted) {
+        int32_t declared;
+        if (smac_txt_parse_i32(sec->lines[0], &declared) ||
+            declared <= 0 || (size_t)declared != rows)
+            return NULL;
+    }
+
+    unsigned char *table = calloc(rows, stride);
+    if (!table)
+        return NULL;
+
+    for (size_t i = 0; i < rows; ++i) {
+        if (parse(r, sec->lines[first + i], table + i * stride)) {
+            free(table);
+            return NULL;
+        }
+    }
+    *count = rows;
+    return table;
+}
+
+static int parse_faction_header(smac_faction *row, const char *line)
+{
+    rules_csv csv;
+    const char **f = csv.fields;
+    size_t cols = split_row(&csv, line);
+    if (cols && !f[cols - 1][0])
+        --cols;
+
+    return cols < 12 || !f[0][0] || !f[1][0] || !f[2][0] || !f[3][0] ||
+           !f[5][0] || !f[6][0] ||
+           COPY(row->formal_name, f[0]) ||
+           COPY(row->noun, f[1]) || COPY(row->plural_name, f[2]) ||
+           COPY(row->gender, f[3]) ||
+           parse_i32_strict(f[4], &row->is_plural) ||
+           COPY(row->leader_name, f[5]) || COPY(row->leader_gender, f[6]) ||
+           parse_ints_strict(f + 7, row->ai, 4u) ||
+           smac_txt_parse_i32(f[11], &row->ai[4]);
+}
+
+static int in_word_list(const char *s, const char *const *list, size_t count)
+{
+    for (size_t i = 0; i < count; ++i) {
+        if (smac_txt_ieq(s, list[i]))
+            return 1;
+    }
+    return 0;
+}
+
+static int valid_str(const char *s, size_t cap)
+{
+    return s != NULL && memchr(s, '\0', cap) != NULL && s[0] != '\0';
+}
+
+static int is_social_effect(const char *s)
+{
+    static const char *const effects[] = {
+        "ECONOMY", "EFFIC", "SUPPORT", "TALENT", "MORALE", "POLICE",
+        "GROWTH", "PLANET", "PROBE", "INDUSTRY", "RESEARCH",
+    };
+
+    return in_word_list(s, effects, sizeof effects / sizeof effects[0]);
+}
+
+static int is_socio_model_in_category(const char *category, const char *model)
+{
+    static const char *const politics[] = {
+        "FRONTIER", "POLICE STATE", "DEMOCRACY", "DEMOCRATIC",
+        "FUNDAMENTALISM", "FUNDAMENTALIST",
+    };
+    static const char *const economics[] = {
+        "SIMPLE", "FREE MARKET", "PLANNED", "GREEN",
+    };
+    static const char *const values[] = {
+        "SURVIVAL", "POWER", "KNOWLEDGE", "WEALTH",
+    };
+    static const char *const future[] = {
+        "NONE", "CYBERNETIC", "EUDAIMONIC", "THOUGHT CONTROL",
+    };
+
+    if (smac_txt_ieq(category, "POLITICS"))
+        return in_word_list(model, politics, sizeof politics / sizeof politics[0]);
+    if (smac_txt_ieq(category, "ECONOMICS"))
+        return in_word_list(model, economics, sizeof economics / sizeof economics[0]);
+    if (smac_txt_ieq(category, "VALUES"))
+        return in_word_list(model, values, sizeof values / sizeof values[0]);
+    if (smac_txt_ieq(category, "FUTURE SOCIETY"))
+        return in_word_list(model, future, sizeof future / sizeof future[0]);
+    return 0;
+}
+
+static int is_socio_model(const char *s)
+{
+    return is_socio_model_in_category("POLITICS", s) ||
+           is_socio_model_in_category("ECONOMICS", s) ||
+           is_socio_model_in_category("VALUES", s) ||
+           is_socio_model_in_category("FUTURE SOCIETY", s);
+}
+
+static int valid_faction_pref(const smac_faction_pref *p, int allow_nil_emphasis)
+{
+    if (!valid_str(p->category, sizeof p->category) ||
+        !valid_str(p->model, sizeof p->model) ||
+        !valid_str(p->emphasis, sizeof p->emphasis))
+        return 0;
+    if (smac_txt_ieq(p->category, "nil") &&
+        smac_txt_ieq(p->model, "nil") &&
+        smac_txt_ieq(p->emphasis, "nil"))
+        return 1;
+    return is_socio_model_in_category(p->category, p->model) &&
+           (is_social_effect(p->emphasis) ||
+            (allow_nil_emphasis && smac_txt_ieq(p->emphasis, "nil")));
+}
+
+static int parse_faction_pref(smac_faction_pref *out, const char *line,
+                              int allow_nil_emphasis)
+{
+    rules_csv csv;
+    const char **f = csv.fields;
+    size_t cols = split_row(&csv, line);
+    if (cols == 4u && !f[3][0])
+        --cols;
+    if (cols != 3u || COPY(out->category, f[0]) ||
+        COPY(out->model, f[1]) || COPY(out->emphasis, f[2]) ||
+        !valid_faction_pref(out, allow_nil_emphasis))
+        return -1;
+    return 0;
+}
+
+static int valid_social_mod_value(const char *v)
+{
+    const char sign = v[0];
+    size_t count = 1;
+
+    if (sign != '+' && sign != '-')
+        return 0;
+    while (count < 4 && v[count] == sign)
+        ++count;
+    return is_social_effect(v + count);
+}
+
+static int is_int_faction_mod(const char *kind)
+{
+    static const char *const kinds[] = {
+        "AQUATIC", "ALIEN", "COMMERCE", "DEFENSE", "DRONE", "ENERGY",
+        "FANATIC", "FREEPROTO",
+        "FUNGENERGY", "FUNGMINERALS", "FUNGNUTRIENT", "HURRY", "INTEREST",
+        "MINDCONTROL", "NODRONE", "OFFENSE", "POPULATION", "PROBECOST",
+        "PSI", "RESEARCH", "REVOLT", "SHARE", "SHARETECH", "TALENT",
+        "TECHCOST", "TECHSHARE", "TECHSTEAL", "TERRAFORM", "VOTES",
+        "WORMPOLICE",
+    };
+
+    return in_word_list(kind, kinds, sizeof kinds / sizeof kinds[0]);
+}
+
+static int valid_faction_mod(const smac_rules *r, const char *kind,
+                             const char *value)
+{
+    int32_t v;
+
+    if (smac_txt_ieq(kind, "TECH")) {
+        if (r)
+            return smac_rules_find_tech(r, value) >= 0 ||
+                   (parse_i32_strict(value, &v) == 0 && v > 0);
+        return valid_tech_id(value, strlen(value) + 1u) ||
+               (parse_i32_strict(value, &v) == 0 && v > 0);
+    }
+    if (smac_txt_ieq(kind, "SOCIAL"))
+        return valid_social_mod_value(value);
+    if (smac_txt_ieq(kind, "IMMUNITY") || smac_txt_ieq(kind, "ROBUST"))
+        return is_social_effect(value);
+    if (smac_txt_ieq(kind, "IMPUNITY") || smac_txt_ieq(kind, "PENALTY"))
+        return is_socio_model(value);
+    if (smac_txt_ieq(kind, "FACILITY") || smac_txt_ieq(kind, "FREEFAC")) {
+        if (parse_i32_strict(value, &v) != 0 || v < 1)
+            return 0;
+        if (r == NULL)
+            return 1;
+        size_t fac_slots = r->is_expansion ? SMAC_RULES_EXP_FACILITY_SLOTS
+                                           : SMAC_RULES_BASE_FACILITY_SLOTS;
+        return (size_t)v <= fac_slots && (size_t)v <= r->facility_count;
+    }
+    if (smac_txt_ieq(kind, "UNIT"))
+        return parse_i32_strict(value, &v) == 0 && v >= 0 &&
+               (r == NULL || (size_t)v < r->unit_count);
+    if (smac_txt_ieq(kind, "FREEABIL"))
+        return parse_i32_strict(value, &v) == 0 && v >= 0 &&
+               (r == NULL || (size_t)v < r->ability_count);
+    if (is_int_faction_mod(kind))
+        return parse_i32_strict(value, &v) == 0;
+    return 0;
+}
+
+static int parse_faction_mods(smac_faction *row, const char *line)
+{
+    rules_csv csv;
+    const char **f = csv.fields;
+    size_t cols = split_row(&csv, line);
+    if (cols % 2 && !f[cols - 1][0])
+        --cols;
+    if (cols < 2 || cols > SMAC_RULES_MAX_MODS * 2 || cols % 2)
+        return -1;
+
+    row->mod_count = cols / 2;
+    for (size_t i = 0; i < row->mod_count; ++i) {
+        if (!f[2 * i][0] || !f[2 * i + 1][0] ||
+            COPY(row->mods[i].kind, f[2 * i]) ||
+            COPY(row->mods[i].value, f[2 * i + 1]) ||
+            !valid_faction_mod(NULL, row->mods[i].kind, row->mods[i].value))
+            return -1;
+    }
+    return 0;
+}
+
+static int read_doc(const smac_vfs *vfs, const char *path, uint8_t **buf,
+                    smac_txt_doc *doc)
+{
+    size_t len = 0;
+    if (smac_vfs_read_file(vfs, path, SMAC_TXT_MAX_FILE_BYTES, buf, &len))
+        return -1;
+    return smac_txt_parse(*buf, len, doc);
+}
+
+static int parse_faction_doc(smac_faction *row, const smac_txt_doc *doc)
+{
+    const smac_txt_section *sec;
+    const smac_txt_section *bases;
+    const smac_txt_section *water;
+
+    if (lookup_section(doc, row->section_key, 1, &sec) ||
+        lookup_section(doc, "BASES", 1, &bases) ||
+        lookup_section(doc, "WATERBASES", 0, &water) ||
+        sec->line_count != SMAC_RULES_FACTION_SECTION_LINES || !bases->line_count ||
+        parse_faction_header(row, sec->lines[0]) ||
+        parse_faction_mods(row, sec->lines[1]))
+        return -1;
+
+    if (parse_faction_pref(&row->favored, sec->lines[2], 0) ||
+        parse_faction_pref(&row->aversion, sec->lines[3], 1))
+        return -1;
+
+    /* Lines 4..5 are faction adjective and lieutenant CSV rows; 6..22 are text lines. */
+    rules_csv text_csv;
+    for (size_t i = 4u; i <= 5u; ++i) {
+        if (split_row(&text_csv, sec->lines[i]) < 2u ||
+            !text_csv.fields[0][0] || !text_csv.fields[1][0])
+            return -1;
+    }
+
+    row->base_name_count = bases->line_count;
+    row->water_base_name_count = water ? water->line_count : 0u;
+    return 0;
+}
+
+static int load_faction(const smac_vfs *vfs, const char *line, smac_faction *row)
+{
+    rules_csv csv;
+    const char **f = csv.fields;
+    char path[SMAC_RULES_MAX_ID + sizeof ".txt" - 1];
+    uint8_t *buf = NULL;
+    smac_txt_doc doc = {0};
+
+    if (split_row(&csv, line) < 2 || !f[0][0] || !f[1][0] ||
+        COPY(row->file_stem, f[0]) || COPY(row->section_key, f[1]))
+        return -1;
+
+    int len = snprintf(path, sizeof path, "%s.txt", row->file_stem);
+    if (len < 0 || (size_t)len >= sizeof path)
+        return -1;
+
+    int result = read_doc(vfs, path, &buf, &doc);
+    if (result == 0)
+        result = parse_faction_doc(row, &doc);
+
+    smac_txt_free(&doc);
+    free(buf);
+    return result;
+}
+
+static int load_factions(const smac_vfs *vfs, const smac_txt_doc *doc, smac_rules *r)
+{
+    const smac_txt_section *base;
+    const smac_txt_section *extra;
+    if (lookup_section(doc, "FACTIONS", 1, &base) ||
+        lookup_section(doc, "NEWFACTIONS", 0, &extra))
+        return -1;
+
+    size_t extra_count = extra ? extra->line_count : 0u;
+    if (!base->line_count || base->line_count > SMAC_RULES_MAX_FACTIONS ||
+        extra_count > SMAC_RULES_MAX_FACTIONS - base->line_count)
+        return -1;
+
+    r->is_expansion = extra_count != 0;
+    r->faction_count = base->line_count + extra_count;
+    r->factions = calloc(r->faction_count, sizeof *r->factions);
+    if (!r->factions)
+        return -1;
+
+    for (size_t i = 0; i < base->line_count; ++i) {
+        if (load_faction(vfs, base->lines[i], &r->factions[i]))
+            return -1;
+    }
+    for (size_t i = 0; i < extra_count; ++i) {
+        if (load_faction(vfs, extra->lines[i], &r->factions[base->line_count + i]))
+            return -1;
+    }
+    for (size_t i = 0; i < r->faction_count; ++i) {
+        for (size_t j = 0; j < i; ++j) {
+            if (smac_txt_ieq(r->factions[i].file_stem, r->factions[j].file_stem) ||
+                smac_txt_ieq(r->factions[i].section_key, r->factions[j].section_key))
+                return -1;
+        }
+    }
+    return 0;
+}
+
+static int load_facilities(const smac_txt_doc *doc, smac_rules *r)
+{
+    size_t fac_slots = r->is_expansion ? SMAC_RULES_EXP_FACILITY_SLOTS : SMAC_RULES_BASE_FACILITY_SLOTS;
+    size_t proj_slots = r->is_expansion ? SMAC_RULES_EXP_PROJECT_SLOTS : SMAC_RULES_BASE_PROJECT_SLOTS;
+    size_t expected = fac_slots + proj_slots;
+    const smac_txt_section *sec;
+    if (lookup_section(doc, "FACILITIES", 1, &sec) ||
+        sec->line_count != expected || expected > SMAC_RULES_MAX_FACILITIES)
+        return -1;
+
+    smac_facility *facs = calloc(expected, sizeof *facs);
+    if (!facs)
+        return -1;
+
+    for (size_t i = 0; i < expected; ++i) {
+        int result = i < fac_slots ? parse_regular_facility(r, sec->lines[i], &facs[i])
+                                   : parse_project_facility(r, sec->lines[i], &facs[i]);
+        if (result) {
+            free(facs);
+            return -1;
+        }
+    }
+
+    r->facilities = facs;
+    r->facility_count = expected;
+    return 0;
+}
+
+static int load_tables(const smac_txt_doc *doc, smac_rules *r)
+{
+#define LOAD(member, count, name, limit, counted, parser) \
+    ((r->member = load_table(doc, (name), (limit), (counted), sizeof *r->member, \
+                             (parser), r, &r->count)) == NULL)
+
+    if (LOAD(techs, tech_count, "TECHNOLOGY", SMAC_RULES_MAX_TECHS, 0, parse_tech) ||
+        resolve_techs(r) ||
+        LOAD(rules, rule_count, "RULES", SMAC_RULES_MAX_RULES, 0, parse_rule) ||
+        LOAD(world_sizes, world_size_count, "WORLDSIZE", SMAC_RULES_MAX_WORLD_SIZES,
+             1, parse_world_size) ||
+        LOAD(chassis, chassis_count, "CHASSIS", SMAC_RULES_MAX_CHASSIS, 0, parse_chassis) ||
+        LOAD(reactors, reactor_count, "REACTORS", SMAC_RULES_MAX_REACTORS, 0, parse_reactor) ||
+        LOAD(weapons, weapon_count, "WEAPONS", SMAC_RULES_MAX_WEAPONS, 0, parse_weapon) ||
+        LOAD(defenses, defense_count, "DEFENSES", SMAC_RULES_MAX_DEFENSES, 0, parse_defense) ||
+        !unique_components(r) ||
+        LOAD(abilities, ability_count, "ABILITIES", SMAC_RULES_MAX_ABILITIES, 0, parse_ability) ||
+        LOAD(units, unit_count, "UNITS", SMAC_RULES_MAX_UNITS, 1, parse_unit))
+        return -1;
+
+#undef LOAD
+    const smac_txt_section *extra;
+    if (lookup_section(doc, "NEWFACTIONS", 0, &extra))
+        return -1;
+    if (extra) {
+        if (!extra->line_count)
+            return -1;
+        r->is_expansion = 1;
+    }
+    return load_facilities(doc, r);
+}
+
+int smac_rules_load(const smac_vfs *vfs, const char *rules_relpath, smac_rules *out)
+{
+    if (!out || !vfs || !rules_relpath)
+        return -1;
+
+    uint8_t *buf = NULL;
+    smac_txt_doc doc = {0};
+    smac_rules tmp = {0};
+    int failed = read_doc(vfs, rules_relpath, &buf, &doc) ||
+                 load_tables(&doc, &tmp) || load_factions(vfs, &doc, &tmp) ||
+                 smac_rules_validate(&tmp);
+    smac_txt_free(&doc);
+    free(buf);
+    if (failed) {
+        smac_rules_free(&tmp);
+        return -1;
+    }
+    smac_rules_free(out);
+    *out = tmp;
+    return 0;
+}
+
+static int valid_preq(const smac_rules *r, const char *id, size_t id_cap, int32_t idx)
+{
+    int32_t expected = 0;
+    return memchr(id, '\0', id_cap) != NULL &&
+           resolve_preq(r, id, &expected) == 0 &&
+           expected == idx;
+}
+
+static int valid_tables(const smac_rules *r)
+{
+#define TABLE(member, count, limit) (r->member && r->count && r->count <= (limit))
+
+    return TABLE(rules, rule_count, SMAC_RULES_MAX_RULES) &&
+           TABLE(world_sizes, world_size_count, SMAC_RULES_MAX_WORLD_SIZES) &&
+           TABLE(techs, tech_count, SMAC_RULES_MAX_TECHS) &&
+           TABLE(chassis, chassis_count, SMAC_RULES_MAX_CHASSIS) &&
+           TABLE(reactors, reactor_count, SMAC_RULES_MAX_REACTORS) &&
+           TABLE(weapons, weapon_count, SMAC_RULES_MAX_WEAPONS) &&
+           TABLE(defenses, defense_count, SMAC_RULES_MAX_DEFENSES) &&
+           TABLE(abilities, ability_count, SMAC_RULES_MAX_ABILITIES) &&
+           TABLE(units, unit_count, SMAC_RULES_MAX_UNITS) &&
+           TABLE(facilities, facility_count, SMAC_RULES_MAX_FACILITIES) &&
+           TABLE(factions, faction_count, SMAC_RULES_MAX_FACTIONS);
+
+#undef TABLE
+}
+
+static int valid_prereqs(const smac_rules *r)
+{
+#define CHECK_PREQ(member, count, id_field, idx_field) \
+    for (size_t i = 0; i < r->count; ++i) { \
+        if (!valid_preq(r, r->member[i].id_field, sizeof r->member[i].id_field, \
+                        r->member[i].idx_field)) \
+            return 0; \
+    }
+
+    CHECK_PREQ(techs, tech_count, preq1_id, preq1_idx)
+    CHECK_PREQ(techs, tech_count, preq2_id, preq2_idx)
+    CHECK_PREQ(chassis, chassis_count, preq_id, preq_idx)
+    CHECK_PREQ(reactors, reactor_count, preq_id, preq_idx)
+    CHECK_PREQ(weapons, weapon_count, preq_id, preq_idx)
+    CHECK_PREQ(defenses, defense_count, preq_id, preq_idx)
+    CHECK_PREQ(abilities, ability_count, preq_id, preq_idx)
+    CHECK_PREQ(units, unit_count, preq_id, preq_idx)
+    CHECK_PREQ(facilities, facility_count, preq_id, preq_idx)
+    CHECK_PREQ(facilities, facility_count, free_tech_id, free_tech_idx)
+
+#undef CHECK_PREQ
+    return 1;
+}
+
+static int valid_faction(const smac_rules *r, const smac_faction *row)
+{
+    if (!valid_str(row->file_stem, sizeof row->file_stem) ||
+        !valid_str(row->section_key, sizeof row->section_key) ||
+        !valid_str(row->formal_name, sizeof row->formal_name) ||
+        !valid_str(row->noun, sizeof row->noun) ||
+        !valid_str(row->plural_name, sizeof row->plural_name) ||
+        !valid_str(row->gender, sizeof row->gender) ||
+        !valid_str(row->leader_name, sizeof row->leader_name) ||
+        !valid_str(row->leader_gender, sizeof row->leader_gender) ||
+        !valid_faction_pref(&row->favored, 0) ||
+        !valid_faction_pref(&row->aversion, 1) ||
+        !row->base_name_count || !row->mod_count || row->mod_count > SMAC_RULES_MAX_MODS)
+        return 0;
+
+    for (size_t i = 0; i < row->mod_count; ++i) {
+        const smac_faction_mod *mod = &row->mods[i];
+        if (!valid_str(mod->kind, sizeof mod->kind) ||
+            !valid_str(mod->value, sizeof mod->value) ||
+            !valid_faction_mod(r, mod->kind, mod->value))
+            return 0;
+    }
+    return 1;
+}
+
+int smac_rules_validate(const smac_rules *r)
+{
+    if (!r || (r->is_expansion != 0 && r->is_expansion != 1) ||
+        !valid_tables(r) || !unique_tech_ids(r) || !unique_components(r) ||
+        !valid_prereqs(r) || has_tech_cycle(r))
+        return -1;
+
+    for (size_t i = 0; i < r->tech_count; ++i) {
+        if (!valid_str(r->techs[i].name, sizeof r->techs[i].name))
+            return -1;
+    }
+
+    for (size_t i = 0; i < r->chassis_count; ++i) {
+        if (r->chassis[i].triad < 0 || r->chassis[i].triad > 2)
+            return -1;
+    }
+
+    for (size_t i = 0; i < r->reactor_count; ++i) {
+        if (!valid_str(r->reactors[i].name, sizeof r->reactors[i].name) ||
+            !valid_str(r->reactors[i].short_name, sizeof r->reactors[i].short_name) ||
+            r->reactors[i].power <= 0)
+            return -1;
+    }
+
+    for (size_t i = 0; i < r->defense_count; ++i) {
+        if (r->defenses[i].mode < 0 || r->defenses[i].mode > 2)
+            return -1;
+    }
+
+    for (size_t i = 0; i < r->world_size_count; ++i) {
+        if (!valid_str(r->world_sizes[i].name, sizeof r->world_sizes[i].name) ||
+            r->world_sizes[i].width <= 0 || r->world_sizes[i].height <= 0)
+            return -1;
+    }
+
+    for (size_t i = 0; i < r->ability_count; ++i) {
+        if (!valid_str(r->abilities[i].name, sizeof r->abilities[i].name) ||
+            !memchr(r->abilities[i].abbrev, '\0', sizeof r->abilities[i].abbrev) ||
+            !valid_str(r->abilities[i].desc, sizeof r->abilities[i].desc))
+            return -1;
+    }
+
+    for (size_t i = 0; i < r->rule_count; ++i) {
+        const smac_rule_row *row = &r->rules[i];
+        if (row->col_count < 1u || row->col_count > 5u)
+            return -1;
+        int32_t idx;
+        if (!row->is_num[0] &&
+            (!row->raw[0][0] || !memchr(row->raw[0], '\0', sizeof row->raw[0]) ||
+             resolve_preq(r, row->raw[0], &idx)))
+            return -1;
+        for (size_t c = 1u; c < row->col_count; ++c) {
+            if (!row->is_num[c])
+                return -1;
+        }
+    }
+
+    for (size_t i = 0; i < r->unit_count; ++i) {
+        const smac_unit_proto *row = &r->units[i];
+        uint32_t valid_mask = (r->ability_count >= 32u) ? UINT32_MAX :
+                              ((UINT32_C(1) << r->ability_count) - 1u);
+        if (!valid_str(row->name, sizeof row->name) ||
+            (row->ability_bits & ~valid_mask) != 0u ||
+            !memchr(row->chassis_name, '\0', sizeof row->chassis_name) ||
+            !memchr(row->weapon_name, '\0', sizeof row->weapon_name) ||
+            !memchr(row->defense_name, '\0', sizeof row->defense_name) ||
+            find_chassis(r, row->chassis_name) < 0 ||
+            find_weapon(r, row->weapon_name) < 0 ||
+            find_defense(r, row->defense_name) < 0)
+            return -1;
+    }
+
+    size_t fac_slots = r->is_expansion ? SMAC_RULES_EXP_FACILITY_SLOTS : SMAC_RULES_BASE_FACILITY_SLOTS;
+    size_t proj_slots = r->is_expansion ? SMAC_RULES_EXP_PROJECT_SLOTS : SMAC_RULES_BASE_PROJECT_SLOTS;
+    if (r->facility_count != fac_slots + proj_slots)
+        return -1;
+
+    for (size_t i = 0; i < r->facility_count; ++i) {
+        const smac_facility *row = &r->facilities[i];
+        if (!row->name[0] || !memchr(row->name, '\0', sizeof row->name) ||
+            !row->desc[0] || !memchr(row->desc, '\0', sizeof row->desc) ||
+            row->is_project != (i >= fac_slots ? 1 : 0))
+            return -1;
+    }
+
+    for (size_t i = 0; i < r->faction_count; ++i) {
+        if (!valid_faction(r, &r->factions[i]))
+            return -1;
+        for (size_t j = 0; j < i; ++j) {
+            if (smac_txt_ieq(r->factions[i].file_stem, r->factions[j].file_stem) ||
+                smac_txt_ieq(r->factions[i].section_key, r->factions[j].section_key))
+                return -1;
+        }
+    }
+    return 0;
 }

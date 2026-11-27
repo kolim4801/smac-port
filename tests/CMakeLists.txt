@@ -105,3 +105,12 @@ target_include_directories(test_pcx PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(test_pcx PRIVATE smac_fmt smac_vfs smac_core)
 add_test(NAME pcx COMMAND test_pcx)
 set_tests_properties(pcx PROPERTIES TIMEOUT 180)
+
+# L1-RULES: section text parser and data-driven SMAC/SMAX rules loader.
+add_executable(test_rules test_rules.c)
+target_include_directories(test_rules PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_compile_definitions(test_rules PRIVATE
+  SMAC_TEST_SCRATCH_DIR="${CMAKE_CURRENT_BINARY_DIR}")
+target_link_libraries(test_rules PRIVATE smac_rules smac_fmt smac_vfs smac_core)
+add_test(NAME rules COMMAND test_rules)
+set_tests_properties(rules PROPERTIES TIMEOUT 180)
