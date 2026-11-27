@@ -7,6 +7,16 @@ inspection via `od`/`file`/`stat` (dumps not committed), 2026-11-17.
 
 ## PCX (760 files)
 
+- Status: `759/760` `.pcx` files align RLE runs per scanline. The remaining
+  `1/760` (`Color Blind Palette/hof_5_3.pcx.pcx`, 240×119, `bpl=240`) spans a
+  63-byte RLE run across scanlines `117->118`, ending cleanly at `28,560`
+  planar bytes and the exact `0x0C` palette offset. `smac_pcx_decode` decodes
+  bounded continuous planar RLE across all `760/760` `.pcx` files and rejects
+  plane overflow (`height * bytes_per_line`) and trailing pre-palette bytes.
+  Decoder APIs in `src/fmt/pcx.h` / `src/fmt/pcx.c` also include
+  `smac_pcx_to_rgba32` and `smac_pcx_free`. Corpus headers and palette trailers
+  were verified across all `760/760` files (`manuf=0x0A`, `ver=5`, `enc=1`,
+  `bpp=8`, `nplanes=1`, `0x0C` + 768-byte VGA palette at `EOF-769`).
 - Standard ZSoft PCX: header version 5, single plane, 8 bpp; 256-entry VGA
   palette trailer verified on probed files (palette-lead byte 0x0C at
   EOF−769 followed by 768 RGB bytes); standard PCX RLE body.

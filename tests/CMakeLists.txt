@@ -98,3 +98,10 @@ target_compile_definitions(test_vfs PRIVATE
 target_link_libraries(test_vfs PRIVATE smac_vfs smac_core)
 add_test(NAME vfs COMMAND test_vfs)
 set_tests_properties(vfs PROPERTIES TIMEOUT 180)
+
+# L1-PCX: bounded ZSoft v5 8-bpp RLE PCX decoder and opt-in 760-file corpus test.
+add_executable(test_pcx test_pcx.c)
+target_include_directories(test_pcx PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(test_pcx PRIVATE smac_fmt smac_vfs smac_core)
+add_test(NAME pcx COMMAND test_pcx)
+set_tests_properties(pcx PROPERTIES TIMEOUT 180)

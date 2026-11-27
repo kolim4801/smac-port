@@ -69,7 +69,7 @@ No complete original archive is a public test fixture.
 | L1-08 | L1-07 | Corresponding bounded map/scenario reader | Counts/relationships match observations; truncation rejected | Pending |
 | L1-09 | L1-04 | One save version/record family notes | Phase/identity/RNG/password unknowns explicit; no byte dumps | Partial (6 SMAC/SMAX/hotseat .sav fixtures minted + manifest + initial header/curtain notes; full version/record-family notes pending follow-up L1-09 RE slice) |
 | L1-10 | L1-09 | Corresponding save reader and native mapping | Private reference state matches; malformed inputs rejected | Pending |
-| L1-11 | L1-03 | PCX/palette transparency notes then separate decoder slice | Pixel/color/alpha probes match; bounded decoding | Notes started (e8851ce) |
+| L1-11 | L1-03 | PCX/palette transparency notes then separate decoder slice | Pixel/color/alpha probes match; bounded decoding | Partial (bounded ZSoft v5 PCX decoder in src/fmt/pcx.{h,c} and 760-file corpus test green; transparency-index/palette-sharing probe open under OPEN-007) |
 | L1-12 | L1-03 | One CVR part/assembly/animation question | Prose geometry/ordering evidence; no inferred untested normals | Notes started (e8851ce) |
 | L1-13 | L1-12 | Corresponding CVR reader/view probe | Private comparison passes; cache cost measured | Pending |
 | L1-14 | L1-03 | WAV sample inventory/one encoding reader | Durations/channels match; truncated input rejected | Notes started (e8851ce) |
