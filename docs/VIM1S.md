@@ -44,18 +44,31 @@ Result: **1 646 176 B** static-pie, stripped (≤ 12 MB §7 budget). Under dummy
 the `--render auto` path logs `no opengles2 render driver` and falls back to the
 software rasterizer by design (L0-3).
 
-Cross-arch ctest (qemu-user binfmt is registered on the build host) under a VIM1S-class
-cgroup scope — `systemd-run --scope -p MemoryMax=1600M -p CPUQuota=400%`:
+**Full-board-class QEMU smoke (4 cores)** uses cross-arch ctest with qemu-user
+binfmt registered on the build host (functional/determinism smoke only; emulator
+overhead makes wall-clock `perf` gates native-only per `MASTER-PLAN.md §7`).
 
 ```sh
 SDL_VIDEODRIVER=dummy systemd-run --scope --quiet \
   -p MemoryMax=1600M -p CPUQuota=400% \
-  ctest --test-dir /srv/storage/tmp/smac-vim1s/build-musl -E "^render" --output-on-failure
+  ctest --test-dir /srv/storage/tmp/smac-vim1s/build-musl -E "^(render|perf)" --output-on-failure --no-tests=error
 ```
 
-`-E "^render"`: the GL-dependent `render`/`render_e2e_gles2` tests need the host
-offscreen+EGL stack, absent from the static dummy-only SDL2 — **9/9 passed**
-(L0-6, 2026-11-17), incl. `replay`/`replay_e2e` under aarch64+qemu.
+`-E "^(render|perf)"`: `render*` requires the host offscreen+EGL stack absent
+from static dummy SDL2, and `perf*` wall-clock frame/startup limits run on native
+hardware — **9/9 passed** (L0-6, 2026-11-17), incl. `replay`/`replay_e2e`.
+
+**Strict MASTER-PLAN.md §7 proxy acceptance (2 cores)** runs on a **native ARM64
+proxy** (not `qemu-user`), including `-L perf -V`:
+
+```sh
+SDL_VIDEODRIVER=dummy systemd-run --scope --quiet \
+  -p MemoryMax=512M -p CPUQuota=200% -p AllowedCPUs=0-1 -p MemorySwapMax=0 \
+  ctest --test-dir /srv/storage/tmp/smac-vim1s/build-musl -E "^(render|perf)" --output-on-failure --no-tests=error && \
+SDL_VIDEODRIVER=dummy systemd-run --scope --quiet \
+  -p MemoryMax=512M -p CPUQuota=200% -p AllowedCPUs=0-1 -p MemorySwapMax=0 \
+  ctest --test-dir /srv/storage/tmp/smac-vim1s/build-musl -L perf -V --no-tests=error
+```
 
 ## 3. Build path B — board SDL2 .so (KMSDRM/HDMI path)
 

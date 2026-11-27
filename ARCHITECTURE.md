@@ -1,7 +1,9 @@
 # Architecture proposal
 
-Planning baseline, 2026-11-17. No engine implementation is claimed. Scope, evidence,
-budgets and OPEN/OWN definitions are authoritative in
+Status as of 2026-11-27. `core`, `platform`, `render`, and `input` have L0
+foundations implemented (`edb99e7`..`d42581f`). `vfs`, `fmt`, `rules`, `sim`,
+`ui`, and `audio` remain L1+ stubs. Scope, evidence, budgets and OPEN/OWN
+definitions are authoritative in
 [MASTER-PLAN](docs/plan/MASTER-PLAN.md). Decisions are in [DECISIONS](DECISIONS.md).
 
 ## Module map

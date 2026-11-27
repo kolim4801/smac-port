@@ -1,9 +1,10 @@
 # smac-port — Master Plan
 
-Bootstrap planning baseline, **2026-11-17**. New C11/SDL2 engine for Linux x86_64
-and ARM64; minimum target Khadas VIM1S. This is a plan, not a claim of implemented
-features or measured performance. [AGENTS.md](../../AGENTS.md) and
-[LEGAL.md](../../LEGAL.md) bind every milestone.
+Implementation baseline, **2026-11-27**. L0 host foundations and initial VIM1S KMSDRM/replay bring-up are in place (`edb99e7`..`d42581f`),
+while `L0-06`–`L0-08`, `L0-12`, and `L0-13` remain partial (physical input/device gates and L2+ real-sim budgets still open).
+Staged OWN-1 installed-tree intake (`8e1a4c8`) and initial L1 format notes (`e8851ce`..`5fbc452`) are in place;
+gameplay modules (`vfs`, `fmt`, `rules`, `sim`, `ui`, `audio`) remain stubs.
+[AGENTS.md](../../AGENTS.md) and [LEGAL.md](../../LEGAL.md) bind every milestone.
 
 ## 0. Requirements and scope precedence
 
@@ -19,8 +20,10 @@ features or measured performance. [AGENTS.md](../../AGENTS.md) and
   unqualified original multiplayer parity.
 * No game code/assets/data in this repository. Owner-copy data is loaded at runtime.
   C11, SDL2, CMake/Ninja, clang/gcc; no Python or C++ core. One agent/writer per repo.
-* Budgets in §7 are gates. All work is sliced; copy-dependent work waits on OWN-1.
-  This pass changes only the seven requested Markdown documents.
+* Budgets in §7 are gates. All work is sliced. OWN-1 installed-tree intake is staged
+  (`manifests/gog-1.1-pracx-ddraw-en-installed.sha256`, `8e1a4c8`); pristine-vs-PRACX
+  patch separation, offline installer/manual intake, and census remain open under
+  L1-01/L1-02 and OPEN-002.
 
 ## 1. Feature inventory — parity source of truth
 
@@ -30,7 +33,7 @@ Public facts and source URLs are in [research-notes](../formats/research-notes.m
 G01..G12 below refer to its gameplay evidence index; S01 identifies the GOG edition.
 **All rows start PLANNED / owner verification pending.** Public sources establish
 coverage domains, not an exhaustive enumeration of a particular installed build.
-OWN-1 and OPEN-012 block the final inventory freeze, not asset-free L0 work.
+OWN-1 and OPEN-012 block the final inventory freeze; L0 host foundations are in place with `L0-06`–`L0-08`/`L0-12`/`L0-13` partial, and L1 format RE is active.
 
 L1 must walk every menu/submenu, both manuals, bundled scenarios and all data
 catalogues. Expand each P-* row into atomic probes with edition, installed-file
@@ -149,8 +152,9 @@ Every future format note records provenance/build, container/layout facts,
 endianness, bounds/invariants, encodings, unknowns, probe method and dependent P-*
 rows. Private reference images/audio may support visual comparison; they are never
 committed. Each performance change gets §7 measurements. Before future commits the
-repository review hook must use codex-oauth + gpt-6.1-sol; only confirmed
-`VERDICT: FAIL` blocks, outages warn. This planning task performs no git writes.
+repository review hook uses `/usr/local/bin/aio-review-gate` (`gemini-flex -> codex-oauth -> openai-flex -> agy`).
+A confirmed `VERDICT: FAIL` blocks the commit, and outages produce warnings.
+The 1:1 original comparison harness (DECISIONS D-018) uses a native x86_64 Wine rig with Xorg dummy on `aio-rs` at `/srv/storage/tmp/smac-mint/` and a Mac Lima x86_64 VM via `aio-remote exec mac`, both kept outside git.
 
 ## 3. Engine architecture proposal
 
@@ -276,16 +280,18 @@ input, duplicate touch-generated mouse events, disconnects and resume.
    and precedence where observed. Fail with filename/section diagnostics on unsupported
    constructs; never silently drop a rule. No forked tech tree or faction constants.
 5. **Resources:** decode verified PCX/CVR and fonts lazily; caches are private and
-   keyed by input hash plus decoder version. Font technology and any extra dependency
-   await OPEN-009 and a size/licence decision. No system-font substitution may count
-   as final presentation parity without evidence.
-6. **Audio:** document WAV encodings, speech triggers and AMB music sequencing. Separate
+   keyed by input hash plus decoder version. The font census includes `ALPHC___.TTF`,
+   `arialn.fot`, and the four `arialn*.ttf` fonts. D-016 specifies `dlopen` for
+   `libfreetype`/`libSDL2_ttf` and a static-musl fallback. Verify rights, metrics and
+   layout under OPEN-009.
+6. **Audio:** document WAV encodings, speech triggers and AMB music sequencing. The GOG
+   `voices/*.mp3` set contains 154 MPEG-2 Layer III files, decoded under D-015 via runtime `dlopen` of system `libav*` (zero bundled codecs, static-musl fallback). Separate
    presentation RNG from simulation RNG. Bound decoded samples and voice queues;
    preserve cue priority and all required musical behavior at the gate.
-7. **Video:** independently probe WVE headers, stream timing and audio in both games.
-   EA TQI/ADPCM is the public lead, not a header test result. Evaluate a native
-   decoder versus a system-provided, dynamically loaded codec library under OPEN-010.
-   No dependency is approved by this proposal. LEGAL §6 forbids bundled optional
+7. **Video:** D-015 specifies native C11 decoding for the 37 root `*.flc` files
+   (`0xAF12`) and `dlopen` of system `libav*` for the 61 `movies/*.wve` files (`SCHl`).
+   Verify container and codec variants, stream timing and audio in both games under
+   OPEN-010. LEGAL §6 forbids bundled optional
    runtime codecs and static LGPL linkage. Missing playback may be a diagnosed
    development configuration, but a release claiming parity must play all required
    media. Preconverted replacement movies are not the default parity solution.
@@ -338,7 +344,7 @@ merging. Improve data structures/caches rather than weakening rules or AI.
 Detailed slices and dependencies are in [ROADMAP.md](../../ROADMAP.md). Each dispatch
 is one bounded subtask with a maximum of about **35 tool calls**, verification and
 handover included. Large rows are mandatory parameterized series, never one giant
-worker assignment. The organizer's live CHECKLIST.md remains the dispatch source.
+worker assignment. `ROADMAP.md` is the canonical tracked slice list.
 
 | Gate | Scope | Acceptance / blockers |
 |---|---|---|
@@ -357,7 +363,7 @@ evidence. A blocker does not authorize a lower-fidelity substitute.
 
 | ID | Unresolved question / required evidence | Gate |
 |---|---|---|
-| OWN-1 | Owner's lawful GOG installer or installed tree, manuals and permission/access to run controlled observations, outside git; hashes and pristine/optional-patch split | L1 and all real-content slices |
+| OWN-1 | Installed-tree intake staged (`8e1a4c8`, 1,771-file manifest); pristine-vs-PRACX patch separation, offline installer/manual intake, and census remain open under L1-01/L1-02 and OPEN-002. | L1-01/02 partial; blocks final inventory freeze |
 | OWN-2 | Real VIM1S with usable Linux image, local storage, display and measurement access | L0 physical viability; L4/L5 acceptance |
 | OWN-3 | Touch display and enough identifiable controllers/keyboard/mouse configurations for six-human isolation/recovery testing | L0 feasibility; L3–L5 input acceptance |
 | OPEN-001 | Public rights attribution versus complete asset/mark chain; owner package notices and EULA | L1 attribution audit |
@@ -367,13 +373,13 @@ evidence. A blocker does not authorize a lower-fidelity substitute.
 | OPEN-005 | Legacy map/scenario layout, events/objectives, topology and editor output compatibility | L1/L4 |
 | OPEN-006 | Save versions/layout/RNG/password/state mapping; safe original-format read/write and native migration | L1/L4 |
 | OPEN-007 | PCX palette semantics, CVR geometry/animation/composition and cache costs | L1/L2/L4 |
-| OPEN-008 | WAV variants, AMB semantics, music selection/transitions and original audio behaviors | L1/L4 |
-| OPEN-009 | Font files/rights/metrics, layout data, localization and renderer dependency | L1/L4 |
-| OPEN-010 | Every WVE variant/codec/timing and decoder/dependency choice with size/licence cost | L1/L4 |
+| OPEN-008 | D-015 sets the runtime `dlopen` `libav*` MP3 decoder baseline (consistent with D-012/LEGAL §6). Complete the audio census and verify WAV variants, speech triggers, AMB semantics, music selection/transitions and original audio behavior. | L1/L4 |
+| OPEN-009 | D-016 sets the font renderer baseline. Complete the font census and verify rights, metrics, layout data, localization and fallback rendering. | L1/L4 |
+| OPEN-010 | D-015 sets the FLC/WVE decoder baseline. Complete the media census and verify container variants, codecs, timing, audio and dependency size/licence costs. | L1/L4 |
 | OPEN-011 | Final original player limits, connection modes and hotseat handover/diplomacy/password semantics | L1/L3; historical remote facts only |
 | OPEN-012 | Complete build-specific menu/content census, names/counts and original faction/editor constraints | L1 inventory freeze |
 | OPEN-013 | Original RNG/AI/rounding/update order, manual-versus-build conflicts and bugs; define observable parity probes without importing unofficial fixes | L2–L5 |
-| OPEN-014 | Physical input identity and safe reconnect/rebind for SDL2/Linux seats; shared-device privacy limits | L0 design; L3/L5 physical gate |
+| OPEN-014 | D-017 sets the input design baseline. Verify physical input identity and safe reconnect/rebind for SDL2/Linux seats and check shared-device privacy limits. | L0 design; L3/L5 physical gate |
 | OPEN-015 | Target Linux GLES2/software/KMSDRM or window-system viability and permissions; sustained thermals | L0/L4 |
 | OPEN-016 | Representative workload hashes/entity counts, worst cases and reproducible performance protocol | L1 freeze; all performance gates |
 | OPEN-017 | Save/editor export losslessness, unknown-field handling and original executable round-trip acceptance set | L1 design; L4/L5 |

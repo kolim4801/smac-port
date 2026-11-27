@@ -1,16 +1,15 @@
 # Roadmap — bounded implementation slices
 
-Planning baseline, 2026-11-17. [MASTER-PLAN §8](docs/plan/MASTER-PLAN.md#8-roadmap-l0l5)
-owns milestone gates; §1 owns feature scope and §7 owns budgets. This document
-expands dispatches. **Nothing below is marked implemented.** FMT-0 is the public
-survey delivered by this documentation pass; owner-file RE has not started.
+Status as of 2026-11-27. `ROADMAP.md` is the canonical tracked slice tracker.
+[MASTER-PLAN §8](docs/plan/MASTER-PLAN.md#8-roadmap-l0l5) owns milestone gates,
+§1 owns feature scope, and §7 owns budgets. `check-clean` and the L0 CTests are active.
 
 ## Dispatch contract
 
 One agent/writer, one slice at a time, about **35 tool calls maximum per dispatch**
 including review, verification and checkpoint. Reserve the final five calls for
-checks and handover. Before starting, read AGENTS.md, the organizer's live
-CHECKLIST.md and the relevant P-*/OPEN items. Respect any tighter watchdog time cap.
+checks and handover. Before starting, read AGENTS.md and the relevant P-*/OPEN
+items. Respect any tighter watchdog time cap.
 
 Each dispatch names inputs, exact files/symbols, one bounded output and a measurable
 check. A series row is **not** one dispatch: instantiate `-a`, `-b`, etc. with a
@@ -19,11 +18,9 @@ three closely related cases. Census slices cover at most 20 records/commands eac
 If a result reveals more work, record the remaining question as a new slice; do not
 declare the gate passed. No late-stage row authorizes an unbounded rewrite.
 
-For every slice: preserve pre-existing work; run the relevant targeted checks;
-run `check-clean` once that target exists; report measured results or the exact
-blocker. The future L0 gate must create `check-clean`; this planning pass cannot
-claim it ran. Future commits obey the repository review hook. This document does
-not authorize staging/committing during the docs-only bootstrap task.
+For every slice, preserve pre-existing work, run `check-clean` and the relevant
+targeted checks, and report measured results or the exact blocker. Commits obey
+the repository review hook.
 
 Paths for builds/temp are `build/` or `/srv/storage/tmp`, with
 `TMPDIR=/srv/storage/tmp`. No Python. Proprietary fixtures, logs containing game
@@ -34,21 +31,21 @@ is not replaced by invented rules or substitute art.
 
 L0 is asset-free; use original synthetic geometry/text and trivial test rules.
 
-| Slice | Input / prerequisite | Bounded deliverable | Acceptance |
-|---|---|---|---|
-| L0-01 | Current docs | C11 CMake/Ninja scaffold and one smoke executable | gcc/clang compile with warnings; no C++/Python |
-| L0-02 | L0-01 | `check-clean`/test harness and clean package-file allowlist | Deliberate prohibited fixture detected; clean synthetic tree passes |
-| L0-03 | L0-01 | SDL window/event lifecycle and error reporting | Open/close/resize/focus/suspend sequence without leaks |
-| L0-04 | L0-03 | Synthetic draw-list/GLES2 scene | Renderer name recorded, clipping/palette test scene correct |
-| L0-05 | L0-04 | Software implementation of same scene | Matching ordering/colors/hit coordinates; no GPU required |
-| L0-06 | L0-03, OWN-3 for physical test | Input identity feasibility note and one minimal Linux/SDL probe | Distinguish supported sources; document merged-device limitations |
-| L0-07 | L0-06 | Registered-seat/epoch authority state machine | Inactive/stale input rejected before focus and commands |
-| L0-08 | L0-07 | Mouse/key, pad and touch action mapping on one synthetic screen | Same action trace; touch-generated mouse duplication suppressed |
-| L0-09 | L0-01 | Pure synthetic transition and specified seedable RNG | Fixed seed/input reproduces state; invalid command does not mutate |
-| L0-10 | L0-09 | Native synthetic state encoder/replay checkpoint | Save/load continuation equals uninterrupted run |
-| L0-11 | L0-10 | Cross-compiler/architecture replay comparison | x86_64 and native ARM64 hashes identical |
-| L0-12 | L0-04/05/09 | RSS/frame/round/startup instrumentation and proxy recipe | Repeatable synthetic metrics under §7 limits |
-| L0-13 | L0-05/08/12, OWN-2/3 | Real VIM1S renderer/input feasibility test | Both render paths, touch/pad/seat authority and target logs |
+| Slice | Input / prerequisite | Bounded deliverable | Acceptance | Status |
+|---|---|---|---|---|
+| L0-01 | Current docs | C11 CMake/Ninja scaffold and one smoke executable | gcc/clang compile with warnings; no C++/Python | Done (edb99e7) |
+| L0-02 | L0-01 | `check-clean`/test harness and clean package-file allowlist | Deliberate prohibited fixture detected; clean synthetic tree passes | Done (edb99e7) |
+| L0-03 | L0-01 | SDL window/event lifecycle and error reporting | Open/close/resize/focus/suspend sequence without leaks | Done (2f315af) |
+| L0-04 | L0-03 | Synthetic draw-list/GLES2 scene | Renderer name recorded, clipping/palette test scene correct | Done (6d164a6) |
+| L0-05 | L0-04 | Software implementation of same scene | Matching ordering/colors/hit coordinates; no GPU required | Done (6d164a6) |
+| L0-06 | L0-03, OWN-3 for physical test | Input identity feasibility note and one minimal Linux/SDL probe | Distinguish supported sources; document merged-device limitations | Partial (6d164a6 SDL2 seats; D-017/OPEN-014 policy) |
+| L0-07 | L0-06 | Registered-seat/epoch authority state machine | Inactive/stale input rejected before focus and commands | Partial (6d164a6 synthetic authority gate; multi-human hotplug lock + physical isolation open under L0-06/L3-SIM/OWN-3) |
+| L0-08 | L0-07 | Mouse/key, pad and touch action mapping on one synthetic screen | Same action trace; touch-generated mouse duplication suppressed | Partial (6d164a6 synthetic mouse/pad/touch action mapping green; physical multi-device gate open under L0-06/07/OWN-3) |
+| L0-09 | L0-01 | Pure synthetic transition and specified seedable RNG | Fixed seed/input reproduces state; invalid command does not mutate | Done (6d164a6) |
+| L0-10 | L0-09 | Native synthetic state encoder/replay checkpoint | Save/load continuation equals uninterrupted run | Done (6d164a6) |
+| L0-11 | L0-10 | Cross-compiler/architecture replay comparison | x86_64 and native ARM64 hashes identical | Done (d42581f, bd2acc471cbbc983 match) |
+| L0-12 | L0-04/05/09 | RSS/frame/round/startup instrumentation and proxy recipe | Repeatable synthetic metrics under §7 limits | Partial (perf_budgets_documented anchor + VIM1S §7 cgroup proxy recipe in place; real §7 measurements attach from L2 per VIM1S.md) |
+| L0-13 | L0-05/08/12, OWN-2/3 | Real VIM1S renderer/input feasibility test | Both render paths, touch/pad/seat authority and target logs | Partial (d42581f KMSDRM/dummy smoke green; OWN-3 physical gate open) |
 
 **L0 gate:** native build/replay checks, both render paths, authority filtering,
 instrumented proxy and physical feasibility pass. Other asset-free slices can
@@ -60,28 +57,33 @@ Every slice below requires **OWN-1** in addition to listed dependencies. Write
 facts-only notes first; reader implementation is a later dispatch using those notes.
 No complete original archive is a public test fixture.
 
-| Slice series | Additional prerequisite | One-dispatch scope | Acceptance |
-|---|---|---|---|
-| L1-01 | None | Identify installer/installed edition, patch and language profile | Hash-labelled source; pristine and optional patch paths separated |
-| L1-02 | L1-01 | Manifest generation/verification for one file class | Required/missing/modified classifications reproduce |
-| L1-03 | L1-02 | Safe installed-tree import and immutable VFS root | Original unchanged; traversal/case-collision negative tests |
-| L1-04 | L1-01 | One menu/manual/catalogue census batch | ≤20 entries mapped to P-* and probes, with unknowns |
-| L1-05 | L1-03/04 | One rules/faction/text section grammar and invariants | Independent input perturbation confirms prose specification |
-| L1-06 | L1-05 | Reader/interpreter for that section | Synthetic boundaries and private owner records agree |
-| L1-07 | L1-04 | Map topology or one map/scenario record family notes | Save/edit/reload observations identify stable fields/invariants |
-| L1-08 | L1-07 | Corresponding bounded map/scenario reader | Counts/relationships match observations; truncation rejected |
-| L1-09 | L1-04 | One save version/record family notes | Phase/identity/RNG/password unknowns explicit; no byte dumps |
-| L1-10 | L1-09 | Corresponding save reader and native mapping | Private reference state matches; malformed inputs rejected |
-| L1-11 | L1-03 | PCX/palette transparency notes then separate decoder slice | Pixel/color/alpha probes match; bounded decoding |
-| L1-12 | L1-03 | One CVR part/assembly/animation question | Prose geometry/ordering evidence; no inferred untested normals |
-| L1-13 | L1-12 | Corresponding CVR reader/view probe | Private comparison passes; cache cost measured |
-| L1-14 | L1-03 | WAV sample inventory/one encoding reader | Durations/channels match; truncated input rejected |
-| L1-15 | L1-03 | One AMB structure or scheduling experiment | Repeated event/transition observation; unknowns retained |
-| L1-16 | L1-03 | Font/container/metrics inventory and dependency proposal | Rights/size/ARM cost documented before any extra dependency |
-| L1-17 | L1-03 | One movie header/codec/timing class and decoder proposal | Actual owner stream identified; no extension-only inference |
-| L1-18 | L1-04 | One original hotseat/setup/diplomacy probe | Player cap, handover and deferred proposal evidence recorded |
-| L1-19 | L1-04 | Freeze one benchmark workload (base or expansion) | Private save/trace hash, entity counts, relevance and timing boundaries |
-| L1-20 | Completed series | Catalogue and format completeness audit, one domain per dispatch | No unmapped required data/menu item; OPEN-012/016 resolved |
+| Slice series | Additional prerequisite | One-dispatch scope | Acceptance | Status |
+|---|---|---|---|---|
+| L1-01 | None | Identify installer/installed edition, patch and language profile | Hash-labelled source; pristine and optional patch paths separated | Partial (8e1a4c8 1771-file manifest; optional extractor open) |
+| L1-02 | L1-01 | Manifest generation/verification for one file class | Required/missing/modified classifications reproduce | Partial (8e1a4c8 1771-file manifest; optional extractor open) |
+| L1-03 | L1-02 | Safe installed-tree import and immutable VFS root | Original unchanged; traversal/case-collision negative tests | Pending |
+| L1-04 | L1-01 | One menu/manual/catalogue census batch | ≤20 entries mapped to P-* and probes, with unknowns | Pending |
+| L1-05 | L1-03/04 | One rules/faction/text section grammar and invariants | Independent input perturbation confirms prose specification | Notes started (e8851ce) |
+| L1-06 | L1-05 | Reader/interpreter for that section | Synthetic boundaries and private owner records agree | Pending |
+| L1-07 | L1-04 | Map topology or one map/scenario record family notes | Save/edit/reload observations identify stable fields/invariants | Notes started (e8851ce) |
+| L1-08 | L1-07 | Corresponding bounded map/scenario reader | Counts/relationships match observations; truncation rejected | Pending |
+| L1-09 | L1-04 | One save version/record family notes | Phase/identity/RNG/password unknowns explicit; no byte dumps | In progress (a981912/5fbc452 Wine rig boots; .sav minting pending) |
+| L1-10 | L1-09 | Corresponding save reader and native mapping | Private reference state matches; malformed inputs rejected | Pending |
+| L1-11 | L1-03 | PCX/palette transparency notes then separate decoder slice | Pixel/color/alpha probes match; bounded decoding | Notes started (e8851ce) |
+| L1-12 | L1-03 | One CVR part/assembly/animation question | Prose geometry/ordering evidence; no inferred untested normals | Notes started (e8851ce) |
+| L1-13 | L1-12 | Corresponding CVR reader/view probe | Private comparison passes; cache cost measured | Pending |
+| L1-14 | L1-03 | WAV sample inventory/one encoding reader | Durations/channels match; truncated input rejected | Notes started (e8851ce) |
+| L1-14b | L1-03 | GOG `voices/*.mp3` header/variant census and D-015 runtime `dlopen` `libav*` notes | 154 MPEG-2 Layer III streams inventoried; missing-library fallback documented | Pending |
+| L1-14c | L1-14b | Bounded runtime `dlopen` `libav*` MP3 decoder and static-musl fallback (D-015) | All 154 owner MP3s decode cleanly; synthetic truncation rejected | Pending |
+| L1-15 | L1-03 | One AMB structure or scheduling experiment | Repeated event/transition observation; unknowns retained | Notes started (e8851ce) |
+| L1-16 | L1-03 | Font/container/metrics inventory and dependency proposal. GOG includes `ALPHC___.TTF` and 4 `arialn*.ttf` files (D-016). | Rights/size/ARM cost documented before any extra dependency; Win32 metric probe criteria recorded | Notes started (e8851ce) |
+| L1-16b | L1-16 | Runtime `dlopen` `libfreetype`/`libSDL2_ttf` glyph/metric probe vs Win32 renders (D-016) | Glyph advances and line layout match private Wine/Win32 reference renders; static-musl headless fallback builds | Pending |
+| L1-17 | L1-03 | One movie header/codec/timing class and decoder proposal | Actual owner stream identified; no extension-only inference | Notes started (e8851ce) |
+| L1-17b | L1-03 | GOG root `*.flc` (`0xAF12`) header/frame/chunk census and native C11 notes (D-015) | All 37 FLC streams inventoried; bounds/timing unknowns explicit | Pending |
+| L1-17c | L1-17b | Bounded native C11 FLC (`0xAF12`) decoder (D-015) | All 37 owner FLCs decode cleanly; synthetic malformed/truncated inputs rejected | Pending |
+| L1-18 | L1-04 | One original hotseat/setup/diplomacy probe | Player cap, handover and deferred proposal evidence recorded | Pending |
+| L1-19 | L1-04 | Freeze one benchmark workload (base or expansion) | Private save/trace hash, entity counts, relevance and timing boundaries | Pending |
+| L1-20 | Completed series | Catalogue and format completeness audit, one domain per dispatch | No unmapped required data/menu item; OPEN-012/016 resolved | Pending |
 
 L1 series continue until all required surfaces have reviewed notes and bounded
 readers. Installer extraction is its own optional L1-01 follow-up after a dependency

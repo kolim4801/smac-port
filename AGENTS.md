@@ -33,12 +33,12 @@ hardware target: Khadas VIM1S. Family sibling of `swat3-port` / `isleforge` / `r
 6. **Deterministic rules engine:** turn resolution is a pure, replay-verifiable function
    of (saved-game state, ordered inputs); combat RNG must be seedable. Data (faction
    scripts, tech tree) is loaded from the owner's copy — never hardcoded forks of it.
-7. **Pre-commit gate:** before every `git commit`, let the hook review the staged diff —
-   strictly **codex-oauth + gpt-6.1-sol** (hook Regelstand a3/a4; DeepSeek retired
-   2026-11-17). Only a confirmed `VERDICT: FAIL` blocks; API/network outages warn but do
-   not block. Bypass only consciously via `SKIP_REVIEW_GATE=1`.
+7. **Pre-commit gate:** before every `git commit`, let the hook review the staged diff
+   using `/usr/local/bin/aio-review-gate` (`gemini-flex -> codex-oauth -> openai-flex -> agy`).
+   A confirmed `VERDICT: FAIL` blocks the commit. API/network outages emit warnings
+   and allow the commit. Bypass only via `SKIP_REVIEW_GATE=1`.
 8. **One repo = one agent.** No concurrent writers. Watchdog workers: stay within the
-   tool-call/time caps, keep `check-clean` green, follow the slice in CHECKLIST.md.
+   tool-call/time caps, keep `check-clean` green, and follow the assigned slice in `ROADMAP.md`.
 9. **Never build in `/tmp`** (7.9 GB tmpfs): use `build/` in-repo or `/srv/storage/tmp`.
 
 ## Repo map
@@ -49,5 +49,5 @@ hardware target: Khadas VIM1S. Family sibling of `swat3-port` / `isleforge` / `r
 - `docs/formats/` — clean-room RE notes per file format (notes only, no decomp code).
 - `manifests/` — SHA-256 manifests for the owner's GOG edition (installer + installed
   tree, family style). `tools/` — C11 format dumpers and installer helpers.
-- Checklists live in the organizer watchdog (`organizer/watchdog/checklists/smac-port.md`);
-  `CHECKLIST.md` here is a live symlink, not committed.
+- `ROADMAP.md` is the canonical tracked slice list. `CHECKLIST.md` remains gitignored
+  if used locally.

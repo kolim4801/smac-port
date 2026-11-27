@@ -39,11 +39,11 @@ inspection via `od`/`file`/`stat` (dumps not committed), 2026-11-17.
 
 ## Fonts
 
-- Root ships four Arial Narrow TTFs (regular/bold/italic/bold-italic,
-  ~124–130 KB each). These are third-party licensed fonts: **never
-  redistribute, never commit**; the engine loads them from the owner tree
-  only. Metrics/fallback/substitution parity and any renderer dependency:
-  OPEN-009 (needs a DECISIONS size/licence entry if a font library is added).
+- The install root contains `ALPHC___.TTF` (39,048 B), `arialn.fot` (1,409 B)
+  and four Arial Narrow TTFs (`arialn*.ttf`, regular/bold/italic/bold-italic,
+  ~124–130 KB each). Keep these files out of git and distributions. D-016
+  resolves OPEN-009 at baseline. Load the TTFs only from the owner VFS via
+  system font libraries opened at runtime with `dlopen()`.
 
 ## Non-engine graphics in the tree (classify, ignore in engine)
 

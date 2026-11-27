@@ -1,8 +1,9 @@
 # Backlog
 
-Planning baseline, 2026-11-17. This is required work beyond the first foundation
-slices, not a list of optional gameplay additions. [MASTER-PLAN §1](docs/plan/MASTER-PLAN.md#1-feature-inventory--parity-source-of-truth)
-defines coverage; [ROADMAP](ROADMAP.md) defines dispatches. All entries are **open**.
+Status as of 2026-11-27. The L0 foundations, VIM1S bring-up, OWN-1 manifest and
+initial L1 format notes are in place. All unverified items remain open.
+[MASTER-PLAN §1](docs/plan/MASTER-PLAN.md#1-feature-inventory--parity-source-of-truth)
+defines coverage, and [ROADMAP](ROADMAP.md) defines dispatches.
 Expand series into ≤35-tool-call tasks before dispatch. Dependencies below are in
 addition to the normal roadmap predecessors.
 
@@ -13,9 +14,9 @@ feature completion; `P2` blocks final acceptance. Priority is not permission to 
 
 | ID / priority | Tags and required outcome | Depends on | Roadmap / inventory |
 |---|---|---|---|
-| B-001 / P0 | [LEGAL][FMT] Freeze exact GOG build, optional patch state, manual/content manifest | OWN-1, OPEN-002 | L1-01/02; all P-* |
+| B-001 / P0 | [LEGAL][FMT] Freeze exact GOG build, optional patch state, manual/content manifest. Partial: 8e1a4c8 manifest; extractor/manual census open | OWN-1, OPEN-002 | L1-01/02; all P-* |
 | B-002 / P0 | [PARITY] Finish menu, command and data-record census in bounded batches | OWN-1, OPEN-012 | L1-04/20; all P-* |
-| B-003 / P0 | [INPUT][HOTSEAT] Resolve per-device keyboard/mouse identity and safe rebind recovery | OWN-3, OPEN-014 | L0-06/07; P-42/43 |
+| B-003 / P0 | [INPUT][HOTSEAT] Resolve per-device keyboard/mouse identity and safe rebind recovery. In progress: 6d164a6 SDL2 seats + D-017 | OWN-3, OPEN-014 | L0-06/07; P-42/43 |
 | B-004 / P0 | [FMT] Text grammars, encoded strings, substitution/control rules and override precedence | OWN-1, OPEN-004 | L1-05/06; P-06/14/35/38 |
 | B-005 / P1 | [FMT][PARITY] Legacy map/scenario and save mapping, RNG/phase retention and lossless export | OWN-1, OPEN-005/006/017 | L1-07–10, L4-08; P-37/38/41 |
 | B-006 / P1 | [FMT][PERF] CVR components/animation, palette behavior and bounded view caches | OWN-1, OPEN-007 | L1-11–13, L2-02; P-25/39 |
@@ -32,7 +33,7 @@ feature completion; `P2` blocks final acceptance. Priority is not permission to 
 | B-017 / P1 | [PARITY][INPUT] All map/scenario/faction authoring functions and shipped tutorial/scenario workflows | OWN-1, OPEN-005/012 | L4-06/07; P-37/38 |
 | B-018 / P1 | [INPUT] Workshop/reports/Datalinks and every exceptional dialog/text field on touch and pad | OWN-1/3 | L3-11, L4-12; P-33–36/43 |
 | B-019 / P1 | [HOTSEAT] Six-human/mixed-AI privacy, pending diplomacy, save/load, elimination/revival | OWN-1/3, OPEN-011/014 | L3-12, L5-04; P-42 |
-| B-020 / P0 | [PERF] Freeze representative workloads and target Linux renderer viability | OWN-1/2, OPEN-015/016 | L0-13, L1-19 |
+| B-020 / P0 | [PERF] Freeze representative workloads and target Linux renderer viability. In progress: d42581f VIM1S bring-up; L1-19 freeze open | OWN-1/2, OPEN-015/016 | L0-13, L1-19 |
 | B-021 / P2 | [PERF] Real VIM1S sustained memory/latency/animation/audio measurements on both paths | OWN-2 | L4-13/14, L5-07 |
 | B-022 / P2 | [LEGAL][FMT] Private fixture exclusion, malicious lengths/paths, interrupted atomic writes | OWN-1 for private validation | L5-05/06; P-41 |
 | B-023 / P2 | [PARITY] Exhaustive rule-record/command audit and cross-platform replay across both rulesets | OWN-1/2/3 | L5-01–03/08; all in-scope P-* |
