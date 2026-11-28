@@ -335,6 +335,27 @@ static int test_vfs_sandbox(void)
         len == 8u && memcmp(buf, "ov-alpha", 8u) == 0);
   free(buf);
   buf = NULL;
+  uint8_t pbuf[SMAC_VFS_HEAD_BYTES + 1u];
+  size_t pcopied = 0u, ptotal = 0u;
+  SCHECK(smac_vfs_entry_head(vfs, "empty.dat", pbuf, SMAC_VFS_HEAD_BYTES,
+                             &pcopied, &ptotal) == 0 &&
+         pcopied == 0u && ptotal == 0u);
+  SCHECK(smac_vfs_entry_head(vfs, "sub/alpha.txt", NULL, 4u, &pcopied,
+                             &ptotal) != 0);
+  SCHECK(smac_vfs_entry_head(vfs, "sub/alpha.txt", pbuf, 0u, &pcopied,
+                             &ptotal) != 0);
+  SCHECK(smac_vfs_entry_head(vfs, "sub/alpha.txt", pbuf,
+                             SMAC_VFS_HEAD_BYTES + 1u, &pcopied, &ptotal) != 0);
+  SCHECK(smac_vfs_entry_head(vfs, "sub/alpha.txt", pbuf, 4u, NULL,
+                             &ptotal) != 0);
+  SCHECK(smac_vfs_entry_head(vfs, "no/such.txt", pbuf, 4u, &pcopied,
+                             &ptotal) != 0);
+  SCHECK(smac_vfs_entry_head(vfs, "sub/alpha.txt", pbuf, 3u, &pcopied,
+                             &ptotal) == 0 &&
+         pcopied == 3u && ptotal == 8u && memcmp(pbuf, "ov-", 3u) == 0);
+  SCHECK(smac_vfs_entry_head(vfs, "sub/alpha.txt", pbuf, SMAC_VFS_HEAD_BYTES,
+                             &pcopied, NULL) == 0 &&
+         pcopied == 8u && memcmp(pbuf, "ov-alpha", 8u) == 0);
   tf = fopen(p, "r+b");
   SCHECK(tf != NULL);
   SCHECK(fwrite("tampered", 1u, 8u, tf) == 8u);
@@ -343,6 +364,9 @@ static int test_vfs_sandbox(void)
   SCHECK(close_rc == 0);
   SCHECK(smac_vfs_read_file(vfs, "sub/alpha.txt", 16u, &buf, &len) != 0 &&
         buf == NULL);
+  SCHECK(smac_vfs_entry_head(vfs, "sub/alpha.txt", pbuf, SMAC_VFS_HEAD_BYTES,
+                             &pcopied, &ptotal) == 0 &&
+         pcopied == 8u && ptotal == 8u && memcmp(pbuf, "ov-alpha", 8u) == 0);
 
   /* Later manifest matching post-open tampered bytes cannot bypass open-time digest. */
   uint8_t d_tam[32];

@@ -114,3 +114,10 @@ target_compile_definitions(test_rules PRIVATE
 target_link_libraries(test_rules PRIVATE smac_rules smac_fmt smac_vfs smac_core)
 add_test(NAME rules COMMAND test_rules)
 set_tests_properties(rules PROPERTIES TIMEOUT 180)
+
+# L1-MAP: bounded TERRANMAP .MP reader and opt-in 4-map owner corpus test.
+add_executable(test_map test_map.c)
+target_include_directories(test_map PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(test_map PRIVATE smac_fmt smac_vfs smac_core)
+add_test(NAME map COMMAND test_map)
+set_tests_properties(map PROPERTIES TIMEOUT 180)

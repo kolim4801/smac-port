@@ -52,6 +52,19 @@ int smac_vfs_exists(const smac_vfs *vfs, const char *relpath);
 int smac_vfs_read_file(const smac_vfs *vfs, const char *relpath,
                        size_t max_bytes, uint8_t **out_buf, size_t *out_len);
 
+enum { SMAC_VFS_HEAD_BYTES = 16 };
+
+/* Returns up to `SMAC_VFS_HEAD_BYTES` leading bytes and the total byte size
+ * captured in the immutable open-time snapshot during `smac_vfs_open` (no
+ * extra disk I/O or heap allocation). Use `smac_vfs_read_file`,
+ * `smac_vfs_hash_file`, or `smac_vfs_verify_manifest` for live disk
+ * re-verification. Rejects `out_buf == NULL`, `cap == 0`,
+ * `cap > SMAC_VFS_HEAD_BYTES`, `out_copied == NULL`, or absent paths.
+ * Returns 0 on success. */
+int smac_vfs_entry_head(const smac_vfs *vfs, const char *relpath,
+                        uint8_t *out_buf, size_t cap,
+                        size_t *out_copied, size_t *out_total_len);
+
 /* Stream-hash one file inside VFS into `out_digest` and verify against the
  * open-time SHA-256 snapshot and containment checks; returns 0 on success. */
 int smac_vfs_hash_file(const smac_vfs *vfs, const char *relpath,

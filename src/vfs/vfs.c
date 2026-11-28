@@ -54,6 +54,8 @@ typedef struct {
   ino_t st_ino;
   off_t st_size;
   uint8_t sha256[SMAC_SHA256_DIGEST_SIZE];
+  uint8_t head[SMAC_VFS_HEAD_BYTES];
+  uint8_t head_len;
 } vfs_entry;
 
 typedef struct {
@@ -294,8 +296,11 @@ static int vfs_reopen_dir_cursor(int dir_fd)
 }
 
 static int vfs_hash_fd_exact(int fd, off_t expected_size,
-                             uint8_t out_digest[SMAC_SHA256_DIGEST_SIZE])
+                             uint8_t out_digest[SMAC_SHA256_DIGEST_SIZE],
+                             uint8_t *out_head, uint8_t *out_head_len)
 {
+  if (out_head_len != NULL)
+    *out_head_len = 0u;
   if (expected_size < 0)
     return -1;
   smac_sha256_ctx ctx;
@@ -313,6 +318,16 @@ static int vfs_hash_fd_exact(int fd, off_t expected_size,
       break;
     if ((uintmax_t)n > exp - total)
       return -1;
+    if (total < SMAC_VFS_HEAD_BYTES) {
+      size_t offset = (size_t)total;
+      size_t count = SMAC_VFS_HEAD_BYTES - offset;
+      if (count > (size_t)n)
+        count = (size_t)n;
+      if (out_head != NULL)
+        memcpy(out_head + offset, buf, count);
+      if (out_head_len != NULL)
+        *out_head_len = (uint8_t)(offset + count);
+    }
     total += (uintmax_t)n;
     smac_sha256_update(&ctx, buf, (size_t)n);
   }
@@ -325,7 +340,9 @@ static int vfs_hash_fd_exact(int fd, off_t expected_size,
 static int vfs_list_push(vfs_list *list, const char *rel, const char *lower,
                          int from_overlay, dev_t st_dev, ino_t st_ino,
                          off_t st_size,
-                         const uint8_t sha256[SMAC_SHA256_DIGEST_SIZE])
+                         const uint8_t sha256[SMAC_SHA256_DIGEST_SIZE],
+                         const uint8_t head[SMAC_VFS_HEAD_BYTES],
+                         uint8_t head_len)
 {
   if (list->count == list->cap) {
     size_t ncap = list->cap == 0u ? 64u : list->cap * 2u;
@@ -355,6 +372,8 @@ static int vfs_list_push(vfs_list *list, const char *rel, const char *lower,
   dst->st_ino = st_ino;
   dst->st_size = st_size;
   memcpy(dst->sha256, sha256, SMAC_SHA256_DIGEST_SIZE);
+  memcpy(dst->head, head, head_len);
+  dst->head_len = head_len;
   return 0;
 }
 
@@ -562,7 +581,8 @@ static int vfs_scan_dir(int root_fd, int dir_fd, const char *prefix, int depth,
         break;
       }
       uint8_t dig[SMAC_SHA256_DIGEST_SIZE];
-      if (vfs_hash_fd_exact(rfd, st1.st_size, dig) != 0 ||
+      uint8_t head[SMAC_VFS_HEAD_BYTES], head_len;
+      if (vfs_hash_fd_exact(rfd, st1.st_size, dig, head, &head_len) != 0 ||
           fstat(rfd, &st2) != 0 || !vfs_stat_match(&st2, &st1)) {
         close(rfd);
         err = 1;
@@ -574,7 +594,7 @@ static int vfs_scan_dir(int root_fd, int dir_fd, const char *prefix, int depth,
       char norm[VFS_PATH_CAP], low[VFS_PATH_CAP];
       if (vfs_norm_path(child, norm, low, sizeof norm) != 0 ||
           vfs_list_push(out, norm, low, from_overlay, st1.st_dev, st1.st_ino,
-                        st1.st_size, dig) != 0) {
+                        st1.st_size, dig, head, head_len) != 0) {
         err = 1;
         break;
       }
@@ -633,19 +653,19 @@ static int vfs_merge(const vfs_list *base, const vfs_list *overlay,
     }
     if (vfs_list_push(merged, pick->rel, pick->lower, pick->from_overlay,
                       pick->st_dev, pick->st_ino, pick->st_size,
-                      pick->sha256) != 0)
+                      pick->sha256, pick->head, pick->head_len) != 0)
       return -1;
   }
   while (i < base->count) {
     const vfs_entry *e = &base->items[i++];
     if (vfs_list_push(merged, e->rel, e->lower, e->from_overlay, e->st_dev,
-                      e->st_ino, e->st_size, e->sha256) != 0)
+                      e->st_ino, e->st_size, e->sha256, e->head, e->head_len) != 0)
       return -1;
   }
   while (j < overlay->count) {
     const vfs_entry *e = &overlay->items[j++];
     if (vfs_list_push(merged, e->rel, e->lower, e->from_overlay, e->st_dev,
-                      e->st_ino, e->st_size, e->sha256) != 0)
+                      e->st_ino, e->st_size, e->sha256, e->head, e->head_len) != 0)
       return -1;
   }
   if (vfs_has_path_prefix_conflict(merged))
@@ -870,6 +890,31 @@ int smac_vfs_read_file(const smac_vfs *vfs, const char *relpath,
   return 0;
 }
 
+int smac_vfs_entry_head(const smac_vfs *vfs, const char *relpath,
+                        uint8_t *out_buf, size_t cap,
+                        size_t *out_copied, size_t *out_total_len)
+{
+  if (out_copied != NULL)
+    *out_copied = 0u;
+  if (out_total_len != NULL)
+    *out_total_len = 0u;
+  if (out_buf == NULL || cap == 0u || cap > SMAC_VFS_HEAD_BYTES ||
+      out_copied == NULL)
+    return -1;
+  const vfs_entry *ent = vfs_find(vfs, relpath);
+  if (ent == NULL || ent->st_size < 0 ||
+      (uintmax_t)ent->st_size > (uintmax_t)SIZE_MAX)
+    return -1;
+  size_t avail = (size_t)ent->head_len;
+  size_t to_copy = avail < cap ? avail : cap;
+  if (to_copy > 0u)
+    memcpy(out_buf, ent->head, to_copy);
+  *out_copied = to_copy;
+  if (out_total_len != NULL)
+    *out_total_len = (size_t)ent->st_size;
+  return 0;
+}
+
 int smac_vfs_hash_file(const smac_vfs *vfs, const char *relpath,
                        uint8_t out_digest[SMAC_SHA256_DIGEST_SIZE])
 {
@@ -882,7 +927,7 @@ int smac_vfs_hash_file(const smac_vfs *vfs, const char *relpath,
   int fd = vfs_open_entry(vfs, ent, &st1);
   if (fd < 0)
     return -1;
-  int rc = vfs_hash_fd_exact(fd, ent->st_size, out_digest);
+  int rc = vfs_hash_fd_exact(fd, ent->st_size, out_digest, NULL, NULL);
   if (rc != 0 || fstat(fd, &st2) != 0 || !vfs_stat_match(&st2, &st1)) {
     close(fd);
     return -1;
@@ -978,7 +1023,7 @@ static enum vfs_verify_status vfs_verify_entry_fd(
   *bytes_budget -= (uint64_t)st1->st_size;
 
   uint8_t actual[SMAC_SHA256_DIGEST_SIZE];
-  int ok = vfs_hash_fd_exact(rfd, st1->st_size, actual) == 0 &&
+  int ok = vfs_hash_fd_exact(rfd, st1->st_size, actual, NULL, NULL) == 0 &&
            fstat(rfd, &st2) == 0 && vfs_stat_match(&st2, st1);
   close(rfd);
   if (!ok)
