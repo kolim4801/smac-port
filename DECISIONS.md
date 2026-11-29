@@ -31,3 +31,39 @@ obligations, loading mode, transitive dependencies, and stripped and installed s
 on x86_64 and ARM64. Demonstrate ARM viability with memory and CPU measurements.
 Record offline availability, missing-library behavior, alternatives and owner
 approval where required. Baseline approval does not substitute for this evidence.
+
+### Dependency evidence
+
+**D-015 — Runtime media libraries.** The following Slice 1 (`L1-14b/c`) metrics
+were observed on Debian 13 `amd64`. Installed sizes are package sizes, and
+transitive library counts were obtained with `ldd`.
+
+| Package | Installed version | Installed size (KiB) | Transitive libraries |
+| --- | --- | ---: | ---: |
+| `libavcodec61` | `7:7.1.5-0+deb13u1` | 16,613 | 95 |
+| `libavutil59` | `7:7.1.5-0+deb13u1` | 1,252 | 21 |
+
+The system shared libraries (LGPL-2.1-or-later) load strictly at runtime:
+libraries are first opened with dlopen(..., RTLD_NOW | RTLD_LOCAL) for symbol,
+ABI major/minor (runtime minor >= build minor), and decoder compatibility
+verification (unloading cleanly via dlclose() on rejection), and only pinned
+with RTLD_NODELETE once compatibility succeeds. The port has zero bundled
+codecs, zero static linkage to these libraries, and zero DT_NEEDED references
+to them. Once verified and lazily loaded, the libav* libraries stay mapped at
+~26.4 MiB host x86_64 VmRSS, well within MASTER-PLAN §7's 192 MiB steady
+limit, preventing repeated transitive library initialization leaks and reload
+churn across voice clips while keeping full LeakSanitizer active without
+suppression files.
+
+`libavutil` and `libavcodec` decode GOG `voices/*.mp3` using the `"mp3"` or
+`"mp3float"` decoder. Slice 2 (`L1-17`) will add `libavformat61` and the
+`movies/*.wve` streaming reader and document both under `D-015`. If the
+required `libav*` headers or runtime `.so` files are absent, the MP3
+availability check returns `0` and valid inputs return
+`SMAC_MP3_ERR_UNAVAILABLE` without crashing or leaking resources.
+
+A native C11 replacement would duplicate MP3 and EA TQI/ADPCM codecs in the
+repository. Dynamic loading reuses OS-maintained packages without incurring
+codec redistribution obligations for the port. Target ARM64 installed sizes
+and sustained VIM1S CPU and memory measurements remain open under
+`OWN-2`/`L4-14`.

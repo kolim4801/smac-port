@@ -46,13 +46,48 @@ to game events needs the command census
 
 ## Voices — `voices/*.mp3` (154 files)
 
-MPEG-2 Layer III (v2 headers; 22.05 kHz belongs to MPEG-2, not MPEG-1;
-probed files 64 kbps, mono). This GOG edition stores voice-over as MP3 where
-the 1999 release used WAV — an edition-specific container. A native decode
-path (public-domain decoder as new dependency, or dynamically loaded system
-codec) requires a DECISIONS entry with size/licence justification
-(AGENTS.md rule 4; LEGAL §6 forbids bundled optional codecs and static LGPL
-linkage).
+All 154 files were verified as MPEG-2 Layer III (`ver == 2`, `layer == 1`),
+64 kbps CBR mono at 22,050 Hz. File sizes span `65,828..349,622` bytes. The
+audit found zero ID3v2 headers and zero ID3v1 trailers.
+
+Of the 154 files, 153 are pure concatenated MPEG-2 Layer III frame streams,
+with 208 or 209 bytes per 576-sample frame. The remaining file appends an
+8,204-byte MusicMatch Jukebox 2.50 metadata trailer that begins with 12 zero
+bytes followed by `"18273645"` and ends with
+`"Brava Software Inc.             2.50            "`. Across all files,
+150,280 valid MPEG-2 Layer III frames yield 86,561,280 decoded PCM frames.
+The longest clip is 963,648 PCM frames (43.70 s).
+
+The bounded reader in `src/fmt/mp3.{h,c}` validates files in pure C11. It
+accepts `4..SMAC_MP3_MAX_FILE_BYTES` bytes (16 MiB maximum), an optional valid
+ID3v2 tag (`v2..v4`), and a strict contiguous stream of MPEG-1, MPEG-2, or
+MPEG-2.5 Layer III frames with a constant sample rate and channel count,
+rejecting reserved MPEG emphasis (`emph == 2`).
+Optional leading ID3v2 headers require major version 2, 3, or 4, minor version != 0xFF, flags == 0, four synchsafe size bytes < 0x80, and 10 + tag_size < len (tags with non-zero flags such as extended headers, compression, unsynchronization, or footers fail closed).
+It caps the stream at `SMAC_MP3_MAX_MPEG_FRAMES` (32,768 MPEG frames) and
+`SMAC_MP3_MAX_FRAMES` (8M PCM frames). It accepts exact EOF, a 128-byte
+`"TAG"` ID3v1 trailer, or a MusicMatch 2.50 trailer and rejects arbitrary
+trailing data. A MusicMatch 2.50 trailer must be
+`<= SMAC_MP3_MAX_MM_BYTES` (16 KiB), including `0..16` leading zero pad
+bytes. The reader verifies the exact 30-byte header
+(`"18273645\0\0"`, `"1.010000\0\0"`, `"2.500000\0\0"`) followed by
+226 ASCII spaces, a structured metadata body of length-prefixed printable
+ASCII records with NUL padding followed by a nonempty run of `'-'` bytes
+(parsing records sequentially until the entire remaining suffix through
+`len - 68` is `'-'` bytes, so field lengths ending in `0x2D` are handled safely),
+a monotonic table of five little-endian 32-bit offsets satisfying `off <= o[0] <= o[1] <= o[2] <= o[3] <= o[4] <= len - 68`,
+`o[3] in [off + pad, off + pad + 1]`, and `o[4] - o[3] == 256`, and the exact 48-byte footer with
+`"Brava Software Inc."` and `"2.50"` space-padded to 32 and 16 bytes,
+respectively.
+
+The reader normalizes decoded audio to host-endian signed 16-bit interleaved
+PCM. Per D-015, it uses `dlopen()` at runtime to load system `libavcodec` and
+`libavutil` and selects the `"mp3"` or `"mp3float"` decoder. It returns
+`SMAC_MP3_ERR_UNAVAILABLE` when `SMAC_HAVE_LIBAV_HEADERS` is disabled or the
+runtime libraries are absent. Decoding enables strict
+`AV_EF_CRCCHECK | AV_EF_EXPLODE` error detection, checks AVFrame decode_error_flags and AV_FRAME_FLAG_CORRUPT, and requires total decoded PCM
+frames to equal the exact expected frame count from the validated MPEG headers,
+failing closed with `SMAC_MP3_ERR_INVALID` on concealed errors or dropped frames.
 
 ## Dynamic music — `fx/*.amb` (8 files)
 
