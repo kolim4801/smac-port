@@ -72,7 +72,7 @@ No complete original archive is a public test fixture.
 | L1-11 | L1-03 | PCX/palette transparency notes then separate decoder slice | Pixel/color/alpha probes match; bounded decoding | Partial (bounded ZSoft v5 PCX decoder in src/fmt/pcx.{h,c} and 760-file corpus test green; transparency-index/palette-sharing probe open under OPEN-007) |
 | L1-12 | L1-03 | One CVR part/assembly/animation question | Prose geometry/ordering evidence; no inferred untested normals | Notes started (e8851ce) |
 | L1-13 | L1-12 | Corresponding CVR reader/view probe | Private comparison passes; cache cost measured | Pending |
-| L1-14 | L1-03 | WAV sample inventory/one encoding reader | Durations/channels match; truncated input rejected | Notes started (e8851ce) |
+| L1-14 | L1-03 | WAV sample inventory/one encoding reader | Durations/channels match; truncated input rejected | Done (bounded C11 RIFF PCM WAV decoder in src/fmt/wav.{h,c} and 354-file fx/*.wav owner corpus test green on x86_64 and ARM64) |
 | L1-14b | L1-03 | GOG `voices/*.mp3` header/variant census and D-015 runtime `dlopen` `libav*` notes | 154 MPEG-2 Layer III streams inventoried; missing-library fallback documented | Pending |
 | L1-14c | L1-14b | Bounded runtime `dlopen` `libav*` MP3 decoder and static-musl fallback (D-015) | All 154 owner MP3s decode cleanly; synthetic truncation rejected | Pending |
 | L1-15 | L1-03 | One AMB structure or scheduling experiment | Repeated event/transition observation; unknowns retained | Notes started (e8851ce) |

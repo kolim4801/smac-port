@@ -15,9 +15,34 @@ All RIFF little-endian, Microsoft PCM:
 | 3 | 16-bit mono 44100 Hz |
 | 2 | 16-bit stereo 22050 Hz |
 
-Reader contract: accept PCM 8/16-bit, mono/stereo, 22050/44100 Hz; fail
-closed on compressed/unknown fmt chunks. Cue/trigger mapping to game events
-needs the command census (OPEN-012).
+The full-corpus audit verified all 354/354 files:
+
+- Exact RIFF sizes (`riff_size + 8 == file_len`).
+- 16-byte `fmt ` chunks with `format_tag == 1` (PCM),
+  `block_align == channels * (bits / 8)`, and
+  `byte_rate == sample_rate * block_align`.
+- Aligned, non-empty `data` chunks (0 unaligned, 0 empty).
+- Optional standard `LIST` and `smpl` metadata subchunks with padding to
+  2-byte boundaries.
+
+The bounded pure-C11 RIFF PCM decoder in `src/fmt/wav.{h,c}` normalizes
+8-bit unsigned and 16-bit little-endian PCM to host-endian signed 16-bit
+interleaved PCM. Its limits are `SMAC_WAV_MAX_FILE_BYTES = 16 MiB` and
+`SMAC_WAV_MAX_FRAMES = 8M`. It passes synthetic round-trip and boundary
+tests and decodes all 354/354 owner `.wav` files.
+
+Reader contract: require a flat little-endian RIFF `WAVE` container from
+44 bytes through 16 MiB, with `riff_size + 8 == file_len` and a zero pad byte
+after each odd-sized chunk. A single top-level PCM `fmt ` chunk (16 bytes,
+or 18 bytes with `cbSize == 0`) specifies 8- or 16-bit PCM, mono or stereo,
+at 22050 or 44100 Hz. It must precede a single non-empty, block-aligned
+top-level `data` chunk with at most 8M frames. The reader skips non-sample
+metadata such as `smpl` and structurally validates non-`wavl` `LIST` and
+embedded `RIFF` container chunks up to `SMAC_WAV_MAX_LIST_DEPTH = 64` nested
+levels. Deeper nesting, `LIST`/`wavl` wave lists, duplicate `fmt ` or `data`
+chunks, and compressed or unknown encodings fail closed. Cue/trigger mapping
+to game events needs the command census
+(OPEN-012).
 
 ## Voices — `voices/*.mp3` (154 files)
 

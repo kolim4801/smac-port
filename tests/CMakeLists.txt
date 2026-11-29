@@ -121,3 +121,10 @@ target_include_directories(test_map PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(test_map PRIVATE smac_fmt smac_vfs smac_core)
 add_test(NAME map COMMAND test_map)
 set_tests_properties(map PROPERTIES TIMEOUT 180)
+
+# L1-WAV: bounded RIFF PCM WAV decoder and opt-in 354-file corpus test.
+add_executable(test_wav test_wav.c)
+target_include_directories(test_wav PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(test_wav PRIVATE smac_fmt smac_vfs smac_core)
+add_test(NAME wav COMMAND test_wav)
+set_tests_properties(wav PROPERTIES TIMEOUT 180)
