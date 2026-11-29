@@ -35,6 +35,12 @@ void smac_rules_free(smac_rules *r)
     free(r->units);
     free(r->facilities);
     free(r->factions);
+    free(r->terrain);
+    free(r->resources);
+    free(r->time_controls);
+    free(r->citizens);
+    free(r->socio_models);
+    free(r->natural_landmarks);
     memset(r, 0, sizeof *r);
 }
 
@@ -192,6 +198,11 @@ static int strip_comment_after_commas(const char *line, size_t skip_commas,
     memcpy(out, line, len);
     out[len] = '\0';
     return 0;
+}
+
+static size_t trim_trailing_empty(const char *const *f, size_t cols)
+{
+    return (cols > 0u && !f[cols - 1u][0]) ? (cols - 1u) : cols;
 }
 
 static int parse_tech(const smac_rules *r, const char *line, void *entry)
@@ -690,15 +701,28 @@ static int valid_str(const char *s, size_t cap)
     return s != NULL && memchr(s, '\0', cap) != NULL && s[0] != '\0';
 }
 
-static int is_social_effect(const char *s)
+static int find_social_effect_idx(const char *s)
 {
-    static const char *const effects[] = {
+    static const char *const effects[SMAC_RULES_SOCIO_EFFECTS] = {
         "ECONOMY", "EFFIC", "SUPPORT", "TALENT", "MORALE", "POLICE",
         "GROWTH", "PLANET", "PROBE", "INDUSTRY", "RESEARCH",
     };
 
-    return in_word_list(s, effects, sizeof effects / sizeof effects[0]);
+    for (size_t i = 0; i < SMAC_RULES_SOCIO_EFFECTS; ++i) {
+        if (smac_txt_ieq(s, effects[i]))
+            return (int)i;
+    }
+    return -1;
 }
+
+static int is_social_effect(const char *s)
+{
+    return find_social_effect_idx(s) >= 0;
+}
+
+static const char *const k_socio_categories[SMAC_RULES_SOCIO_CATEGORIES] = {
+    "Politics", "Economics", "Values", "Future Society",
+};
 
 static int is_socio_model_in_category(const char *category, const char *model)
 {
@@ -953,6 +977,243 @@ static int load_factions(const smac_vfs *vfs, const smac_txt_doc *doc, smac_rule
     return 0;
 }
 
+static int parse_terrain(const smac_rules *r, const char *line, void *entry)
+{
+    rules_csv csv;
+    const char **f = csv.fields;
+    smac_terrain_order *row = entry;
+    size_t cols = split_row(&csv, line);
+    return cols < 8u || !f[0][0] || !f[2][0] || !f[5][0] ||
+           !f[6][0] || !f[7][0] ||
+           COPY(row->name, f[0]) || PREQ(row, f[1]) ||
+           COPY(row->sea_name, f[2]) ||
+           parse_preq(r, f[3], row->sea_preq_id, sizeof row->sea_preq_id,
+                      &row->sea_preq_idx) ||
+           parse_i32_strict(f[4], &row->turns) || row->turns < 0 ||
+           COPY(row->order_str, f[5]) || COPY(row->letter, f[6]) ||
+           COPY(row->shortcut, f[7]);
+}
+
+static int parse_resource_cell(const char *field, int32_t *value);
+
+static int parse_resource_info(const smac_rules *r, const char *line, void *entry)
+{
+    rules_csv csv;
+    const char **f = csv.fields;
+    smac_resource_info *row = entry;
+    (void)r;
+
+    return split_row(&csv, line) < 5u || !f[0][0] || COPY(row->name, f[0]) ||
+           parse_resource_cell(f[1], &row->nutrients) ||
+           parse_resource_cell(f[2], &row->minerals) ||
+           parse_resource_cell(f[3], &row->energy) ||
+           parse_resource_cell(f[4], &row->unused);
+}
+
+static int parse_resource_cell(const char *field, int32_t *value)
+{
+    if (strcmp(field, "*") == 0) {
+        *value = SMAC_RESOURCE_IGNORED;
+        return 0;
+    }
+    return parse_i32_strict(field, value) || *value < 0;
+}
+
+static int load_worldbuilder(const smac_txt_doc *doc, smac_rules *r)
+{
+    const smac_txt_section *sec;
+    if (lookup_section(doc, "WORLDBUILDER", 1, &sec) ||
+        sec->line_count != SMAC_RULES_WORLDBUILDER_ROWS)
+        return -1;
+
+    rules_csv csv;
+    const char **f = csv.fields;
+    char clean[1024];
+    for (size_t i = 0; i < sec->line_count; ++i) {
+        if (strip_comment_after_commas(sec->lines[i], 0u, clean, sizeof clean))
+            return -1;
+        size_t cols = trim_trailing_empty(f, split_row(&csv, clean));
+        if (i == 25u) {
+            if (cols != 5u ||
+                parse_ints_strict(f, r->worldbuilder.continent_ratios, 5u))
+                return -1;
+            for (size_t k = 0; k < 5u; ++k) {
+                if (r->worldbuilder.continent_ratios[k] < 0)
+                    return -1;
+            }
+            r->worldbuilder.params[i] = r->worldbuilder.continent_ratios[0];
+        } else if (cols != 1u ||
+                   parse_i32_strict(f[0], &r->worldbuilder.params[i]) ||
+                   r->worldbuilder.params[i] < 0) {
+            return -1;
+        }
+    }
+    r->has_worldbuilder = 1;
+    return 0;
+}
+
+static int parse_time_control(const smac_rules *r, const char *line, void *entry)
+{
+    rules_csv csv;
+    const char **f = csv.fields;
+    smac_time_control *row = entry;
+    (void)r;
+
+    size_t cols = trim_trailing_empty(f, split_row(&csv, line));
+    if (cols != 8u || !f[0][0] || COPY(row->name, f[0]) ||
+        parse_ints_strict(f + 1, row->values, 7u))
+        return -1;
+    for (size_t k = 0; k < 7u; ++k) {
+        if (row->values[k] < 0)
+            return -1;
+    }
+    return 0;
+}
+
+static int load_citizens(const smac_txt_doc *doc, smac_rules *r)
+{
+    const smac_txt_section *sec;
+    if (lookup_section(doc, "CITIZENS", 1, &sec) ||
+        sec->line_count != SMAC_RULES_CITIZEN_SLOTS)
+        return -1;
+
+    r->citizens = calloc(sec->line_count, sizeof *r->citizens);
+    if (!r->citizens)
+        return -1;
+
+    rules_csv csv;
+    const char **f = csv.fields;
+    for (size_t i = 0; i < sec->line_count; ++i) {
+        smac_citizen *row = &r->citizens[i];
+        int specialist = i < SMAC_RULES_SPECIALIST_SLOTS;
+        size_t cols = trim_trailing_empty(f, split_row(&csv, sec->lines[i]));
+        if (cols != (specialist ? 8u : 2u) || !f[0][0] || !f[1][0] ||
+            COPY(row->singular, f[0]) || COPY(row->plural, f[1]))
+            return -1;
+
+        if (specialist) {
+            if (PREQ(row, f[2]) ||
+                parse_preq(r, f[3], row->obsolete_id, sizeof row->obsolete_id,
+                           &row->obsolete_idx) ||
+                parse_i32_strict(f[4], &row->econ) || row->econ < 0 ||
+                parse_i32_strict(f[5], &row->psych) || row->psych < 0 ||
+                parse_i32_strict(f[6], &row->labs) || row->labs < 0 ||
+                strchr(f[7], ';') != NULL ||
+                smac_txt_parse_bin_u32(f[7], &row->flags))
+                return -1;
+        } else {
+            if (COPY(row->preq_id, "None") || COPY(row->obsolete_id, "None"))
+                return -1;
+            row->preq_idx = SMAC_PREQ_NONE;
+            row->obsolete_idx = SMAC_PREQ_NONE;
+        }
+        row->is_specialist = specialist;
+    }
+    r->citizen_count = sec->line_count;
+    return 0;
+}
+
+static int parse_socio_effect_mod(const char *s, int32_t *delta)
+{
+    char sign = s[0];
+    if (sign != '+' && sign != '-')
+        return -1;
+
+    int32_t count = 1;
+    while (count < 5 && s[count] == sign)
+        ++count;
+    int effect = find_social_effect_idx(s + count);
+    if (effect < 0)
+        return -1;
+    *delta = sign == '+' ? count : -count;
+    return effect;
+}
+
+static int load_socio(const smac_txt_doc *doc, smac_rules *r)
+{
+    const smac_txt_section *sec;
+    if (lookup_section(doc, "SOCIO", 1, &sec) ||
+        sec->line_count != 3u + SMAC_RULES_SOCIO_MODELS)
+        return -1;
+
+    rules_csv csv;
+    const char **f = csv.fields;
+    for (size_t i = 0; i < 2u; ++i) {
+        size_t cols = trim_trailing_empty(f, split_row(&csv, sec->lines[i]));
+        if (cols != SMAC_RULES_SOCIO_EFFECTS)
+            return -1;
+        for (size_t k = 0; k < cols; ++k) {
+            if (find_social_effect_idx(f[k]) != (int)k)
+                return -1;
+        }
+    }
+    size_t cols = trim_trailing_empty(f, split_row(&csv, sec->lines[2]));
+    if (cols != SMAC_RULES_SOCIO_CATEGORIES)
+        return -1;
+    for (size_t k = 0; k < cols; ++k) {
+        if (!smac_txt_ieq(f[k], k_socio_categories[k]))
+            return -1;
+    }
+
+    r->socio_models = calloc(SMAC_RULES_SOCIO_MODELS, sizeof *r->socio_models);
+    if (!r->socio_models)
+        return -1;
+
+    for (size_t i = 0; i < SMAC_RULES_SOCIO_MODELS; ++i) {
+        smac_socio_model *row = &r->socio_models[i];
+        size_t cat = i / SMAC_RULES_SOCIO_MODELS_PER_CAT;
+        row->category_idx = (int32_t)cat;
+        row->slot_idx = (int32_t)(i % SMAC_RULES_SOCIO_MODELS_PER_CAT);
+        cols = trim_trailing_empty(f, split_row(&csv, sec->lines[i + 3u]));
+        if (cols < 2u || cols > 6u ||
+            !is_socio_model_in_category(k_socio_categories[cat], f[0]) ||
+            COPY(row->name, f[0]) || PREQ(row, f[1]))
+            return -1;
+
+        for (size_t k = 2u; k < cols; ++k) {
+            int32_t delta;
+            int eff = parse_socio_effect_mod(f[k], &delta);
+            if (eff < 0 || row->deltas[eff] != 0)
+                return -1;
+            row->deltas[eff] = (int8_t)delta;
+        }
+    }
+    r->socio_model_count = SMAC_RULES_SOCIO_MODELS;
+    return 0;
+}
+
+static int load_diff(const smac_txt_doc *doc, smac_rules *r)
+{
+    const smac_txt_section *sec;
+    if (lookup_section(doc, "DIFF", 1, &sec) ||
+        sec->line_count != SMAC_RULES_DIFF_ROWS)
+        return -1;
+
+    rules_csv csv;
+    const char **f = csv.fields;
+    for (size_t i = 0; i < sec->line_count; ++i) {
+        size_t cols = trim_trailing_empty(f, split_row(&csv, sec->lines[i]));
+        if (cols != 1u || !f[0][0])
+            return -1;
+        if (i < 6u ? COPY(r->diff_levels[i], f[0])
+                   : COPY(r->diff_adjectives[i - 6u], f[0]))
+            return -1;
+    }
+    return 0;
+}
+
+static int parse_natural_landmark(const smac_rules *r, const char *line, void *entry)
+{
+    rules_csv csv;
+    const char **f = csv.fields;
+    smac_natural_landmark *row = entry;
+    (void)r;
+
+    size_t cols = trim_trailing_empty(f, split_row(&csv, line));
+    return cols != 2u || !f[0][0] || !f[1][0] ||
+           COPY(row->name, f[0]) || COPY(row->short_name, f[1]);
+}
+
 static int load_facilities(const smac_txt_doc *doc, smac_rules *r)
 {
     size_t fac_slots = r->is_expansion ? SMAC_RULES_EXP_FACILITY_SLOTS : SMAC_RULES_BASE_FACILITY_SLOTS;
@@ -998,7 +1259,16 @@ static int load_tables(const smac_txt_doc *doc, smac_rules *r)
         LOAD(defenses, defense_count, "DEFENSES", SMAC_RULES_MAX_DEFENSES, 0, parse_defense) ||
         !unique_components(r) ||
         LOAD(abilities, ability_count, "ABILITIES", SMAC_RULES_MAX_ABILITIES, 0, parse_ability) ||
-        LOAD(units, unit_count, "UNITS", SMAC_RULES_MAX_UNITS, 1, parse_unit))
+        LOAD(units, unit_count, "UNITS", SMAC_RULES_MAX_UNITS, 1, parse_unit) ||
+        LOAD(terrain, terrain_count, "TERRAIN", SMAC_RULES_TERRAIN_SLOTS, 0, parse_terrain) ||
+        LOAD(resources, resource_count, "RESOURCEINFO", SMAC_RULES_RESOURCE_SLOTS,
+             0, parse_resource_info) ||
+        LOAD(time_controls, time_control_count, "TIMECONTROLS", SMAC_RULES_TIMECONTROL_SLOTS,
+             0, parse_time_control) ||
+        LOAD(natural_landmarks, natural_landmark_count, "NATURAL", SMAC_RULES_MAX_NATURAL,
+             0, parse_natural_landmark) ||
+        load_worldbuilder(doc, r) || load_citizens(doc, r) ||
+        load_socio(doc, r) || load_diff(doc, r))
         return -1;
 
 #undef LOAD
@@ -1056,6 +1326,13 @@ static int valid_tables(const smac_rules *r)
            TABLE(defenses, defense_count, SMAC_RULES_MAX_DEFENSES) &&
            TABLE(abilities, ability_count, SMAC_RULES_MAX_ABILITIES) &&
            TABLE(units, unit_count, SMAC_RULES_MAX_UNITS) &&
+           r->terrain && r->terrain_count == SMAC_RULES_TERRAIN_SLOTS &&
+           r->resources && r->resource_count == SMAC_RULES_RESOURCE_SLOTS &&
+           r->has_worldbuilder == 1 &&
+           r->time_controls && r->time_control_count == SMAC_RULES_TIMECONTROL_SLOTS &&
+           r->citizens && r->citizen_count == SMAC_RULES_CITIZEN_SLOTS &&
+           r->socio_models && r->socio_model_count == SMAC_RULES_SOCIO_MODELS &&
+           TABLE(natural_landmarks, natural_landmark_count, SMAC_RULES_MAX_NATURAL) &&
            TABLE(facilities, facility_count, SMAC_RULES_MAX_FACILITIES) &&
            TABLE(factions, faction_count, SMAC_RULES_MAX_FACTIONS);
 
@@ -1079,6 +1356,11 @@ static int valid_prereqs(const smac_rules *r)
     CHECK_PREQ(defenses, defense_count, preq_id, preq_idx)
     CHECK_PREQ(abilities, ability_count, preq_id, preq_idx)
     CHECK_PREQ(units, unit_count, preq_id, preq_idx)
+    CHECK_PREQ(terrain, terrain_count, preq_id, preq_idx)
+    CHECK_PREQ(terrain, terrain_count, sea_preq_id, sea_preq_idx)
+    CHECK_PREQ(citizens, citizen_count, preq_id, preq_idx)
+    CHECK_PREQ(citizens, citizen_count, obsolete_id, obsolete_idx)
+    CHECK_PREQ(socio_models, socio_model_count, preq_id, preq_idx)
     CHECK_PREQ(facilities, facility_count, preq_id, preq_idx)
     CHECK_PREQ(facilities, facility_count, free_tech_id, free_tech_idx)
 
@@ -1180,6 +1462,88 @@ int smac_rules_validate(const smac_rules *r)
             find_chassis(r, row->chassis_name) < 0 ||
             find_weapon(r, row->weapon_name) < 0 ||
             find_defense(r, row->defense_name) < 0)
+            return -1;
+    }
+
+    for (size_t i = 0; i < r->terrain_count; ++i) {
+        const smac_terrain_order *row = &r->terrain[i];
+        if (!valid_str(row->name, sizeof row->name) ||
+            !valid_str(row->sea_name, sizeof row->sea_name) ||
+            !valid_str(row->order_str, sizeof row->order_str) ||
+            !valid_str(row->letter, sizeof row->letter) ||
+            !valid_str(row->shortcut, sizeof row->shortcut) || row->turns < 0)
+            return -1;
+    }
+
+    for (size_t i = 0; i < r->resource_count; ++i) {
+        const smac_resource_info *row = &r->resources[i];
+        if (!valid_str(row->name, sizeof row->name) ||
+            row->nutrients < SMAC_RESOURCE_IGNORED ||
+            row->minerals < SMAC_RESOURCE_IGNORED ||
+            row->energy < SMAC_RESOURCE_IGNORED ||
+            row->unused < SMAC_RESOURCE_IGNORED)
+            return -1;
+    }
+
+    for (size_t i = 0; i < SMAC_RULES_WORLDBUILDER_ROWS; ++i) {
+        if (r->worldbuilder.params[i] < 0)
+            return -1;
+    }
+    for (size_t k = 0; k < 5u; ++k) {
+        if (r->worldbuilder.continent_ratios[k] < 0)
+            return -1;
+    }
+    if (r->worldbuilder.params[25] != r->worldbuilder.continent_ratios[0])
+        return -1;
+
+    for (size_t i = 0; i < r->time_control_count; ++i) {
+        const smac_time_control *row = &r->time_controls[i];
+        if (!valid_str(row->name, sizeof row->name))
+            return -1;
+        for (size_t k = 0; k < 7u; ++k) {
+            if (row->values[k] < 0)
+                return -1;
+        }
+    }
+
+    for (size_t i = 0; i < r->citizen_count; ++i) {
+        const smac_citizen *row = &r->citizens[i];
+        int specialist = i < SMAC_RULES_SPECIALIST_SLOTS;
+        if (!valid_str(row->singular, sizeof row->singular) ||
+            !valid_str(row->plural, sizeof row->plural) ||
+            row->is_specialist != specialist ||
+            row->econ < 0 || row->psych < 0 || row->labs < 0 ||
+            (!specialist && (row->econ != 0 || row->psych != 0 ||
+                             row->labs != 0 || row->flags != 0u)))
+            return -1;
+    }
+
+    for (size_t i = 0; i < r->socio_model_count; ++i) {
+        const smac_socio_model *row = &r->socio_models[i];
+        if (row->category_idx != (int32_t)(i / SMAC_RULES_SOCIO_MODELS_PER_CAT) ||
+            row->slot_idx != (int32_t)(i % SMAC_RULES_SOCIO_MODELS_PER_CAT) ||
+            !valid_str(row->name, sizeof row->name) ||
+            !is_socio_model_in_category(k_socio_categories[row->category_idx], row->name))
+            return -1;
+        for (size_t e = 0; e < SMAC_RULES_SOCIO_EFFECTS; ++e) {
+            if (row->deltas[e] < -5 || row->deltas[e] > 5)
+                return -1;
+        }
+    }
+
+    for (size_t i = 0; i < 6u; ++i) {
+        if (!valid_str(r->diff_levels[i], sizeof r->diff_levels[i]))
+            return -1;
+    }
+    for (size_t i = 0; i < 8u; ++i) {
+        if (!valid_str(r->diff_adjectives[i], sizeof r->diff_adjectives[i]))
+            return -1;
+    }
+
+    for (size_t i = 0; i < r->natural_landmark_count; ++i) {
+        const smac_natural_landmark *row = &r->natural_landmarks[i];
+        if (!valid_str(row->name, sizeof row->name) ||
+            !valid_str(row->short_name, sizeof row->short_name))
             return -1;
     }
 

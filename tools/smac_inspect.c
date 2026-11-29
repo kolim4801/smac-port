@@ -165,7 +165,9 @@ static int inspect_rules(const smac_vfs *vfs, const char *prefix,
     printf("%s_present=1\n%s_ok=1\n%s_rules=%zu\n%s_world_sizes=%zu\n"
            "%s_techs=%zu\n%s_chassis=%zu\n%s_reactors=%zu\n"
            "%s_weapons=%zu\n%s_defenses=%zu\n%s_abilities=%zu\n"
-           "%s_units=%zu\n%s_facilities=%zu\n%s_factions=%zu\n",
+           "%s_units=%zu\n%s_facilities=%zu\n%s_factions=%zu\n"
+           "%s_terrain=%zu\n%s_resources=%zu\n%s_time_controls=%zu\n"
+           "%s_citizens=%zu\n%s_socio_models=%zu\n%s_natural_landmarks=%zu\n",
            prefix, prefix,
            prefix, rules.rule_count,
            prefix, rules.world_size_count,
@@ -177,7 +179,13 @@ static int inspect_rules(const smac_vfs *vfs, const char *prefix,
            prefix, rules.ability_count,
            prefix, rules.unit_count,
            prefix, rules.facility_count,
-           prefix, rules.faction_count);
+           prefix, rules.faction_count,
+           prefix, rules.terrain_count,
+           prefix, rules.resource_count,
+           prefix, rules.time_control_count,
+           prefix, rules.citizen_count,
+           prefix, rules.socio_model_count,
+           prefix, rules.natural_landmark_count);
     smac_rules_free(&rules);
     return 1;
 }

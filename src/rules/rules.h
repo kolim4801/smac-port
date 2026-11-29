@@ -30,6 +30,21 @@ enum {
     SMAC_RULES_MAX_FACTIONS = 24,
     SMAC_RULES_MAX_MODS = 16,
     SMAC_RULES_FACTION_SECTION_LINES = 23,
+    SMAC_RULES_TERRAIN_SLOTS = 20,
+    SMAC_RULES_RESOURCE_SLOTS = 9,
+    SMAC_RULES_WORLDBUILDER_ROWS = 27,
+    SMAC_RULES_TIMECONTROL_SLOTS = 6,
+    SMAC_RULES_CITIZEN_SLOTS = 10,
+    SMAC_RULES_SPECIALIST_SLOTS = 7,
+    SMAC_RULES_SOCIO_CATEGORIES = 4,
+    SMAC_RULES_SOCIO_MODELS_PER_CAT = 4,
+    SMAC_RULES_SOCIO_MODELS = 16,
+    SMAC_RULES_SOCIO_EFFECTS = 11,
+    SMAC_RULES_DIFF_LEVELS = 6,
+    SMAC_RULES_DIFF_ADJECTIVES = 8,
+    SMAC_RULES_DIFF_ROWS = 14,
+    SMAC_RULES_MAX_NATURAL = 32,
+    SMAC_RESOURCE_IGNORED = -1,
     SMAC_PREQ_NONE = -1,
     SMAC_PREQ_DISABLE = -2
 };
@@ -166,6 +181,65 @@ typedef struct smac_faction {
     size_t water_base_name_count;
 } smac_faction;
 
+typedef struct smac_terrain_order {
+    char name[SMAC_RULES_MAX_NAME];
+    char preq_id[SMAC_RULES_MAX_ID];
+    int32_t preq_idx;
+    char sea_name[SMAC_RULES_MAX_NAME];
+    char sea_preq_id[SMAC_RULES_MAX_ID];
+    int32_t sea_preq_idx;
+    int32_t turns;
+    char order_str[SMAC_RULES_MAX_NAME];
+    char letter[8];
+    char shortcut[16];
+} smac_terrain_order;
+
+typedef struct smac_resource_info {
+    char name[SMAC_RULES_MAX_NAME];
+    int32_t nutrients;
+    int32_t minerals;
+    int32_t energy;
+    int32_t unused;
+} smac_resource_info;
+
+typedef struct smac_worldbuilder {
+    int32_t params[SMAC_RULES_WORLDBUILDER_ROWS];
+    int32_t continent_ratios[5];
+} smac_worldbuilder;
+
+typedef struct smac_time_control {
+    char name[SMAC_RULES_MAX_NAME];
+    int32_t values[7];
+} smac_time_control;
+
+typedef struct smac_citizen {
+    char singular[SMAC_RULES_MAX_NAME];
+    char plural[SMAC_RULES_MAX_NAME];
+    char preq_id[SMAC_RULES_MAX_ID];
+    int32_t preq_idx;
+    char obsolete_id[SMAC_RULES_MAX_ID];
+    int32_t obsolete_idx;
+    int32_t econ;
+    int32_t psych;
+    int32_t labs;
+    uint32_t flags;
+    int32_t is_specialist;
+} smac_citizen;
+
+typedef struct smac_socio_model {
+    char name[SMAC_RULES_MAX_NAME];
+    int32_t category_idx;
+    int32_t slot_idx;
+    char preq_id[SMAC_RULES_MAX_ID];
+    int32_t preq_idx;
+    int8_t deltas[SMAC_RULES_SOCIO_EFFECTS];
+} smac_socio_model;
+
+typedef struct smac_natural_landmark {
+    char name[SMAC_RULES_MAX_NAME];
+    char short_name[SMAC_RULES_MAX_ID];
+} smac_natural_landmark;
+
 typedef struct smac_rules {
     int is_expansion;
 
@@ -192,6 +266,22 @@ typedef struct smac_rules {
     size_t facility_count;
     smac_faction *factions;
     size_t faction_count;
+    smac_terrain_order *terrain;
+    size_t terrain_count;
+    smac_resource_info *resources;
+    size_t resource_count;
+    smac_worldbuilder worldbuilder;
+    int has_worldbuilder;
+    smac_time_control *time_controls;
+    size_t time_control_count;
+    smac_citizen *citizens;
+    size_t citizen_count;
+    smac_socio_model *socio_models;
+    size_t socio_model_count;
+    char diff_levels[SMAC_RULES_DIFF_LEVELS][SMAC_RULES_MAX_NAME];
+    char diff_adjectives[SMAC_RULES_DIFF_ADJECTIVES][SMAC_RULES_MAX_NAME];
+    smac_natural_landmark *natural_landmarks;
+    size_t natural_landmark_count;
 } smac_rules;
 
 /**

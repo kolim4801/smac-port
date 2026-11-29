@@ -188,6 +188,13 @@ typedef struct {
     const char *extra_fac;
     const char *extra_faction;
     const char *bad_world;
+    const char *terrain_row;
+    const char *resource_row;
+    const char *wb_extra;
+    const char *citizen_row;
+    const char *socio_row;
+    const char *diff_row;
+    const char *natural_row;
 } rules_fixture_opts;
 
 static int is_disallowed_tmp(const char *path)
@@ -269,8 +276,64 @@ static int write_rules_ex(int dir, const char *name, const char *preq,
         written = fprintf(file, "Proj%zu, 20, 0, %s, None, Proj desc, 1, 2, 3, 4, 5,\n",
                           i, table_tech);
     if (written >= 0)
-        written = fprintf(file, "%s#FACTIONS\n%s, FAC1\n%s",
-                          opts.extra_fac ? opts.extra_fac : "", faction_stem,
+        written = fprintf(file, "%s#TERRAIN\n%s",
+                          opts.extra_fac ? opts.extra_fac : "",
+                          opts.terrain_row ? opts.terrain_row :
+                          "Order0, None, Sea0, Disable, 4, Cmd0, f, F\n");
+    for (size_t i = 1; written >= 0 && i < 19u; ++i)
+        written = fprintf(file, "Order%zu, TechA, Sea%zu, None, 4, Cmd, x, X\n", i, i);
+    if (written >= 0)
+        written = fprintf(file,
+                          "Order19, None, Sea19, Disable, 8, Cmd19, ?, ?, (editor note)\n"
+                          "#RESOURCEINFO\n%s",
+                          opts.resource_row ? opts.resource_row : "Res0, 1, 2, 3, 0\n");
+    for (size_t i = 1; written >= 0 && i < 5u; ++i)
+        written = fprintf(file, "Res%zu, 1, 1, 1, 0\n", i);
+    if (written >= 0)
+        written = fputs("Res5, 1, *, *, 0, note\n", file);
+    for (size_t i = 6; written >= 0 && i < 9u; ++i)
+        written = fprintf(file, "Res%zu, 2, 1, 1, 0\n", i);
+    if (written >= 0)
+        written = fputs("#WORLDBUILDER\n", file);
+    for (size_t i = 0; written >= 0 && i < 25u; ++i)
+        written = fputs("10, ; wb note\n", file);
+    if (written >= 0)
+        written = fprintf(file, "3,6,12,18,24 ; ratios\n36 ; islands\n%s#TIMECONTROLS\n",
+                          opts.wb_extra ? opts.wb_extra : "");
+    for (size_t i = 0; written >= 0 && i < 6u; ++i)
+        written = fprintf(file, "TC%zu, 0, 1, 2, 3, 4, 5, 6,\n", i);
+    if (written >= 0)
+        written = fprintf(file, "#CITIZENS\n%s",
+                          opts.citizen_row ? opts.citizen_row :
+                          "Spec0, Spec0s, TechA, None, 3, 0, 2, 0000101\n");
+    for (size_t i = 1; written >= 0 && i < 7u; ++i)
+        written = fprintf(file, "Spec%zu, Specs%zu, TechA, None, 1, 1, 0, 0000000\n", i, i);
+    for (size_t i = 0; written >= 0 && i < 3u; ++i)
+        written = fprintf(file, "Folk%zu, Folks%zu,\n", i, i);
+    if (written >= 0)
+        written = fprintf(file,
+                          "#SOCIO\n"
+                          "ECONOMY, EFFIC, SUPPORT, TALENT, MORALE, POLICE, GROWTH, PLANET, PROBE, INDUSTRY, RESEARCH\n"
+                          "ECONOMY, EFFIC, SUPPORT, TALENT, MORALE, POLICE, GROWTH, PLANET, PROBE, INDUSTRY, RESEARCH\n"
+                          "Politics, Economics, Values, Future Society\n"
+                          "Frontier, None\nPolice State, None\nDemocracy, None\n"
+                          "Fundamentalist, None\nSimple, None\n"
+                          "%s"
+                          "Planned, None\nGreen, None\nSurvival, None\nPower, None\n"
+                          "Knowledge, None\nWealth, None\nNone, None\nCybernetic, None\n"
+                          "Eudaimonic, None\nThought Control, None\n"
+                          "#DIFF\n%s",
+                          opts.socio_row ? opts.socio_row :
+                          "Free Market, TechA, ++ECONOMY, ---PLANET, -----POLICE\n",
+                          opts.diff_row ? opts.diff_row : "Level0,\n");
+    for (size_t i = 1; written >= 0 && i < 6u; ++i)
+        written = fprintf(file, "Level%zu,\n", i);
+    for (size_t i = 6; written >= 0 && i < 14u; ++i)
+        written = fprintf(file, "Adj%zu\n", i);
+    if (written >= 0)
+        written = fprintf(file, "#NATURAL\n%sSiteTwo, Two\n#FACTIONS\n%s, FAC1\n%s",
+                          opts.natural_row ? opts.natural_row : "SiteOne, One\n",
+                          faction_stem,
                           opts.extra_faction ? opts.extra_faction : "");
     if (written >= 0 && expansion)
         written = fputs("#NEWFACTIONS\nfac2, FAC2\n", file);
@@ -442,6 +505,31 @@ static int test_rules_synthetic_sandbox(void)
     SCHECK(vfs != NULL);
     SCHECK(smac_rules_load(vfs, "r_base.txt", &base) == 0);
     SCHECK(base.is_expansion == 0 && smac_rules_validate(&base) == 0);
+    SCHECK(base.terrain_count == 20u);
+    SCHECK(base.terrain[0].turns == 4 && base.terrain[0].sea_preq_idx == SMAC_PREQ_DISABLE);
+    SCHECK(base.resource_count == 9u);
+    SCHECK(base.resources[5].minerals == SMAC_RESOURCE_IGNORED);
+    SCHECK(base.has_worldbuilder == 1);
+    SCHECK(base.worldbuilder.continent_ratios[4] == 24);
+    SCHECK(base.time_control_count == 6u);
+    SCHECK(base.citizen_count == 10u);
+    SCHECK(base.citizens[0].is_specialist == 1 && base.citizens[0].flags == 5u &&
+           base.citizens[7].is_specialist == 0);
+    SCHECK(base.socio_model_count == 16u);
+    SCHECK(base.socio_models[5].category_idx == 1 && base.socio_models[5].slot_idx == 1 &&
+           base.socio_models[5].deltas[0] == 2 && base.socio_models[5].deltas[7] == -3 &&
+           base.socio_models[5].deltas[5] == -5);
+    SCHECK(base.diff_levels[0][0] != '\0');
+    SCHECK(base.diff_adjectives[7][0] != '\0');
+    SCHECK(base.natural_landmark_count == 2u);
+    base.citizens[0].preq_idx = SMAC_PREQ_NONE;
+    SCHECK(smac_rules_validate(&base) != 0);
+    base.citizens[0].preq_idx = 0;
+    SCHECK(smac_rules_validate(&base) == 0);
+    base.socio_models[5].deltas[5] = -6;
+    SCHECK(smac_rules_validate(&base) != 0);
+    base.socio_models[5].deltas[5] = -5;
+    SCHECK(smac_rules_validate(&base) == 0);
     SCHECK(base.tech_count == 2u && smac_rules_find_tech(&base, "TechA") == 0 &&
            smac_rules_find_tech(&base, "TechB") == 1);
     SCHECK(strcmp(base.techs[0].preq1_id, "TechB") == 0 &&
@@ -591,6 +679,14 @@ static int test_rules_synthetic_sandbox(void)
         {"r_bad_triad_lo.txt", {.chassis_triad = "-1"}},
         {"r_dup_fac.txt", {.extra_faction = "fac1, FAC1\n"}},
         {"r_bad_ubil.txt", {.unit_bits = "0010"}},
+        {"r_bad_terrain.txt", {.terrain_row = "Order0, None, Sea0, Disable, -1, Cmd0, f, F\n"}},
+        {"r_bad_resource.txt", {.resource_row = "Res0, 1, bad, 3, 0\n"}},
+        {"r_extra_wb.txt", {.wb_extra = "99\n"}},
+        {"r_bad_citizen.txt", {.citizen_row = "Spec0, Spec0s, TechA, None, 1, 0, 0\n"}},
+        {"r_bad_socio_slot.txt", {.socio_row = "Democracy, None\n"}},
+        {"r_bad_socio_delta.txt", {.socio_row = "Free Market, TechA, ------POLICE\n"}},
+        {"r_bad_diff.txt", {.diff_row = "   \n"}},
+        {"r_bad_natural.txt", {.natural_row = "OnlyOne\n"}},
     };
     for (size_t i = 0; i < sizeof(malformed) / sizeof(malformed[0]); ++i)
         SCHECK(write_rules_ex(dir, malformed[i].name, "TechB", "TechB", "None",
@@ -669,6 +765,13 @@ static int test_rules_owner(void)
            base.weapon_count == 21u && base.defense_count == 10u &&
            base.ability_count == 24u && base.unit_count == 14u &&
            base.facility_count == 71u && base.faction_count == 7u);
+    SCHECK(base.terrain_count == 20u && base.resource_count == 9u &&
+           base.has_worldbuilder == 1 && base.time_control_count == 6u &&
+           base.citizen_count == 10u && base.socio_model_count == 16u &&
+           base.natural_landmark_count == 14u);
+    SCHECK(base.resources[5].minerals == SMAC_RESOURCE_IGNORED);
+    SCHECK(base.socio_models[5].deltas[0] == 2 && base.socio_models[5].deltas[7] == -3 &&
+           base.socio_models[5].deltas[5] == -5);
     SCHECK(base.facilities[37].is_project == 0 && base.facilities[38].is_project == 1);
     SCHECK(smac_rules_validate(&base) == 0);
     for (size_t i = 0; i < base.faction_count; ++i)
@@ -681,6 +784,10 @@ static int test_rules_owner(void)
            expansion.weapon_count == 26u && expansion.defense_count == 14u &&
            expansion.ability_count == 29u && expansion.unit_count == 23u &&
            expansion.facility_count == 133u && expansion.faction_count == 14u);
+    SCHECK(expansion.terrain_count == 20u && expansion.resource_count == 9u &&
+           expansion.has_worldbuilder == 1 && expansion.time_control_count == 6u &&
+           expansion.citizen_count == 10u && expansion.socio_model_count == 16u &&
+           expansion.natural_landmark_count == 16u);
     SCHECK(expansion.facilities[68].is_project == 0 &&
            expansion.facilities[69].is_project == 1);
     SCHECK(smac_rules_validate(&expansion) == 0);
