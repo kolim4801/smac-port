@@ -128,3 +128,10 @@ target_include_directories(test_wav PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(test_wav PRIVATE smac_fmt smac_vfs smac_core)
 add_test(NAME wav COMMAND test_wav)
 set_tests_properties(wav PROPERTIES TIMEOUT 180)
+
+# L1-FLC: bounded streaming Autodesk FLC (0xAF12) decoder and opt-in 37-file corpus test.
+add_executable(test_flc test_flc.c)
+target_include_directories(test_flc PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(test_flc PRIVATE smac_fmt smac_vfs smac_core)
+add_test(NAME flc COMMAND test_flc)
+set_tests_properties(flc PROPERTIES TIMEOUT 180)

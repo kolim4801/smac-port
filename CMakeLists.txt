@@ -44,7 +44,7 @@ target_sources(smac_render PRIVATE src/render/scene.c src/render/gles2.c src/ren
 # recognizer and the SDL2 event adapter (input.c keeps the module identity).
 target_sources(smac_input PRIVATE src/input/seats.c src/input/bindings.c
   src/input/touch.c src/input/sdl.c)
-target_sources(smac_fmt PRIVATE src/fmt/pcx.c src/fmt/txt.c src/fmt/map.c src/fmt/wav.c)
+target_sources(smac_fmt PRIVATE src/fmt/pcx.c src/fmt/txt.c src/fmt/map.c src/fmt/wav.c src/fmt/flc.c)
 target_link_libraries(smac_platform PUBLIC PkgConfig::SDL2 smac_core)
 target_link_libraries(smac_render PUBLIC smac_fmt smac_vfs m
   PRIVATE PkgConfig::SDL2 smac_core)

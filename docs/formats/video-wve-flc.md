@@ -22,23 +22,55 @@ inspection via `od`/`stat` (dumps not committed), 2026-11-17.
 
 ## Root `*.flc` (37 files)
 
-- Autodesk FLIC container: first u32 LE equals the file size (verified against
-  `stat` on the probed file), magic 0xAF12 — **FLC** (0xAF11 is the older FLI
-  type, 320×200-classic; 0xAF12 the configurable-resolution FLC type; mapping
-  per the compuphase FLIC spec and ffmpeg `flic.c`, where 0xAF12 also selects
-  millisecond speed ticks) — then u16 frame count (30 observed), width/height
-  (351×403 observed, normal for FLC), depth 8, and a speed field whose
-  probed value 71 is milliseconds/frame for the 0xAF12 type.
-- Playback implies a native FLI/FLC chunk player (standard chunk set,
-  8 bpp palette animation).
-- Unknowns: per-frame palette handling, usage contexts (in-game FX vs menu
-  loops), interaction with the PRACX/ddraw rendering path.
+L1-17b/c verified all 37/37 root `*.flc` streams. Every header has
+`header.size == file_len` (maximum 1,764,936 bytes), magic `0xAF12`,
+`depth == 8`, `flags == 3`, `has_ring == 1`, and valid `oframe1` and
+`oframe2` offsets. Width is odd in 31/37 streams, and the maximum resolution
+is 1024×768. Header `speed` ranges from 20 to 100 ms/frame, with nonzero
+per-frame `delay` overrides in 84 `0xF1FA` chunks.
+
+The corpus contains 21 `0xF100` prefix chunks, all strictly before frame 0,
+and 1,210 `0xF1FA` chunks covering 1,173 declared frames and 37 ring chunks.
+In 31 streams, explicit delta/run ring chunks reproduce frame 0 pixels and
+palette bit for bit. The other 6 streams have empty 16-byte final ring chunks
+with `0` subchunks. For these streams, `smac_flc_next_frame` resets staging
+state and re-decodes frame chunk 0. All 37/37 streams loop back to frame 0
+bit-exactly and replay subsequent frames cleanly.
+
+| Observed subchunk | Type | Count |
+| --- | ---: | ---: |
+| `COLOR_256` | 4 | 37 |
+| `DELTA_FLC` / SS2 | 7 | 813 |
+| `BYTE_RUN` | 15 | 37 |
+| `LITERAL` | 16 | 269 |
+| `PSTAMP` | 18 | 29 |
+
+These are the only subchunk types observed. The native decoder also supports
+`COLOR_64` (11), `DELTA_FLI` (12), and `BLACK` (13).
+
+1. All 269 odd-pixel `LITERAL` (16) subchunks store `width * height` pixels
+   plus one trailing pad byte in the enclosing `0xF1FA` chunk and record
+   `subchunk.size = 6 + (width * height - 1)`.
+2. In `DELTA_FLC` (7), packet `code == 0` is a valid x-skip-only no-op
+   (156 occurrences). The `0x8000` opcode sets the odd-width trailing pixel
+   (8,890 occurrences). The `0x4000` opcode is absent from the corpus and the
+   decoder rejects it.
+3. Odd-width DELTA_FLC (7) word-aligned scanline rounding: 1,088 packets across the 37 streams (1,062 copy and 26 repeat) reach width + 1 with a 0x00 trailing pad byte discarded beyond column width - 1 (0 packets exceed width + (width & 1)).
+
+The bounded native C11 streaming decoder in `src/fmt/flc.{h,c}` handles
+both encoder quirks and decodes frames atomically. Its limits are
+`SMAC_FLC_MAX_DIM = 2048`, `SMAC_FLC_MAX_PIXELS = 4M`,
+`SMAC_FLC_MAX_FRAMES = 1024`, `SMAC_FLC_MAX_SUBCHUNKS = 16`, and
+`SMAC_FLC_MAX_FILE_BYTES = 16 MiB`.
+`smac_flc_to_rgba32` fails closed before frame 0. Verification covered
+synthetic round-trip and boundary cases and all 37/37 owner streams.
 
 ## Follow-up slice L1-FMT-AV
 
-Chunk census across all 61 WVE + 37 FLC (magic/block-tag histogram via a C11
-tool under `tools/`), frame-timing and audio-interleave probes, then the
-codec DECISIONS entry.
+The FLC census and native decoder are complete (L1-17b/c). OPEN-010 now
+covers only the 61 `movies/*.wve` streams. Remaining work includes the chunk
+census (magic/block-tag histogram via a C11 tool under `tools/`), frame-timing
+and audio-interleave probes, and the codec DECISIONS entry.
 
 ## Dependencies
 

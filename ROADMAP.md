@@ -79,8 +79,8 @@ No complete original archive is a public test fixture.
 | L1-16 | L1-03 | Font/container/metrics inventory and dependency proposal. GOG includes `ALPHC___.TTF` and 4 `arialn*.ttf` files (D-016). | Rights/size/ARM cost documented before any extra dependency; Win32 metric probe criteria recorded | Notes started (e8851ce) |
 | L1-16b | L1-16 | Runtime `dlopen` `libfreetype`/`libSDL2_ttf` glyph/metric probe vs Win32 renders (D-016) | Glyph advances and line layout match private Wine/Win32 reference renders; static-musl headless fallback builds | Pending |
 | L1-17 | L1-03 | One movie header/codec/timing class and decoder proposal | Actual owner stream identified; no extension-only inference | Notes started (e8851ce) |
-| L1-17b | L1-03 | GOG root `*.flc` (`0xAF12`) header/frame/chunk census and native C11 notes (D-015) | All 37 FLC streams inventoried; bounds/timing unknowns explicit | Pending |
-| L1-17c | L1-17b | Bounded native C11 FLC (`0xAF12`) decoder (D-015) | All 37 owner FLCs decode cleanly; synthetic malformed/truncated inputs rejected | Pending |
+| L1-17b | L1-03 | GOG root `*.flc` (`0xAF12`) header/frame/chunk census and native C11 notes (D-015) | All 37 FLC streams inventoried; bounds/timing unknowns explicit | Done (all 37/37 root *.flc streams, 1,173 frames, 1,210 frame chunks, subchunk set {4,7,15,16,18}, and encoder quirks inventoried in docs/formats/video-wve-flc.md) |
+| L1-17c | L1-17b | Bounded native C11 FLC (`0xAF12`) decoder (D-015) | All 37 owner FLCs decode cleanly; synthetic malformed/truncated inputs rejected | Done (bounded streaming C11 FLC decoder in src/fmt/flc.{h,c} and 37-file / 1,210-chunk owner corpus test in tests/test_flc.c green on x86_64 and ARM64) |
 | L1-18 | L1-04 | One original hotseat/setup/diplomacy probe | Player cap, handover and deferred proposal evidence recorded | Pending |
 | L1-19 | L1-04 | Freeze one benchmark workload (base or expansion) | Private save/trace hash, entity counts, relevance and timing boundaries | Pending |
 | L1-20 | Completed series | Catalogue and format completeness audit, one domain per dispatch | No unmapped required data/menu item; OPEN-012/016 resolved | Pending |
