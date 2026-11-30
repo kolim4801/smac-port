@@ -28,31 +28,40 @@ pkg_check_modules(SDL2 REQUIRED IMPORTED_TARGET sdl2)
 # linkage. Cross builds only use explicitly supplied target headers.
 option(SMAC_WITH_LIBAV "Enable optional runtime dlopen libav decoders when headers exist" ON)
 option(SMAC_TEST_REQUIRE_LIBAV "Require runtime libav in CTest when host shared libraries exist" ON)
-set(SMAC_LIBAV_INCLUDE_DIR "" CACHE PATH "Directory containing target libavcodec/libavutil headers")
-set(SMAC_USE_LIBAV FALSE)
-set(SMAC_CTEST_REQUIRE_LIBAV FALSE)
-set(_smac_libav_inc "")
-set(_smac_libav_extra_inc "")
-unset(_smac_libav_host_inc CACHE)
-unset(SMAC_LIBAV_HEADERS_WORK CACHE)
-unset(SMAC_LIBAV_PROBED_INCLUDES CACHE)
-unset(SMAC_LIBAV_RUNTIME_WORKS CACHE)
+set(SMAC_LIBAV_INCLUDE_DIR "" CACHE PATH "Directory containing target libavformat/libavcodec/libavutil headers")
+unset(_smac_libav_codec_host_inc CACHE)
+unset(_smac_libav_format_host_inc CACHE)
+unset(SMAC_LIBAV_CODEC_HEADERS_WORK CACHE)
+unset(SMAC_LIBAV_FORMAT_HEADERS_WORK CACHE)
+unset(SMAC_LIBAV_CODEC_RUNTIME_WORKS CACHE)
+unset(SMAC_LIBAV_FORMAT_RUNTIME_WORKS CACHE)
+set(SMAC_USE_LIBAV_CODEC FALSE)
+set(SMAC_USE_LIBAV_FORMAT FALSE)
+set(SMAC_CTEST_REQUIRE_LIBAV_CODEC FALSE)
+set(SMAC_CTEST_REQUIRE_LIBAV_FORMAT FALSE)
+set(_smac_libav_codec_inc "")
+set(_smac_libav_codec_extra_inc "")
+set(_smac_libav_format_inc "")
+set(_smac_libav_format_extra_inc "")
 if(SMAC_WITH_LIBAV)
   if(SMAC_LIBAV_INCLUDE_DIR)
-    set(_smac_libav_inc "${SMAC_LIBAV_INCLUDE_DIR}")
+    if(EXISTS "${SMAC_LIBAV_INCLUDE_DIR}/libavcodec/avcodec.h" AND
+       EXISTS "${SMAC_LIBAV_INCLUDE_DIR}/libavutil/frame.h" AND
+       EXISTS "${SMAC_LIBAV_INCLUDE_DIR}/libavutil/version.h")
+      set(_smac_libav_codec_inc "${SMAC_LIBAV_INCLUDE_DIR}")
+    endif()
   elseif(NOT CMAKE_CROSSCOMPILING)
-    pkg_check_modules(SMAC_LIBAV_HDR QUIET libavcodec libavutil)
-    find_path(_smac_libav_host_inc libavcodec/avcodec.h
-      HINTS ${SMAC_LIBAV_HDR_INCLUDE_DIRS})
-    if(_smac_libav_host_inc)
-      set(_smac_libav_inc "${_smac_libav_host_inc}")
-      set(_smac_libav_extra_inc "${SMAC_LIBAV_HDR_INCLUDE_DIRS}")
+    pkg_check_modules(SMAC_LIBAV_CODEC_HDR QUIET libavcodec libavutil)
+    find_path(_smac_libav_codec_host_inc libavcodec/avcodec.h HINTS ${SMAC_LIBAV_CODEC_HDR_INCLUDE_DIRS})
+    if(_smac_libav_codec_host_inc)
+      set(_smac_libav_codec_inc "${_smac_libav_codec_host_inc}")
+      set(_smac_libav_codec_extra_inc "${SMAC_LIBAV_CODEC_HDR_INCLUDE_DIRS}")
     endif()
   endif()
 endif()
-if(_smac_libav_inc)
+if(_smac_libav_codec_inc)
   include(CheckCSourceCompiles)
-  set(CMAKE_REQUIRED_INCLUDES ${_smac_libav_inc} ${_smac_libav_extra_inc})
+  set(CMAKE_REQUIRED_INCLUDES ${_smac_libav_codec_inc} ${_smac_libav_codec_extra_inc})
   check_c_source_compiles("
     #define _POSIX_C_SOURCE 200809L
     #include <dlfcn.h>
@@ -64,15 +73,66 @@ if(_smac_libav_inc)
       int f = RTLD_NOW | RTLD_LOCAL | RTLD_NODELETE;
       return l.nb_channels + (f == 0);
     }"
-    SMAC_LIBAV_HEADERS_WORK)
+    SMAC_LIBAV_CODEC_HEADERS_WORK)
   unset(CMAKE_REQUIRED_INCLUDES)
-  if(SMAC_LIBAV_HEADERS_WORK)
-    set(SMAC_USE_LIBAV TRUE)
+  if(SMAC_LIBAV_CODEC_HEADERS_WORK)
+    set(SMAC_USE_LIBAV_CODEC TRUE)
   endif()
 endif()
-if(SMAC_USE_LIBAV AND SMAC_TEST_REQUIRE_LIBAV AND NOT CMAKE_CROSSCOMPILING)
+if(SMAC_WITH_LIBAV AND SMAC_USE_LIBAV_CODEC)
+  if(SMAC_LIBAV_INCLUDE_DIR)
+    if(EXISTS "${SMAC_LIBAV_INCLUDE_DIR}/libavformat/avformat.h" AND
+       EXISTS "${SMAC_LIBAV_INCLUDE_DIR}/libavformat/avio.h" AND
+       EXISTS "${SMAC_LIBAV_INCLUDE_DIR}/libavutil/mem.h")
+      set(_smac_libav_format_inc "${SMAC_LIBAV_INCLUDE_DIR}")
+    endif()
+  elseif(NOT CMAKE_CROSSCOMPILING)
+    pkg_check_modules(SMAC_LIBAV_FORMAT_HDR QUIET libavformat)
+    find_path(_smac_libav_format_host_inc libavformat/avformat.h HINTS ${SMAC_LIBAV_FORMAT_HDR_INCLUDE_DIRS})
+    if(_smac_libav_format_host_inc)
+      set(_smac_libav_format_inc "${_smac_libav_format_host_inc}")
+      set(_smac_libav_format_extra_inc "${SMAC_LIBAV_FORMAT_HDR_INCLUDE_DIRS}")
+    endif()
+  endif()
+  if(_smac_libav_format_inc)
+    set(CMAKE_REQUIRED_INCLUDES
+      ${_smac_libav_codec_inc} ${_smac_libav_codec_extra_inc}
+      ${_smac_libav_format_inc} ${_smac_libav_format_extra_inc})
+    check_c_source_compiles("
+      #include <libavformat/avformat.h>
+      #include <libavformat/avio.h>
+      #include <libavformat/version.h>
+      #include <libavutil/mem.h>
+      int main(void) {
+        #if LIBAVFORMAT_VERSION_MAJOR >= 61
+        _Static_assert(_Generic(&avio_alloc_context,
+          AVIOContext *(*)(unsigned char *, int, int, void *,
+            int (*)(void *, uint8_t *, int),
+            int (*)(void *, const uint8_t *, int),
+            int64_t (*)(void *, int64_t, int)): 1,
+          default: 0), \"avio_alloc_context signature mismatch\");
+        #else
+        _Static_assert(_Generic(&avio_alloc_context,
+          AVIOContext *(*)(unsigned char *, int, int, void *,
+            int (*)(void *, uint8_t *, int),
+            int (*)(void *, uint8_t *, int),
+            int64_t (*)(void *, int64_t, int)): 1,
+          default: 0), \"avio_alloc_context signature mismatch\");
+        #endif
+        int flags = AVFMT_FLAG_CUSTOM_IO;
+        int seek = AVSEEK_SIZE;
+        return (flags == 0) + (seek == 0);
+      }"
+      SMAC_LIBAV_FORMAT_HEADERS_WORK)
+    unset(CMAKE_REQUIRED_INCLUDES)
+    if(SMAC_LIBAV_FORMAT_HEADERS_WORK)
+      set(SMAC_USE_LIBAV_FORMAT TRUE)
+    endif()
+  endif()
+endif()
+if(SMAC_USE_LIBAV_CODEC AND SMAC_TEST_REQUIRE_LIBAV AND NOT CMAKE_CROSSCOMPILING)
   include(CheckCSourceRuns)
-  set(CMAKE_REQUIRED_INCLUDES ${_smac_libav_inc} ${_smac_libav_extra_inc})
+  set(CMAKE_REQUIRED_INCLUDES ${_smac_libav_codec_inc} ${_smac_libav_codec_extra_inc})
   set(CMAKE_REQUIRED_LIBRARIES ${CMAKE_DL_LIBS})
   check_c_source_runs("
     #define _POSIX_C_SOURCE 200809L
@@ -86,6 +146,18 @@ if(SMAC_USE_LIBAV AND SMAC_TEST_REQUIRE_LIBAV AND NOT CMAKE_CROSSCOMPILING)
       void *u = dlopen(\"libavutil.so.\" S(LIBAVUTIL_VERSION_MAJOR), RTLD_NOW | RTLD_LOCAL);
       void *c = dlopen(\"libavcodec.so.\" S(LIBAVCODEC_VERSION_MAJOR), RTLD_NOW | RTLD_LOCAL);
       if (!u || !c) return 1;
+      static const char *const util_symbols[] = {
+        \"av_frame_alloc\", \"av_frame_free\", \"av_frame_unref\"
+      };
+      static const char *const codec_symbols[] = {
+        \"avcodec_alloc_context3\", \"avcodec_open2\", \"avcodec_free_context\",
+        \"avcodec_send_packet\", \"avcodec_receive_frame\", \"av_packet_alloc\",
+        \"av_packet_free\", \"av_packet_unref\", \"av_new_packet\"
+      };
+      for (size_t i = 0; i < sizeof util_symbols / sizeof util_symbols[0]; ++i)
+        if (!dlsym(u, util_symbols[i])) return 1;
+      for (size_t i = 0; i < sizeof codec_symbols / sizeof codec_symbols[0]; ++i)
+        if (!dlsym(c, codec_symbols[i])) return 1;
       unsigned (*uv)(void), (*cv)(void);
       const AVCodec *(*fd)(const char *);
       void *su = dlsym(u, \"avutil_version\");
@@ -102,14 +174,84 @@ if(SMAC_USE_LIBAV AND SMAC_TEST_REQUIRE_LIBAV AND NOT CMAKE_CROSSCOMPILING)
       if (!d || d->id != AV_CODEC_ID_MP3) d = fd(\"mp3float\");
       return (d && d->id == AV_CODEC_ID_MP3) ? 0 : 1;
     }"
-    SMAC_LIBAV_RUNTIME_WORKS)
+    SMAC_LIBAV_CODEC_RUNTIME_WORKS)
   unset(CMAKE_REQUIRED_INCLUDES)
   unset(CMAKE_REQUIRED_LIBRARIES)
-  if(SMAC_LIBAV_RUNTIME_WORKS)
-    set(SMAC_CTEST_REQUIRE_LIBAV TRUE)
+  if(SMAC_LIBAV_CODEC_RUNTIME_WORKS)
+    set(SMAC_CTEST_REQUIRE_LIBAV_CODEC TRUE)
   endif()
 endif()
-message(STATUS "Runtime dlopen libav decoders: ${SMAC_USE_LIBAV} (ctest require: ${SMAC_CTEST_REQUIRE_LIBAV}, no libav link dependency)")
+if(SMAC_USE_LIBAV_FORMAT AND SMAC_TEST_REQUIRE_LIBAV AND NOT CMAKE_CROSSCOMPILING)
+  set(CMAKE_REQUIRED_INCLUDES
+    ${_smac_libav_codec_inc} ${_smac_libav_codec_extra_inc}
+    ${_smac_libav_format_inc} ${_smac_libav_format_extra_inc})
+  set(CMAKE_REQUIRED_LIBRARIES ${CMAKE_DL_LIBS})
+  check_c_source_runs("
+    #define _POSIX_C_SOURCE 200809L
+    #include <dlfcn.h>
+    #include <string.h>
+    #include <libavcodec/avcodec.h>
+    #include <libavformat/avformat.h>
+    #include <libavutil/version.h>
+    #define S1(x) #x
+    #define S(x) S1(x)
+    int main(void) {
+      void *u = dlopen(\"libavutil.so.\" S(LIBAVUTIL_VERSION_MAJOR), RTLD_NOW | RTLD_LOCAL);
+      void *c = dlopen(\"libavcodec.so.\" S(LIBAVCODEC_VERSION_MAJOR), RTLD_NOW | RTLD_LOCAL);
+      void *a = dlopen(\"libavformat.so.\" S(LIBAVFORMAT_VERSION_MAJOR), RTLD_NOW | RTLD_LOCAL);
+      if (!u || !c || !a) return 1;
+      static const char *const util_symbols[] = {
+        \"av_frame_alloc\", \"av_frame_free\", \"av_frame_unref\", \"av_malloc\", \"av_freep\"
+      };
+      static const char *const codec_symbols[] = {
+        \"avcodec_alloc_context3\", \"avcodec_open2\", \"avcodec_free_context\",
+        \"avcodec_send_packet\", \"avcodec_receive_frame\", \"av_packet_alloc\",
+        \"av_packet_free\", \"av_packet_unref\", \"av_new_packet\",
+        \"avcodec_parameters_to_context\"
+      };
+      static const char *const format_symbols[] = {
+        \"avformat_alloc_context\", \"avformat_open_input\", \"avformat_close_input\",
+        \"av_read_frame\", \"avio_alloc_context\", \"avio_context_free\"
+      };
+      for (size_t i = 0; i < sizeof util_symbols / sizeof util_symbols[0]; ++i)
+        if (!dlsym(u, util_symbols[i])) return 1;
+      for (size_t i = 0; i < sizeof codec_symbols / sizeof codec_symbols[0]; ++i)
+        if (!dlsym(c, codec_symbols[i])) return 1;
+      for (size_t i = 0; i < sizeof format_symbols / sizeof format_symbols[0]; ++i)
+        if (!dlsym(a, format_symbols[i])) return 1;
+      unsigned (*uv)(void), (*cv)(void), (*av)(void);
+      const AVCodec *(*fd)(const char *);
+      const AVInputFormat *(*fi)(const char *);
+      void *su = dlsym(u, \"avutil_version\");
+      void *sc = dlsym(c, \"avcodec_version\");
+      void *sf = dlsym(c, \"avcodec_find_decoder_by_name\");
+      void *sa = dlsym(a, \"avformat_version\");
+      void *si = dlsym(a, \"av_find_input_format\");
+      if (!su || !sc || !sf || !sa || !si) return 1;
+      memcpy(&uv, &su, sizeof su);
+      memcpy(&cv, &sc, sizeof sc);
+      memcpy(&fd, &sf, sizeof sf);
+      memcpy(&av, &sa, sizeof sa);
+      memcpy(&fi, &si, sizeof si);
+      unsigned uver = uv(), cver = cv(), aver = av();
+      if ((uver >> 16u) != LIBAVUTIL_VERSION_MAJOR || ((uver >> 8u) & 0xFFu) < LIBAVUTIL_VERSION_MINOR) return 1;
+      if ((cver >> 16u) != LIBAVCODEC_VERSION_MAJOR || ((cver >> 8u) & 0xFFu) < LIBAVCODEC_VERSION_MINOR) return 1;
+      if ((aver >> 16u) != LIBAVFORMAT_VERSION_MAJOR || ((aver >> 8u) & 0xFFu) < LIBAVFORMAT_VERSION_MINOR) return 1;
+      if (!fi(\"ea\")) return 1;
+      const AVCodec *tqi = fd(\"eatqi\");
+      if (!tqi || tqi->id != AV_CODEC_ID_TQI) return 1;
+      const AVCodec *ea = fd(\"adpcm_ea\");
+      if (!ea || ea->id != AV_CODEC_ID_ADPCM_EA) return 1;
+      return 0;
+    }"
+    SMAC_LIBAV_FORMAT_RUNTIME_WORKS)
+  unset(CMAKE_REQUIRED_INCLUDES)
+  unset(CMAKE_REQUIRED_LIBRARIES)
+  if(SMAC_LIBAV_FORMAT_RUNTIME_WORKS)
+    set(SMAC_CTEST_REQUIRE_LIBAV_FORMAT TRUE)
+  endif()
+endif()
+message(STATUS "Runtime dlopen libav codec: ${SMAC_USE_LIBAV_CODEC} (ctest require: ${SMAC_CTEST_REQUIRE_LIBAV_CODEC}); format: ${SMAC_USE_LIBAV_FORMAT} (ctest require: ${SMAC_CTEST_REQUIRE_LIBAV_FORMAT}), no libav link dependency")
 
 # MASTER-PLAN.md §3 module table, in order (incl. sim). No network module by design.
 set(SMAC_COMPONENTS core platform render fmt sim rules ui input vfs audio)
@@ -131,15 +273,19 @@ target_sources(smac_render PRIVATE src/render/scene.c src/render/gles2.c src/ren
 # recognizer and the SDL2 event adapter (input.c keeps the module identity).
 target_sources(smac_input PRIVATE src/input/seats.c src/input/bindings.c
   src/input/touch.c src/input/sdl.c)
-target_sources(smac_fmt PRIVATE src/fmt/pcx.c src/fmt/txt.c src/fmt/map.c src/fmt/wav.c src/fmt/flc.c src/fmt/av_dl.c src/fmt/mp3.c)
+target_sources(smac_fmt PRIVATE src/fmt/pcx.c src/fmt/txt.c src/fmt/map.c src/fmt/wav.c src/fmt/flc.c src/fmt/av_dl.c src/fmt/mp3.c src/fmt/wve.c)
 target_link_libraries(smac_platform PUBLIC PkgConfig::SDL2 smac_core)
 target_link_libraries(smac_render PUBLIC smac_fmt smac_vfs m
   PRIVATE PkgConfig::SDL2 smac_core)
 target_link_libraries(smac_fmt PUBLIC m)
-if(SMAC_USE_LIBAV)
+if(SMAC_USE_LIBAV_CODEC)
   target_compile_definitions(smac_fmt PRIVATE SMAC_HAVE_LIBAV_HEADERS=1)
-  target_include_directories(smac_fmt SYSTEM PRIVATE ${_smac_libav_inc} ${_smac_libav_extra_inc})
+  target_include_directories(smac_fmt SYSTEM PRIVATE ${_smac_libav_codec_inc} ${_smac_libav_codec_extra_inc})
   target_link_libraries(smac_fmt PRIVATE ${CMAKE_DL_LIBS})
+endif()
+if(SMAC_USE_LIBAV_FORMAT)
+  target_compile_definitions(smac_fmt PRIVATE SMAC_HAVE_LIBAV_FORMAT_HEADERS=1)
+  target_include_directories(smac_fmt SYSTEM PRIVATE ${_smac_libav_format_inc} ${_smac_libav_format_extra_inc})
 endif()
 target_link_libraries(smac_rules PUBLIC smac_fmt smac_vfs m)
 target_link_libraries(smac_sim PUBLIC smac_rules smac_fmt smac_vfs smac_input m)

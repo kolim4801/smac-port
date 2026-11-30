@@ -17,6 +17,12 @@ int smac_av_load_codec(smac_av_api *api)
     return 0;
 }
 
+int smac_av_load_all(smac_av_api *api)
+{
+    smac_av_unload(api);
+    return 0;
+}
+
 #else
 
 #include <dlfcn.h>
@@ -39,6 +45,10 @@ void smac_av_unload(smac_av_api *api)
 {
     if (api == NULL)
         return;
+#ifdef SMAC_HAVE_LIBAV_FORMAT_HEADERS
+    if (api->format_handle != NULL)
+        dlclose(api->format_handle);
+#endif
     if (api->codec_handle != NULL)
         dlclose(api->codec_handle);
     if (api->util_handle != NULL)
@@ -50,7 +60,7 @@ static int load_base(smac_av_api *api)
 {
     if (api == NULL)
         return 0;
-    memset(api, 0, sizeof *api);
+    smac_av_unload(api);
     api->util_handle = dlopen(SONAME("avutil", LIBAVUTIL_VERSION_MAJOR),
                               RTLD_NOW | RTLD_LOCAL);
     api->codec_handle = dlopen(SONAME("avcodec", LIBAVCODEC_VERSION_MAJOR),
@@ -119,5 +129,79 @@ int smac_av_load_codec(smac_av_api *api)
     }
     return 1;
 }
+
+#ifndef SMAC_HAVE_LIBAV_FORMAT_HEADERS
+int smac_av_load_all(smac_av_api *api)
+{
+    smac_av_unload(api);
+    return 0;
+}
+#else
+int smac_av_load_all(smac_av_api *api)
+{
+    if (!load_base(api))
+        return 0;
+
+    RESOLVE_SYM(api->util_handle, av_malloc);
+    RESOLVE_SYM(api->util_handle, av_freep);
+    RESOLVE_SYM(api->codec_handle, avcodec_parameters_to_context);
+
+    api->format_handle = dlopen(SONAME("avformat", LIBAVFORMAT_VERSION_MAJOR),
+                                RTLD_NOW | RTLD_LOCAL);
+    if (api->format_handle == NULL)
+        goto fail;
+
+    RESOLVE_SYM(api->format_handle, avformat_version);
+    RESOLVE_SYM(api->format_handle, av_find_input_format);
+    RESOLVE_SYM(api->format_handle, avformat_alloc_context);
+    RESOLVE_SYM(api->format_handle, avformat_open_input);
+    RESOLVE_SYM(api->format_handle, avformat_close_input);
+    RESOLVE_SYM(api->format_handle, av_read_frame);
+#if LIBAVFORMAT_VERSION_MAJOR >= 61
+    _Static_assert(
+        _Generic(&avio_alloc_context,
+                 AVIOContext *(*)(unsigned char *, int, int, void *,
+                                  int (*)(void *, uint8_t *, int),
+                                  int (*)(void *, const uint8_t *, int),
+                                  int64_t (*)(void *, int64_t, int)): 1,
+                 default: 0),
+        "avio_alloc_context signature mismatch");
+#else
+    _Static_assert(
+        _Generic(&avio_alloc_context,
+                 AVIOContext *(*)(unsigned char *, int, int, void *,
+                                  int (*)(void *, uint8_t *, int),
+                                  int (*)(void *, uint8_t *, int),
+                                  int64_t (*)(void *, int64_t, int)): 1,
+                 default: 0),
+        "avio_alloc_context signature mismatch");
+#endif
+    RESOLVE_SYM(api->format_handle, avio_alloc_context);
+    RESOLVE_SYM(api->format_handle, avio_context_free);
+
+    unsigned fmt_ver = api->avformat_version();
+    if ((fmt_ver >> 16u) != LIBAVFORMAT_VERSION_MAJOR ||
+        ((fmt_ver >> 8u) & 0xFFu) < LIBAVFORMAT_VERSION_MINOR)
+        goto fail;
+
+    const AVInputFormat *ea = api->av_find_input_format("ea");
+    const AVCodec *tqi = api->avcodec_find_decoder_by_name("eatqi");
+    const AVCodec *ea_aud = api->avcodec_find_decoder_by_name("adpcm_ea");
+    if (ea == NULL || tqi == NULL || tqi->id != AV_CODEC_ID_TQI ||
+        ea_aud == NULL || ea_aud->id != AV_CODEC_ID_ADPCM_EA)
+        goto fail;
+
+    if (!pin_nodelete(SONAME("avutil", LIBAVUTIL_VERSION_MAJOR), &api->util_handle) ||
+        !pin_nodelete(SONAME("avcodec", LIBAVCODEC_VERSION_MAJOR), &api->codec_handle) ||
+        !pin_nodelete(SONAME("avformat", LIBAVFORMAT_VERSION_MAJOR), &api->format_handle))
+        goto fail;
+
+    return 1;
+
+fail:
+    smac_av_unload(api);
+    return 0;
+}
+#endif
 
 #endif

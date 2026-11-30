@@ -34,13 +34,14 @@ approval where required. Baseline approval does not substitute for this evidence
 
 ### Dependency evidence
 
-**D-015 — Runtime media libraries.** The following Slice 1 (`L1-14b/c`) metrics
+**D-015 — Runtime media libraries.** The following Slices 1–2 (`L1-14b/c`, `L1-17`) metrics
 were observed on Debian 13 `amd64`. Installed sizes are package sizes, and
 transitive library counts were obtained with `ldd`.
 
 | Package | Installed version | Installed size (KiB) | Transitive libraries |
 | --- | --- | ---: | ---: |
 | `libavcodec61` | `7:7.1.5-0+deb13u1` | 16,613 | 95 |
+| `libavformat61` | `7:7.1.5-0+deb13u1` | 3,047 | 135 |
 | `libavutil59` | `7:7.1.5-0+deb13u1` | 1,252 | 21 |
 
 The system shared libraries (LGPL-2.1-or-later) load strictly at runtime:
@@ -49,18 +50,21 @@ ABI major/minor (runtime minor >= build minor), and decoder compatibility
 verification (unloading cleanly via dlclose() on rejection), and only pinned
 with RTLD_NODELETE once compatibility succeeds. The port has zero bundled
 codecs, zero static linkage to these libraries, and zero DT_NEEDED references
-to them. Once verified and lazily loaded, the libav* libraries stay mapped at
-~26.4 MiB host x86_64 VmRSS, well within MASTER-PLAN §7's 192 MiB steady
-limit, preventing repeated transitive library initialization leaks and reload
-churn across voice clips while keeping full LeakSanitizer active without
-suppression files.
+to them. Slice 1 measured ~26.4 MiB host x86_64 VmRSS with `libavutil` and
+`libavcodec` loaded, within MASTER-PLAN §7's 192 MiB steady limit. Keeping the
+verified libraries mapped prevents repeated transitive library initialization
+leaks and reload churn across voice clips while keeping full LeakSanitizer
+active without suppression files.
 
 `libavutil` and `libavcodec` decode GOG `voices/*.mp3` using the `"mp3"` or
-`"mp3float"` decoder. Slice 2 (`L1-17`) will add `libavformat61` and the
-`movies/*.wve` streaming reader and document both under `D-015`. If the
-required `libav*` headers or runtime `.so` files are absent, the MP3
-availability check returns `0` and valid inputs return
-`SMAC_MP3_ERR_UNAVAILABLE` without crashing or leaking resources.
+`"mp3float"` decoder. `libavutil`, `libavcodec`, and `libavformat` stream GOG
+`movies/*.wve` via the `"ea"` demuxer, `"eatqi"` video decoder, and `"adpcm_ea"`
+audio decoder. `smac_av_load_all` validates compatibility before pinning the
+libraries with `RTLD_NODELETE`. If the required `libav*` headers or runtime
+`.so` files are absent, the corresponding availability check
+(`smac_mp3_available` or `smac_wve_available`) returns `0`, and valid inputs
+return `SMAC_MP3_ERR_UNAVAILABLE` or `SMAC_WVE_ERR_UNAVAILABLE`, respectively,
+without crashing or leaking resources.
 
 A native C11 replacement would duplicate MP3 and EA TQI/ADPCM codecs in the
 repository. Dynamic loading reuses OS-maintained packages without incurring

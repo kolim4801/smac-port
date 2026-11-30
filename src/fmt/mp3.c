@@ -21,7 +21,7 @@ void smac_mp3_free(smac_mp3 *mp3)
 
 int smac_mp3_available(void)
 {
-    smac_av_api api;
+    smac_av_api api = {0};
     if (!smac_av_load_codec(&api))
         return 0;
     smac_av_unload(&api);
@@ -348,7 +348,7 @@ int smac_mp3_decode(const uint8_t *data, size_t len, smac_mp3 *out)
 #ifndef SMAC_HAVE_LIBAV_HEADERS
     return SMAC_MP3_ERR_UNAVAILABLE;
 #else
-    smac_av_api api;
+    smac_av_api api = {0};
     if (!smac_av_load_codec(&api))
         return SMAC_MP3_ERR_UNAVAILABLE;
 

@@ -1,24 +1,76 @@
 # Video: WVE, FLC — first-hand notes
 
-Provenance/build: owner's GOG Planetary Pack v1.1 installed tree
+Provenance/build — owner's GOG Planetary Pack v1.1 installed tree
 (`/srv/storage/games/smac-port/installed`, manifest
-`manifests/gog-1.1-pracx-ddraw-en-installed.sha256`). Probe method: header
-inspection via `od`/`stat` (dumps not committed), 2026-11-17.
+`manifests/gog-1.1-pracx-ddraw-en-installed.sha256`). L1-17 completed the WVE
+census and full decode verification for 61/61 streams. L1-17b/c verified
+37/37 FLC streams.
 
 ## `movies/*.wve` (61 files)
 
-- Observed header: ASCII magic `SCHl` followed by a `PT`-tagged block —
-  consistent with the EA chunked multimedia family (stream header + tagged
-  blocks), little-endian. This matches the public "EA TQI video + EA ADPCM
-  audio" lead (research-notes §3) but codec identity is **not yet verified by
-  decode**; treat as container-level finding only.
-- Sample: faction victory movie 1420672 B. `movlist.txt` (`#PROJECTS`
-  section) maps game IDs to movie files — full trigger table needs census.
-- Unknowns: chunk grammar; codec variants across all 61 files (histogram
-  pending); frame timing; audio interleaving/sync; native decoder vs
-  dynamically loaded codec decision with size/licence cost (OPEN-010;
-  LEGAL §6: no bundled optional codecs, no static LGPL; preconverted
-  replacement movies are not the default parity solution).
+All 61/61 streams are flat little-endian EA chunk files ranging from
+1,093,064 to 30,260,454 B. The census found zero unknown tags and zero
+trailing bytes after `SCEl`. The reader caps each stream at
+`SMAC_WVE_MAX_CHUNKS = 65,536`.
+
+| EA chunk | Count | Corpus observations |
+| --- | ---: | --- |
+| `SCHl` | 61 | Always chunk 0, with size 40 in all 61 files. Preflight requires size ≥13 and a `"PT\0\0"` header followed by TLVs, a `0xFF` terminator, and zero-only padding. |
+| `SCCl` | 61 | Size ≥12. The little-endian `u32` payload matches the exact `SCDl` count in 61/61 files. |
+| `pIQT` | 28,160 | Size ≥12 (observed max chunk size 20,476 B). The `[u16le width][u16le height]` fields match decoded frame dimensions in 61/61 files. |
+| `SCDl` | 28,214 | EA ADPCM audio packets (observed max chunk size 1,670 B). |
+| `SCEl` | 61 | Always the final chunk, ending at EOF. |
+
+Observed resolutions are even and range from 320×192 to 592×288. The full
+set is 320×192, 320×240, 400×192, 400×208, and 592×288. Stream indices vary
+across files, so the reader selects streams strictly by
+`codecpar->codec_type` and uses the resulting indices for packet routing.
+
+- Video uses `AV_CODEC_ID_TQI` (`"eatqi"`) at `15/1` fps
+  (`time_base = 1/15`). The reader converts full-range BT.601 `YUV420P`
+  to RGBA32.
+- Audio uses `AV_CODEC_ID_ADPCM_EA` (`"adpcm_ea"`) at 22,050 Hz with two
+  stereo channels and `AV_SAMPLE_FMT_S16` or `AV_SAMPLE_FMT_S16P` output.
+
+The corpus decoded 28,160 video frames and 41,451,025 stereo audio frames
+with zero frame errors or corrupt flags under
+`AV_EF_CRCCHECK | AV_EF_EXPLODE`.
+
+1. In 48/61 movies, the final SCDl audio chunk declares a non-28-aligned LE u32 sample count count1 (0 < count1 < count2, count2 - count1 < 28, where (size - 12) % 30 == 0 and count2 = ((size - 12) / 30) * 28). Decoding a temporary packet copy with bytes 0..3 set to count2 and trimming delivered stereo PCM output to count1 decodes all 46,837 declared samples in those 48 final packets (recovering the 609 non-28-aligned tail samples and matching the exact container SCDl sample sum of 41,451,025) with zero warnings/errors and maintains <= 66.67 ms A/V delta across all 60/61 paired movies, while mid-stream mismatches and missing/extra SCDl packets continue to fail closed.
+2. In 60/61 movies, `|video_ms - audio_ms| <= 80 ms`. Three movies contain
+   more `SCDl` than `pIQT` chunks. One carries 56 extra `SCDl` chunks and
+   has 3,729.02 ms of trailing audio after the final video frame. The reader
+   flushes and delivers trailing audio before returning `SMAC_WVE_EOF`.
+
+Callers supply bytes from `smac_vfs_read_file` to `smac_wve_open(data, len, out)`. Pure ISO C11 preflight validates the buffer interval `[data, data + len)` and requires `len` in `[16, SMAC_WVE_MAX_FILE_BYTES]` inclusive.
+Chunk 0 must be `SCHl` with `size >= 13` and payload prefix `"PT\0\0"`.
+Preflight bounds-checks the TLVs, requires a `0xFF` terminator, and permits only zero padding after it.
+When `SCCl > 0`, the `0xFD` audio group must contain `0x82 = 2` (stereo) and `0x83 = 7` (EA ADPCM). If present in the group, `0x84` must specify a sample rate in `1..192000` Hz.
+Preflight reconciles the declared and actual audio packet counts at the end of the buffer.
+Each raw `SCDl` packet must satisfy `size > 20` and `(size - 20) % 30 == 0`.
+The declared sample count `count1` must match the block capacity
+`count2 = ((size - 20) / 30) * 28`, with `0 < count1 < count2` allowed only
+in the final audio packet. These checks run before loading `libav*`, so malformed
+`SCDl` containers return `SMAC_WVE_ERR_INVALID` even when `libavformat` is unavailable.
+After validation, the reader makes an owned snapshot with `malloc` and `memcpy`, then loads codecs through `src/fmt/av_dl.{h,c}` under D-015 using runtime libraries
+without bundling or static linkage. With the `"ea"` demuxer, the reader
+streams decoded frames and PCM chunks from the snapshot via a bounded
+read-only custom `AVIOContext` (`AVFMT_FLAG_CUSTOM_IO`) with reads and seeks
+clamped to `[0, len]`. The reader skips
+`avformat_find_stream_info`. Packets flagged `AV_PKT_FLAG_CORRUPT` fail closed before decoder submission.
+Audio PCM for a packet is delivered atomically only after confirming exactly one valid frame and no trailing receive error. Callback re-entrancy into `wve` is forbidden, and a guard defers close during callbacks. Demuxer limits are `max_streams = 8`,
+`probesize = 262144`, `max_analyze_duration = 500000`, and
+`max_index_size = 1048576`. Reader limits are `SMAC_WVE_MAX_FILE_BYTES = 64 MiB`,
+`SMAC_WVE_MAX_DIM = 1024`, `SMAC_WVE_MAX_PIXELS = 1M`, `SMAC_WVE_MAX_VIDEO_FRAMES = 16384`,
+`SMAC_WVE_MAX_VIDEO_CHUNK_BYTES = 1 MiB`, `SMAC_WVE_MAX_META_CHUNK_BYTES = 64 KiB`,
+`SMAC_WVE_MAX_AUDIO_CHUNK_BYTES = 128 KiB`, and `SMAC_WVE_MAX_AUDIO_CHUNK_SAMPLES = 65536`. On open, `out->rgba` is zero-initialized before frame 0. Before delivering PCM, the reader
+requires 2-channel stereo EA ADPCM and `(size - 12) % 30 == 0` for every demuxed `SCDl`
+packet. It checks the declared sample count `count1` against the block capacity
+of `((size - 12) / 30) * 28` samples and the decoded frame sample count. A valid container returns
+`SMAC_WVE_ERR_UNAVAILABLE` when `libav*` is absent.
+
+Mapping `movlist.txt` (`#PROJECTS`) entries to movie trigger rules remains
+an L4 wiring census item.
 
 ## Root `*.flc` (37 files)
 
@@ -65,14 +117,9 @@ both encoder quirks and decodes frames atomically. Its limits are
 `smac_flc_to_rgba32` fails closed before frame 0. Verification covered
 synthetic round-trip and boundary cases and all 37/37 owner streams.
 
-## Follow-up slice L1-FMT-AV
-
-The FLC census and native decoder are complete (L1-17b/c). OPEN-010 now
-covers only the 61 `movies/*.wve` streams. Remaining work includes the chunk
-census (magic/block-tag histogram via a C11 tool under `tools/`), frame-timing
-and audio-interleave probes, and the codec DECISIONS entry.
-
 ## Dependencies
 
-OPEN-010; blocks L4 video parity (§7 playback budget: source cadence, <1%
-dropped frames, A/V skew ≤80 ms).
+OPEN-010 container census and decoder work is complete for 37/37 FLC and
+61/61 WVE streams. Remaining work is runtime UI and audio integration and
+L4 playback budget verification at source cadence (§7). The budget requires
+less than 1% dropped frames and A/V sync within 80 ms on paired movies.
