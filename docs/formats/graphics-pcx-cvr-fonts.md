@@ -33,19 +33,84 @@ inspection via `od`/`file`/`stat` (dumps not committed), 2026-11-17.
 - Unknowns: atlas grid semantics per sheet, transparent-index and
   palette-sharing rules, animation frame packing. OPEN-007.
 
-## CVR (140 files — "Caviar" 3D unit models; principal RE risk)
+## CVR
 
-- Magic ASCII `CVR\0`; little-endian; record stream with ASCII-tagged
-  subrecords and embedded metadata: 3DS Max source names (observed examples:
-  `BASIC.MAX`, `MB_Alien_Pod2.max`, `AlienVehicle3.max`), object/collection
-  names (`Unnamed`, `cavcols`), float32 constants, and a per-file u32
-  version-like id that varies across files.
-- Unknowns: complete chunk grammar; vertex/color/normal encoding; animation
-  and part-composition (recolor) semantics; decode/cache cost per unit on
-  VIM1S (§7 budgets). Community tooling (Ford_Prefect's `.cvr` editor)
-  self-reports incomplete knowledge — not adopted as specification.
-- Follow-up slice L1-FMT-CVR: classify all 140 headers with a C11 dumper
-  under `tools/`, then decode geometry in bounded slices.
+The probe covered all 140 install-root `.cvr` files (7,914–884,165 B each,
+12,781,985 B total). Each starts with the 4-byte ASCII magic `CVR\0` and
+a little-endian `u32 file_size` equal to the exact file length in 140/140
+files. Hierarchical little-endian chunks follow, each with a `{u32 id, u32 size}`
+header. The size includes the 8-byte header.
+
+All 140 files have this exact top-level chunk sequence:
+
+1. `0x01000000` (12 B) holds an IEEE-754 `float32` version. Version `10.0f`
+   (`0x41200000`) occurs in 38 files and `10.1f` (`0x4121999a`) in 102.
+2. `0x02000000` (15–33 B) holds a printable ASCII source name without a NUL
+   terminator.
+3. `0x03000000` contains the palette name (`0x01010000`) and palette data
+   (`0x01020000`). The 6,914-byte data payload holds `u8 start_index` (1 or
+   10), `u8 color_count` (245), a 256×RGB palette (768 B), and a 24×256
+   indexed shade LUT (6,144 B). Optional chunk `0x01030000` occurs in 39
+   files. Its 12,292-byte payload holds two LE `u16` header words and a
+   24×256 table of LE `u16` shade values.
+4. `0x04000000` contains the scene name (`0x04010000`), `u32 object_count`
+   (`0x04020000`, 1–58, 536 total), and `u32 frame_count` (`0x04030000`,
+   1–36, 987 summed across files, 7,672 object-frames). These are followed by
+   `object_count` object containers (`0x04040000`), each with the following
+   children.
+
+   - `0x04040100` holds a printable ASCII object name. One retail object has
+     a zero-byte name.
+   - Optional `0x04040200` occurs in 440/536 objects. The other 96 are
+     dummy or hardpoint nodes, including those in 11 skeleton-only files
+     with zero meshes. Its single `0x04040201` subchunk contains 1–5 chained
+     LOD blocks (448 total). Each starts with a 42-byte header, in order:
+     `u32 flags`, `u32 remaining_bytes`, finite positive `float32 voxel_scale`,
+     `u32 lod_size`, `u32 lod_size_minus_1`, `s16 dims[3]` (all positive),
+     `s16 min_pos[3]`, `s16 start[3]`, and `u32 nvox`. Each LOD ends with
+     five zero bytes. Flag bits are `0x01` (next LOD), `0x02` (sub-blocked),
+     and `0x08` (trailing `op == 26` sentinel).
+     - With `0x02` clear, a single block contains `nvox` 3-byte records
+       (`42 + nvox * 3 + 5 == lod_size`).
+     - With `0x02` set, the LOD contains consecutive sub-blocks (562 total,
+       at most 159 per LOD). Each has a 32-byte header containing
+       `s16 center[3]`, `s16 smin[3]`, `s16 sdims[3]`, `s16 sstart[3]`,
+       `u32 snv`, and `u32 reserved` (zero), followed by `snv` 3-byte records.
+       The emitted voxel counts across its sub-blocks sum to `nvox`.
+     - Each record packs the 5-bit delta opcode `op = b0 >> 3` (0–26),
+       the 11-bit raw normal index `((b0 & 7) << 8) | b1` (0–2047), and
+       the 8-bit `color_index = b2`. For `op < 26`, compute
+       `idx = op < 13 ? op : op + 1`, step by
+       `(idx / 9 - 1, (idx / 3) % 3 - 1, idx % 3 - 1)`, then emit
+       `center + pos`. With `0x08` set, the final record in every run is an
+       `op == 26` sentinel (595 total) and emits no voxel. All 3,629,776
+       emitted voxels (3,624,320 in LOD 0) satisfy the coordinate bounds.
+       In sub-blocked LODs, the stepped local coordinate `pos` lies strictly
+       within the sub-block's `[smin, smin + sdims)`, and the translated
+       coordinate `center + pos` lies strictly within the LOD's
+       `[min_pos, min_pos + dims)`. In single-block LODs, `pos` lies strictly
+       within `[min_pos, min_pos + dims)`.
+   - `0x04040300` contains exactly three animation subchunks.
+     `0x04040301` holds `frame_count` flag bytes, `0x04040302` holds
+     `frame_count * 12` B of finite `float[3]` translations, and
+     `0x04040303` holds `frame_count * 36` B of finite `float[9]` 3×3 matrices.
+
+The pure C11 reader in `src/fmt/cvr.{h,c}` caps files at 4 MiB, objects and
+frames at 256 each, LODs at 16 per object and 512 per file, sub-blocks at
+1,024 per LOD, and voxels at 1 million per file. Every single-block or
+sub-block run must emit at least one voxel, requiring `count >= 2` records
+when `SMAC_CVR_LOD_SENTINEL` is set and `count >= 1` otherwise. The reader
+rejects sentinel-only empty runs. It copies the caller's
+input before the two-pass parse. The caller must keep the input stable
+throughout the call. The reader fails closed and leaves `*out` unchanged on
+error. `tests/test_cvr.c` verifies synthetic round-trip and corruption cases
+and all 140/140 owner files.
+
+`OPEN-007` tracks the spherical or LUT mapping from the 11-bit normal index
+(0–2047) to a unit vector, the lighting equation, the faction-color recolor
+palette range, the multi-part chassis/weapon/armor hardpoint assembly order,
+and VIM1S render/cache cost (§7 budgets). Per `L1-12`, the raw normal index
+is retained pending a verified mapping.
 
 ## Fonts
 

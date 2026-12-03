@@ -184,3 +184,10 @@ target_include_directories(test_amb PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(test_amb PRIVATE smac_fmt smac_vfs smac_core)
 add_test(NAME amb COMMAND test_amb)
 set_tests_properties(amb PROPERTIES TIMEOUT 180)
+
+# L1-CVR: bounded Caviar CVR 3D voxel unit reader and opt-in 140-file corpus test.
+add_executable(test_cvr test_cvr.c)
+target_include_directories(test_cvr PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(test_cvr PRIVATE smac_fmt smac_vfs smac_core m)
+add_test(NAME cvr COMMAND test_cvr)
+set_tests_properties(cvr PROPERTIES TIMEOUT 180)
