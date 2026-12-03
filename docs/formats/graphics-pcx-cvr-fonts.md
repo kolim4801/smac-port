@@ -30,8 +30,29 @@ inspection via `od`/`file`/`stat` (dumps not committed), 2026-11-17.
   replacement sets (user-copy goodies). The VFS must accept user-replaced
   files as a separately fingerprinted profile (MASTER-PLAN §6.3), never as a
   pristine installation.
-- Unknowns: atlas grid semantics per sheet, transparent-index and
-  palette-sharing rules, animation frame packing. OPEN-007.
+- The 475 core PCX files contain 19 distinct palettes, excluding the optional
+  `Alternative Art/`, `Color Blind Palette/`, and `tmp/` directories. The shared
+  base palette reserves indices `252..255` as sentinel keys:
+  - `255` (magenta `(255,0,255)` or dark purple `(100,16,156)`) is the primary
+    sprite transparency key.
+  - `254` (cyan `(24,184,228)`) marks 1–2 px sprite-atlas cell borders.
+  - `253` (violet `(152,24,228)`) is the sheet background and secondary
+    transparency key.
+  - `252` (dark purple `(100,16,156)`) is the terrain mask and clip key.
+
+  Indices `239..251` vary between terrain and unit/UI sheets and serve as
+  faction, recolor, and accent slots. `Icons.pcx` uses border index `236` and
+  interior transparency index `253`.
+- `smac_pcx_find_atlas_cells` with `border_index = 254` and a minimum cell size
+  of 8×8 finds 606 framed cells across eight install-root sprite sheets:
+  `Units.pcx` (64 cells of 100×75 px), `ter1.pcx` (55), `ter1wreck.pcx` (41),
+  `texture.pcx` (113), `console_x.pcx` (47), `console_x2.pcx` (47), `XF.pcx` (80),
+  and `xi.pcx` (159). `smac_pcx_extract_rgba32` extracts sub-rectangles as RGBA8888
+  with an external `palette_override` and a 256-bit multi-index
+  `transparent_mask` (`tests/test_pcx.c`).
+- Remaining `OPEN-007` unknowns are the per-cell logical sprite-ID lookup tables
+  for each atlas sheet and the exact faction recolor ramp indices used during
+  live Wine/Win32 rendering.
 
 ## CVR
 

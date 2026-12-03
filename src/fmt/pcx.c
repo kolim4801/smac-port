@@ -127,37 +127,139 @@ int smac_pcx_to_rgba32(const smac_pcx_image *img, int transparent_index,
 {
   if (out_rgba == NULL || out_len == NULL)
     return -1;
+  if (transparent_index < -1 || transparent_index > 255) {
+    *out_rgba = NULL;
+    *out_len = 0u;
+    return -1;
+  }
+
+  uint8_t mask[32] = {0};
+  if (transparent_index >= 0)
+    smac_pcx_mask_set(mask, (uint8_t)transparent_index);
+  return smac_pcx_extract_rgba32(img, NULL, NULL,
+                                 transparent_index >= 0 ? mask : NULL,
+                                 out_rgba, out_len);
+}
+
+int smac_pcx_extract_rgba32(const smac_pcx_image *img, const smac_pcx_rect *rect,
+                           const uint8_t palette_override[768],
+                           const uint8_t transparent_mask[32],
+                           uint8_t **out_rgba, size_t *out_len)
+{
+  if (out_rgba == NULL || out_len == NULL)
+    return -1;
   *out_rgba = NULL;
   *out_len = 0u;
-
   if (img == NULL || img->pixels == NULL ||
       img->width < 1u || img->width > PCX_MAX_DIM ||
-      img->height < 1u || img->height > PCX_MAX_DIM ||
-      transparent_index < -1 || transparent_index > 255)
+      img->height < 1u || img->height > PCX_MAX_DIM)
     return -1;
 
-  uint64_t pixel_count = (uint64_t)img->width * (uint64_t)img->height;
+  smac_pcx_rect r = rect ? *rect : (smac_pcx_rect){0u, 0u, img->width, img->height};
+  if (r.width < 1u || r.height < 1u ||
+      (uint32_t)r.x + (uint32_t)r.width > (uint32_t)img->width ||
+      (uint32_t)r.y + (uint32_t)r.height > (uint32_t)img->height)
+    return -1;
+
+  uint64_t pixel_count = (uint64_t)r.width * (uint64_t)r.height;
   if (pixel_count > PCX_MAX_PIXELS || pixel_count > SIZE_MAX / 4u)
     return -1;
 
-  size_t px_count = (size_t)pixel_count;
-  size_t len = px_count * 4u;
+  size_t len = (size_t)pixel_count * 4u;
   uint8_t *rgba = malloc(len);
   if (rgba == NULL)
     return -1;
 
-  for (size_t i = 0u; i < px_count; ++i) {
-    uint8_t idx = img->pixels[i];
-    uint8_t *pixel = rgba + i * 4u;
-    if (transparent_index >= 0 && (int)idx == transparent_index) {
-      memset(pixel, 0, 4u);
-    } else {
-      memcpy(pixel, img->palette + (size_t)idx * 3u, 3u);
-      pixel[3] = 255u;
+  const uint8_t *pal = palette_override ? palette_override : img->palette;
+  uint8_t *pixel = rgba;
+  for (size_t row = 0u; row < r.height; ++row) {
+    const uint8_t *src = img->pixels + (size_t)(r.y + row) * img->width + r.x;
+    for (size_t col = 0u; col < r.width; ++col, pixel += 4u) {
+      uint8_t idx = src[col];
+      if (transparent_mask != NULL &&
+          (transparent_mask[idx >> 3u] & (1u << (idx & 7u)))) {
+        memset(pixel, 0, 4u);
+      } else {
+        memcpy(pixel, pal + (size_t)idx * 3u, 3u);
+        pixel[3] = 255u;
+      }
     }
   }
 
   *out_rgba = rgba;
   *out_len = len;
+  return 0;
+}
+
+int smac_pcx_find_atlas_cells(const smac_pcx_image *img, uint8_t border_index,
+                             uint16_t min_width, uint16_t min_height,
+                             smac_pcx_rect *out_cells, size_t max_cells,
+                             size_t *out_count)
+{
+  if (out_count == NULL)
+    return -1;
+  *out_count = 0u;
+  if (img == NULL || img->pixels == NULL ||
+      img->width < 1u || img->width > PCX_MAX_DIM ||
+      img->height < 1u || img->height > PCX_MAX_DIM ||
+      min_width < 1u || min_height < 1u || (max_cells > 0u && out_cells == NULL))
+    return -1;
+
+  if ((uint32_t)img->width < (uint32_t)min_width + 2u ||
+      (uint32_t)img->height < (uint32_t)min_height + 2u)
+    return 0;
+
+  size_t w = img->width;
+  size_t h = img->height;
+  const uint8_t *pixels = img->pixels;
+  size_t found = 0u;
+  for (size_t y = 1u; y < h - 1u; ++y) {
+    const uint8_t *top = pixels + (y - 1u) * w;
+    const uint8_t *row = top + w;
+    for (size_t x = 1u; x < w - 1u; ++x) {
+      if (row[x] == border_index || top[x - 1u] != border_index ||
+          top[x] != border_index || row[x - 1u] != border_index)
+        continue;
+
+      size_t x2 = x;
+      while (x2 < w && row[x2] != border_index && top[x2] == border_index)
+        ++x2;
+      if (x2 == w || row[x2] != border_index || top[x2] != border_index ||
+          x2 - x < min_width)
+        continue;
+
+      size_t y2 = y;
+      while (y2 < h && pixels[y2 * w + x] != border_index &&
+             pixels[y2 * w + x - 1u] == border_index)
+        ++y2;
+      if (y2 == h || y2 - y < min_height)
+        continue;
+
+      const uint8_t *bottom = pixels + y2 * w;
+      if (bottom[x] != border_index || bottom[x - 1u] != border_index ||
+          bottom[x2] != border_index)
+        continue;
+
+      size_t cx = x;
+      while (cx < x2 && bottom[cx] == border_index)
+        ++cx;
+      if (cx != x2)
+        continue;
+
+      size_t cy = y;
+      while (cy < y2 && pixels[cy * w + x2] == border_index)
+        ++cy;
+      if (cy != y2)
+        continue;
+
+      if (found < max_cells)
+        out_cells[found] = (smac_pcx_rect){
+          (uint16_t)x, (uint16_t)y, (uint16_t)(x2 - x), (uint16_t)(y2 - y)
+        };
+      ++found;
+    }
+  }
+
+  *out_count = found;
   return 0;
 }
