@@ -177,3 +177,10 @@ if(SMAC_CTEST_REQUIRE_FREETYPE)
 else()
   set_tests_properties(ttf PROPERTIES TIMEOUT 180)
 endif()
+
+# L1-AMB: bounded AMB ambient audio/MIDI container reader and opt-in 8-file corpus test.
+add_executable(test_amb test_amb.c)
+target_include_directories(test_amb PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(test_amb PRIVATE smac_fmt smac_vfs smac_core)
+add_test(NAME amb COMMAND test_amb)
+set_tests_properties(amb PROPERTIES TIMEOUT 180)

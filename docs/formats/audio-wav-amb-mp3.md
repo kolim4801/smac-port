@@ -91,19 +91,61 @@ failing closed with `SMAC_MP3_ERR_INVALID` on concealed errors or dropped frames
 
 ## Dynamic music — `fx/*.amb` (8 files)
 
-- Files: `mset1`, `pset1`, `uset2`, `ustart`, `gset1`, `sset1`, `bset1`,
-  `aset1` — one program set per theme group (faction-initial naming).
-- Companion files `fx/*.dmp` (2 files, e.g. `gset1.dmp` matching `gset1.amb`)
-  — role unknown (candidate: sample dump/index cache).
-- Container (observed): begins with ASCII tag `prgm5`; record-oriented with
-  little-endian u32 headers; embeds DOS-style relative paths (`fx\alien
-  beat`) and `.prgm` program names — chained program/stream records for the
-  dynamic music scheduler. This is a sequencer format, not a playlist.
-- Unknowns: full grammar; cue/trigger mapping; transition/crossfade rules;
-  RNG in music selection — presentation RNG must stay separate from the
-  simulation RNG (MASTER-PLAN §6.6). OPEN-008.
-- Follow-up slice L1-FMT-AMB: C11 dumper under `tools/`, grammar + cue
-  semantics, `.dmp` role.
+- The eight owner files span 464–17,142 bytes (464, 3359, 9445, 11543, 13295,
+  14238, 16754, 17142). All parse to exact EOF with zero trailing bytes.
+- `fx/mset1.dmp` and `app/fx/gset1.dmp` are plain-text, authoring-only debug
+  logs that record note-on triggers (key, channel, sample path).
+
+All eight files follow this order. Each container chunk starts with a four-byte
+ASCII tag and a little-endian `u32` payload length. Container integers below
+are little-endian.
+
+1. `prgm` (1–14 per file, 73 total) contains seven `int32_t` fields.
+   `midi_program` is unique per file and in 0–127, followed by six parameter,
+   flag, and release fields. The fields are followed by either one NUL-terminated
+   printable ASCII direct `.wav` path (4) or two NUL-terminated strings,
+   `name` and `keymap_name` (69). All 69 keymap references resolve in the same
+   file. The earlier `prgm5` observation included the low payload-length byte
+   `0x35` (53 bytes).
+2. `kmap` (1–13 per file, 77 total) contains three `u32` header fields, a
+   NUL-terminated `name`, `u32 num_zones` (at least 1), and
+   `u32 zone_hdr_size` (12). Each zone contains `u32 hi_key`, `u32 lo_key`,
+   `u32 flags`, and a NUL-terminated `wav_path`. All 279 zones satisfy
+   `0 <= lo_key <= hi_key <= 127`. A trailing `u32 release_ms` follows the
+   zones. One file has two keymaps with the same name. Lookups use the first match.
+3. `trak` (0–27 per file, 90 total) has a 12-byte payload of three
+   `int32_t` fields, `track_index`, `flags`, and `param`. The index is
+   unique per file and in `0..midi_track_count - 1`.
+4. `glbl` (one per file) contains four `u32` header fields. `f0` is 12,
+   `entry_size` is 32 in seven files and 36 in one, `entry_count` is 2–31,
+   and `mode` is 2. The entries occupy `entry_count * entry_size` bytes.
+   In all eight files, `chunk_len == 16 + entry_count * entry_size`.
+5. The embedded Standard MIDI File has one `MThd` and `ntrks` `MTrk` chunks
+   ending at exact EOF. It is type 1 (`format == 1`), with `ntrks` of 3–31
+   (174 total) and `division == 120` PPQN. All 174 tracks parse through
+   `FF 2F 00` End-of-Track. The corpus contains 7,172 Note-On events with
+   velocity greater than zero, 157 Program-Change events, 17 Tempo meta events,
+   and zero SysEx events.
+
+Of 283 referenced `.wav` paths, 220 exist in `fx/` and 63 point to unshipped
+samples in unused zones. The parser validates container and MIDI structure and
+accepts absent optional zone samples.
+
+The bounded pure C11 reader in `src/fmt/amb.{h,c}` limits input to 1 MiB,
+sets `SMAC_AMB_MAX_NAME = 128`, and caps programs and keymaps at 128 each,
+zones at 1024, and track definitions, global entries, and MIDI tracks at 256
+each. It copies the caller buffer into an internal temporary buffer before the two-pass parse so both passes see identical bytes (callers must still keep the input buffer stable during `smac_amb_parse`) and fails closed, leaving `*out` unchanged on error.
+By contract (matching all eight owner files), tempo-map and header meta events
+(Sequence Number `0x00`, Set Tempo `0x51`, SMPTE Offset `0x54`, and Time
+Signature `0x58`) are accepted only in track 0, with Sequence Number
+(`>= 2` bytes) and SMPTE Offset appearing at most once at tick 0 before any
+MIDI or SysEx event.
+Coverage in `tests/test_amb.c`
+includes synthetic round-trip and corruption cases and all eight owner files.
+
+**OPEN-008** blocks L4 dynamic music playback pending cue/trigger mapping to
+game states, transition and crossfade semantics, `glbl` word meanings, and
+isolation of presentation RNG from simulation RNG (MASTER-PLAN §6.6).
 
 ## Dependencies
 
