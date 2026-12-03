@@ -71,3 +71,28 @@ repository. Dynamic loading reuses OS-maintained packages without incurring
 codec redistribution obligations for the port. Target ARM64 installed sizes
 and sustained VIM1S CPU and memory measurements remain open under
 `OWN-2`/`L4-14`.
+
+**D-016 — Runtime font library.** The following metrics were verified on
+Debian 13 `amd64`.
+
+| Package | Installed version | Installed size (KiB) | Transitive `ldd` entries |
+| --- | --- | ---: | ---: |
+| `libfreetype6` | `2.13.3+dfsg-1+deb13u2` | 963 | 9 |
+
+The `libfreetype.so.6.20.2` shared library is 826 KiB (845,736 B). The nine
+`ldd` entries include seven shared library dependencies (`zlib`, `bzip2`,
+`libpng16`, `libbrotlidec`, `libbrotlicommon`, `libm`, and `libc`).
+
+FreeType is licensed under the FTL or GPL-2.0-or-later. The port loads it
+strictly at runtime via `dlopen("libfreetype.so.6", RTLD_NOW | RTLD_LOCAL)`.
+It resolves the required symbols and checks that `FT_Library_Version`
+reports a version at least 2.13.3 and at least as new as the build headers before pinning the
+library with `RTLD_NODELETE`. The port has zero bundled fonts and zero static
+or `DT_NEEDED` linkage to FreeType.
+
+Pure-C11 SFNT preflight lives in `src/fmt/ttf.{h,c}`. If FreeType is absent,
+`smac_ttf_available() == 0` and valid fonts return
+`SMAC_TTF_ERR_UNAVAILABLE`. Dynamic loading uses the OS-maintained FreeType
+package with externally supplied fonts, so the port avoids bundling FreeType,
+HarfBuzz, or font files. Target ARM64 installed size and VIM1S CPU and memory
+measurements remain open under `OWN-2`/`L4-14`.

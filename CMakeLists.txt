@@ -253,6 +253,87 @@ if(SMAC_USE_LIBAV_FORMAT AND SMAC_TEST_REQUIRE_LIBAV AND NOT CMAKE_CROSSCOMPILIN
 endif()
 message(STATUS "Runtime dlopen libav codec: ${SMAC_USE_LIBAV_CODEC} (ctest require: ${SMAC_CTEST_REQUIRE_LIBAV_CODEC}); format: ${SMAC_USE_LIBAV_FORMAT} (ctest require: ${SMAC_CTEST_REQUIRE_LIBAV_FORMAT}), no libav link dependency")
 
+option(SMAC_WITH_FREETYPE "Enable optional runtime dlopen FreeType loader when headers exist" ON)
+option(SMAC_TEST_REQUIRE_FREETYPE "Require runtime FreeType in CTest on native builds with FreeType headers" ON)
+set(SMAC_FREETYPE_INCLUDE_DIR "" CACHE PATH "Directory containing target ft2build.h and freetype/ headers")
+unset(_smac_ft_host_inc CACHE)
+unset(SMAC_FREETYPE_HEADERS_WORK CACHE)
+unset(SMAC_DLOPEN_RUNTIME_WORKS CACHE)
+set(SMAC_USE_FREETYPE FALSE)
+set(SMAC_CTEST_REQUIRE_FREETYPE FALSE)
+set(_smac_ft_inc "")
+set(_smac_ft_extra_inc "")
+
+if(SMAC_WITH_FREETYPE)
+  if(SMAC_FREETYPE_INCLUDE_DIR)
+    if(EXISTS "${SMAC_FREETYPE_INCLUDE_DIR}/ft2build.h"
+        AND EXISTS "${SMAC_FREETYPE_INCLUDE_DIR}/freetype/freetype.h"
+        AND EXISTS "${SMAC_FREETYPE_INCLUDE_DIR}/freetype/tttables.h")
+      set(_smac_ft_inc "${SMAC_FREETYPE_INCLUDE_DIR}")
+    else()
+      message(FATAL_ERROR "SMAC_FREETYPE_INCLUDE_DIR='${SMAC_FREETYPE_INCLUDE_DIR}' does not contain ft2build.h and freetype/{freetype,tttables}.h")
+    endif()
+  elseif(NOT CMAKE_CROSSCOMPILING)
+    pkg_check_modules(SMAC_FREETYPE_HDR QUIET freetype2)
+    find_path(_smac_ft_host_inc ft2build.h HINTS ${SMAC_FREETYPE_HDR_INCLUDE_DIRS} PATH_SUFFIXES freetype2)
+    if(_smac_ft_host_inc)
+      set(_smac_ft_inc "${_smac_ft_host_inc}")
+      set(_smac_ft_extra_inc ${SMAC_FREETYPE_HDR_INCLUDE_DIRS})
+      list(REMOVE_ITEM _smac_ft_extra_inc "${_smac_ft_inc}")
+    endif()
+  endif()
+
+  if(_smac_ft_inc)
+    include(CheckCSourceCompiles)
+    include(CMakePushCheckState)
+    cmake_push_check_state(RESET)
+    set(CMAKE_REQUIRED_INCLUDES ${_smac_ft_inc} ${_smac_ft_extra_inc})
+    check_c_source_compiles([=[
+      #define _POSIX_C_SOURCE 200809L
+      #include <dlfcn.h>
+      #include <ft2build.h>
+      #include FT_FREETYPE_H
+      #include FT_TRUETYPE_TABLES_H
+      _Static_assert(FREETYPE_MAJOR == 2 &&
+                     (FREETYPE_MINOR > 13 ||
+                      (FREETYPE_MINOR == 13 && FREETYPE_PATCH >= 3)),
+                     "FreeType >= 2.13.3 required");
+      int main(void)
+      {
+        FT_Library lib = 0;
+        int flags = RTLD_NOW | RTLD_LOCAL | RTLD_NODELETE;
+        return lib != 0 || flags == 0;
+      }
+    ]=] SMAC_FREETYPE_HEADERS_WORK)
+    cmake_pop_check_state()
+    if(SMAC_FREETYPE_HEADERS_WORK)
+      set(SMAC_USE_FREETYPE TRUE)
+      if(SMAC_TEST_REQUIRE_FREETYPE AND NOT CMAKE_CROSSCOMPILING)
+        include(CheckCSourceRuns)
+        cmake_push_check_state(RESET)
+        set(CMAKE_REQUIRED_LIBRARIES ${CMAKE_DL_LIBS})
+        check_c_source_runs([=[
+          #define _POSIX_C_SOURCE 200809L
+          #include <dlfcn.h>
+          int main(void)
+          {
+            void *self = dlopen(0, RTLD_NOW);
+            if (!self)
+              return 1;
+            (void)dlclose(self);
+            return 0;
+          }
+        ]=] SMAC_DLOPEN_RUNTIME_WORKS)
+        cmake_pop_check_state()
+        if(SMAC_DLOPEN_RUNTIME_WORKS)
+          set(SMAC_CTEST_REQUIRE_FREETYPE TRUE)
+        endif()
+      endif()
+    endif()
+  endif()
+endif()
+message(STATUS "Runtime dlopen libfreetype: ${SMAC_USE_FREETYPE} (ctest require: ${SMAC_CTEST_REQUIRE_FREETYPE}), no libfreetype link dependency")
+
 # MASTER-PLAN.md §3 module table, in order (incl. sim). No network module by design.
 set(SMAC_COMPONENTS core platform render fmt sim rules ui input vfs audio)
 
@@ -273,11 +354,17 @@ target_sources(smac_render PRIVATE src/render/scene.c src/render/gles2.c src/ren
 # recognizer and the SDL2 event adapter (input.c keeps the module identity).
 target_sources(smac_input PRIVATE src/input/seats.c src/input/bindings.c
   src/input/touch.c src/input/sdl.c)
-target_sources(smac_fmt PRIVATE src/fmt/pcx.c src/fmt/txt.c src/fmt/map.c src/fmt/wav.c src/fmt/flc.c src/fmt/av_dl.c src/fmt/mp3.c src/fmt/wve.c)
+target_sources(smac_fmt PRIVATE src/fmt/pcx.c src/fmt/txt.c src/fmt/map.c src/fmt/wav.c src/fmt/flc.c src/fmt/av_dl.c src/fmt/mp3.c src/fmt/wve.c
+  src/fmt/ft_dl.c src/fmt/ttf.c)
 target_link_libraries(smac_platform PUBLIC PkgConfig::SDL2 smac_core)
 target_link_libraries(smac_render PUBLIC smac_fmt smac_vfs m
   PRIVATE PkgConfig::SDL2 smac_core)
 target_link_libraries(smac_fmt PUBLIC m)
+if(SMAC_USE_FREETYPE)
+  target_compile_definitions(smac_fmt PRIVATE SMAC_HAVE_FREETYPE_HEADERS=1)
+  target_include_directories(smac_fmt SYSTEM PRIVATE ${_smac_ft_inc} ${_smac_ft_extra_inc})
+  target_link_libraries(smac_fmt PRIVATE ${CMAKE_DL_LIBS})
+endif()
 if(SMAC_USE_LIBAV_CODEC)
   target_compile_definitions(smac_fmt PRIVATE SMAC_HAVE_LIBAV_HEADERS=1)
   target_include_directories(smac_fmt SYSTEM PRIVATE ${_smac_libav_codec_inc} ${_smac_libav_codec_extra_inc})
