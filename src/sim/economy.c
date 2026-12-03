@@ -1,0 +1,377 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#include "sim/internal.h"
+#include "core/replay.h"
+
+static smac_tile_yield resource(const smac_rules *r, size_t i, smac_tile_yield fallback)
+{
+    if (!r || !r->resources || i >= r->resource_count) return fallback;
+    const smac_resource_info *v = &r->resources[i];
+    return (smac_tile_yield){v->nutrients, v->minerals, v->energy};
+}
+
+int smac_world_tile_yield(const smac_world *w, int32_t x, int32_t y,
+                          uint8_t faction_id, smac_tile_yield *out)
+{
+    (void)faction_id;
+    if (!w || !out) return -1;
+    const smac_sim_tile *t = smac_world_tile_at_const(w, x, y);
+    if (!t) return -1;
+
+    uint32_t items = t->items;
+    int sea = t->altitude_level <= SMAC_MAP_SEA_LEVEL_MAX;
+    smac_tile_yield v = {0};
+    int64_t nutrients = 0, minerals = 0, energy = 0;
+    int condenser = 0;
+    if (items & SMAC_ITEM_BASE)
+        v = resource(w->rules, 1, (smac_tile_yield){2, 1, 1});
+    else if (items & SMAC_ITEM_MONOLITH)
+        v = resource(w->rules, 7, (smac_tile_yield){2, 2, 2});
+    else if (items & SMAC_ITEM_BOREHOLE)
+        v = resource(w->rules, 8, (smac_tile_yield){0, 6, 6});
+    else if (!sea && (items & SMAC_ITEM_FUNGUS))
+        v = (smac_tile_yield){0, 0, 0};
+    else if (!sea && (items & SMAC_ITEM_FOREST))
+        v = resource(w->rules, 3, (smac_tile_yield){1, 2, 1});
+    else {
+        v = sea ? resource(w->rules, 0, (smac_tile_yield){1, 0, 0}) :
+            (smac_tile_yield){t->rainfall_raw >= 0x80u ? 2 : t->rainfall_raw >= 0x40u,
+                              t->rockiness >= 2u ? 2 : t->rockiness == 1u,
+                              0};
+        if (items & SMAC_ITEM_FARM)
+            nutrients += sea ? 2 : INT64_C(1) + !!(items & SMAC_ITEM_ENRICHER);
+        if (items & SMAC_ITEM_MINE) {
+            minerals += !sea && t->rockiness >= 2u ? 2 : 1;
+            if (!sea) nutrients += smac_sim_rule_i32(w->rules, 9, 0, -1);
+        }
+        if (items & SMAC_ITEM_SOLAR)
+            energy += sea ? 3 :
+                1 + (t->altitude_level > 3u ?
+                     (t->altitude_level > 6u ? 3 : (int64_t)(t->altitude_level - 3u)) : 0);
+        if (!sea && (items & SMAC_ITEM_RIVER)) ++energy;
+        if (!sea) {
+            condenser = (items & SMAC_ITEM_CONDENSER) != 0;
+            if (items & SMAC_ITEM_MIRROR) ++energy;
+            if (items & SMAC_ITEM_SOLAR) {
+                const smac_sim_tile *mirrors[SMAC_DIR_COUNT];
+                size_t mirror_count = 0;
+                for (smac_dir dir = SMAC_DIR_N; dir < SMAC_DIR_COUNT; ++dir) {
+                    int32_t nx, ny;
+                    if (smac_world_step(w, x, y, dir, &nx, &ny)) continue;
+                    const smac_sim_tile *nt = smac_world_tile_at_const(w, nx, ny);
+                    if (!nt || nt == t || nt->altitude_level <= SMAC_MAP_SEA_LEVEL_MAX ||
+                        !(nt->items & SMAC_ITEM_MIRROR)) continue;
+
+                    size_t i = 0;
+                    while (i < mirror_count && mirrors[i] != nt) ++i;
+                    if (i == mirror_count) {
+                        mirrors[mirror_count++] = nt;
+                        ++energy;
+                    }
+                }
+            }
+        }
+    }
+    if ((items & SMAC_ITEM_BONUS_RES) &&
+        !(items & (SMAC_ITEM_BASE | SMAC_ITEM_MONOLITH | SMAC_ITEM_BOREHOLE)) &&
+        (sea || !(items & SMAC_ITEM_FUNGUS))) {
+        smac_tile_yield bonus = resource(w->rules, 2, (smac_tile_yield){2, 2, 2});
+        if (items & SMAC_ITEM_NUTRIENT_RES) nutrients += bonus.nutrients;
+        if (items & SMAC_ITEM_MINERAL_RES) minerals += bonus.minerals;
+        if (items & SMAC_ITEM_ENERGY_RES) energy += bonus.energy;
+    }
+    if (condenser) {
+        int64_t total_nut = nutrients + v.nutrients;
+        if (total_nut > 0) nutrients += total_nut / 2;
+    }
+    nutrients += v.nutrients;
+    minerals += v.minerals;
+    energy += v.energy;
+    out->nutrients = nutrients < 0 ? 0 : nutrients > INT32_MAX ? INT32_MAX : (int32_t)nutrients;
+    out->minerals = minerals < 0 ? 0 : minerals > INT32_MAX ? INT32_MAX : (int32_t)minerals;
+    out->energy = energy < 0 ? 0 : energy > INT32_MAX ? INT32_MAX : (int32_t)energy;
+    return 0;
+}
+
+int smac_sim_unit_needs_support(const smac_world *w, const smac_sim_unit *u)
+{
+    return w && u && !(u->proto_id < w->proto_count &&
+                       (w->protos[u->proto_id].ability_flags & SMAC_ABIL_CLEAN_REACTOR));
+}
+
+static void slot_coordinates(const smac_sim_base *b, uint8_t slot, int32_t *x, int32_t *y)
+{
+    smac_sim_base_radius_offset(slot, x, y);
+    *x += b->x;
+    *y += b->y;
+}
+
+static int tile_claimed(const smac_world *w, size_t base_idx, const smac_sim_tile *tile)
+{
+    if (tile->owner > 0 && tile->owner != (int8_t)w->bases[base_idx].faction_id)
+        return 1;
+
+    for (size_t i = 0; i < w->base_count; ++i) {
+        const smac_sim_base *other = &w->bases[i];
+        if (i == base_idx || !other->alive) continue;
+        if (tile == smac_world_tile_at_const(w, other->x, other->y)) return 1;
+        for (uint8_t slot = 1; slot < SMAC_SIM_BASE_RADIUS_TILES; ++slot) {
+            if (!(other->worked_mask & (1u << slot))) continue;
+            int32_t x, y;
+            slot_coordinates(other, slot, &x, &y);
+            if (tile == smac_world_tile_at_const(w, x, y)) return 1;
+        }
+    }
+    return 0;
+}
+
+void smac_sim_adjust_workers(smac_world *w, size_t base_idx)
+{
+    if (!w || base_idx >= w->base_count) return;
+    smac_sim_base *b = &w->bases[base_idx];
+    uint8_t workers = 0;
+    int64_t scores[SMAC_SIM_BASE_RADIUS_TILES];
+    const smac_sim_tile *tiles[SMAC_SIM_BASE_RADIUS_TILES];
+    tiles[0] = smac_world_tile_at_const(w, b->x, b->y);
+    b->worked_mask |= 1u;
+    for (uint8_t slot = 1; slot < SMAC_SIM_BASE_RADIUS_TILES; ++slot) {
+        int32_t x, y;
+        slot_coordinates(b, slot, &x, &y);
+        tiles[slot] = smac_world_tile_at_const(w, x, y);
+        if (b->worked_mask & (1u << slot)) ++workers;
+        smac_tile_yield v;
+        scores[slot] = 0;
+        if (tiles[slot] && smac_world_tile_yield(w, x, y, b->faction_id, &v) == 0)
+            scores[slot] = 3LL * v.nutrients + 2LL * v.minerals + 2LL * v.energy;
+    }
+
+    while (workers > b->pop_size) {
+        uint8_t worst = 0;
+        for (uint8_t slot = 1; slot < SMAC_SIM_BASE_RADIUS_TILES; ++slot) {
+            if ((b->worked_mask & (1u << slot)) &&
+                (!worst || scores[slot] < scores[worst]))
+                worst = slot;
+        }
+        b->worked_mask &= ~(1u << worst);
+        --workers;
+    }
+
+    while (workers < b->pop_size) {
+        uint8_t best = 0;
+        for (uint8_t slot = 1; slot < SMAC_SIM_BASE_RADIUS_TILES; ++slot) {
+            if ((b->worked_mask & (1u << slot)) || !tiles[slot] ||
+                tiles[slot] == tiles[0] || tile_claimed(w, base_idx, tiles[slot]))
+                continue;
+            uint8_t chosen;
+            for (chosen = 0; chosen < SMAC_SIM_BASE_RADIUS_TILES; ++chosen) {
+                if ((b->worked_mask & (1u << chosen)) &&
+                    tiles[slot] == tiles[chosen]) break;
+            }
+            if (chosen < SMAC_SIM_BASE_RADIUS_TILES) continue;
+            if (!best || scores[slot] > scores[best])
+                best = slot;
+        }
+        if (!best) break;
+        b->worked_mask |= 1u << best;
+        ++workers;
+    }
+}
+
+void smac_sim_auto_assign_workers(smac_world *w, size_t base_idx)
+{
+    if (!w || base_idx >= w->base_count) return;
+    w->bases[base_idx].worked_mask = 1u;
+    smac_sim_adjust_workers(w, base_idx);
+}
+
+static int32_t clamp_i32(int64_t v)
+{
+    if (v < INT32_MIN) return INT32_MIN;
+    if (v > INT32_MAX) return INT32_MAX;
+    return (int32_t)v;
+}
+
+int smac_sim_base_has_facility(const smac_sim_base *b, uint16_t id)
+{
+    return b && id < 128 &&
+           (b->facilities_mask[id / 64] & (UINT64_C(1) << (id % 64))) != 0;
+}
+
+static int ascii_lower(unsigned char c)
+{
+    return c >= 0x41 && c <= 0x5a ? c + 0x20 : c;
+}
+
+static int ci_equal(const char *a, const char *b, size_t limit)
+{
+    for (size_t i = 0; i < limit; ++i) {
+        if (ascii_lower((unsigned char)a[i]) != ascii_lower((unsigned char)b[i])) return 0;
+        if (!a[i]) return 1;
+    }
+    return 1;
+}
+
+int32_t smac_sim_base_free_support(const smac_world *w, uint8_t faction_id)
+{
+    int32_t support_rating = 0;
+    if (w && w->rules && w->rules->factions &&
+        faction_id > 0 && faction_id < SMAC_SIM_MAX_FACTIONS) {
+        const char *stem = w->factions[faction_id].file_stem;
+        for (size_t i = 0; i < w->rules->faction_count; ++i) {
+            const smac_faction *f = &w->rules->factions[i];
+            if (!ci_equal(f->file_stem, stem, sizeof f->file_stem)) continue;
+            for (size_t m = 0; m < f->mod_count && m < SMAC_RULES_MAX_MODS; ++m) {
+                const smac_faction_mod *mod = &f->mods[m];
+                if (!ci_equal(mod->kind, "SOCIAL", sizeof "SOCIAL")) continue;
+                char sign = mod->value[0];
+                if (sign != '+' && sign != '-') continue;
+                int32_t count = 1;
+                while (count < 4 && mod->value[count] == sign) ++count;
+                if (ci_equal(mod->value + count, "SUPPORT", sizeof "SUPPORT" - 1))
+                    support_rating += sign == '+' ? count : -count;
+            }
+            break;
+        }
+    }
+    int32_t free_units = 2 + support_rating;
+    if (free_units < 0) return 0;
+    if (free_units > 4) return 4;
+    return free_units;
+}
+
+void smac_sim_recalc_base(smac_world *w, size_t base_idx)
+{
+    if (!w || base_idx >= w->base_count) return;
+    smac_sim_base *b = &w->bases[base_idx];
+    int64_t total_n = 0, total_m = 0, total_e = 0;
+    const smac_sim_tile *seen[SMAC_SIM_BASE_RADIUS_TILES];
+    size_t seen_count = 0;
+    for (uint8_t slot = 0; slot < SMAC_SIM_BASE_RADIUS_TILES; ++slot) {
+        if (!(b->worked_mask & (1u << slot))) continue;
+        int32_t x, y;
+        slot_coordinates(b, slot, &x, &y);
+        const smac_sim_tile *tile = smac_world_tile_at_const(w, x, y);
+        if (!tile) continue;
+        size_t i = 0;
+        while (i < seen_count && seen[i] != tile) ++i;
+        if (i < seen_count) continue;
+        seen[seen_count++] = tile;
+        smac_tile_yield v;
+        if (smac_world_tile_yield(w, x, y, b->faction_id, &v) != 0) continue;
+        total_n += v.nutrients;
+        total_m += v.minerals;
+        total_e += v.energy;
+    }
+
+    size_t facility_count = w->rules ? w->rules->facility_count : 0;
+    if (2 < facility_count && smac_sim_base_has_facility(b, 2)) {
+        smac_tile_yield v = resource(w->rules, 4, (smac_tile_yield){1, 1, 1});
+        total_n += v.nutrients;
+        total_m += v.minerals;
+        total_e += v.energy;
+    }
+
+    int64_t min_pct = 100;
+    int64_t econ_pct = 100, labs_pct = 100;
+    int64_t econ = total_e > 0 ? total_e / 2 + total_e % 2 : 0;
+    int64_t labs = total_e > 0 ? total_e / 2 : 0;
+    for (uint16_t slot = 6; slot <= 22 && slot < facility_count; ++slot) {
+        if (!smac_sim_base_has_facility(b, slot)) continue;
+        if (slot >= 18 && slot <= 21) min_pct += 50;
+        if (slot == 6 || (slot >= 12 && slot <= 15)) econ_pct += 50;
+        if (slot == 7 || (slot >= 14 && slot <= 17)) labs_pct += 50;
+        if (slot == 8) labs += 2;
+        if (slot == 22) labs_pct -= 50;
+    }
+    if (labs_pct < 0) labs_pct = 0;
+    total_m = total_m * min_pct / 100;
+    econ = econ * econ_pct / 100;
+    labs = labs * labs_pct / 100;
+
+    int32_t supported = 0;
+    for (size_t i = 0; i < w->unit_count; ++i)
+        if (w->units[i].alive && w->units[i].home_base_id == (int16_t)base_idx &&
+            smac_sim_unit_needs_support(w, &w->units[i]))
+            ++supported;
+    int32_t nutrient_intake = smac_sim_rule_i32(w->rules, 1, 0, 2);
+    int32_t free_support = smac_sim_base_free_support(w, b->faction_id);
+    int32_t support_cost = supported > free_support ? supported - free_support : 0;
+    int64_t net_n = total_n - (int64_t)b->pop_size * (int64_t)nutrient_intake;
+    int64_t net_m = total_m - (int64_t)support_cost;
+    b->nutrients_net = clamp_i32(net_n);
+    b->minerals_net = clamp_i32(net_m);
+    b->energy_net = clamp_i32(total_e);
+    b->economy_out = clamp_i32(econ);
+    b->labs_out = clamp_i32(labs);
+    b->psych_out = 0; /* L2 splits energy 50/50 between Economy and Labs until L3 sliders. */
+}
+
+static void mix_text(struct smac_replay *h, const char *s, size_t capacity)
+{
+    size_t n = 0;
+    while (n < capacity && s[n]) ++n;
+    smac_replay_mix_u64(h, 's', n);
+    smac_replay_mix_mem(h, s, n);
+}
+
+uint64_t smac_world_hash(const smac_world *w)
+{
+    if (!w) return 0;
+    struct smac_replay h;
+    smac_replay_init(&h);
+#define MIX(v) smac_replay_mix_u32(&h, 'i', (uint32_t)(v))
+#define WIDE(v) smac_replay_mix_u64(&h, 'l', (uint64_t)(v))
+#define TEXT(v) mix_text(&h, (v), sizeof(v))
+    MIX(w->ruleset_is_expansion); WIDE(w->rules_fingerprint); MIX(w->turn);
+    MIX(w->year); MIX(w->active_faction); MIX(w->active_seat_player);
+    smac_replay_mix_rng(&h, &w->rng);
+    MIX(w->axis_x); MIX(w->axis_y); MIX(w->landmark_count);
+    for (size_t i = 0; i < w->landmark_count; ++i) {
+        const smac_map_landmark *l = &w->landmarks[i];
+        MIX(l->x); MIX(l->y); TEXT(l->name);
+    }
+    WIDE(w->tile_count);
+    for (size_t i = 0; i < w->tile_count; ++i) {
+        const smac_sim_tile *t = &w->tiles[i];
+        MIX(t->altitude_level); MIX(t->contour); MIX(t->region); MIX(t->rockiness);
+        MIX(t->rainfall_raw); MIX(t->visibility_mask); MIX(t->owner); MIX(t->landmarks); MIX(t->items);
+    }
+    for (size_t i = 0; i < SMAC_SIM_MAX_FACTIONS; ++i) {
+        const smac_sim_faction *f = &w->factions[i];
+        MIX(f->active); MIX(f->is_human); MIX(f->hotseat_seat);
+        TEXT(f->file_stem); TEXT(f->formal_name); TEXT(f->leader_name);
+        MIX(f->energy_credits); MIX(f->research_accum); MIX(f->bases_founded);
+        MIX(f->tech_count); WIDE(f->tech_mask[0]); WIDE(f->tech_mask[1]); MIX(f->research_target);
+    }
+    WIDE(w->proto_count);
+    for (size_t i = 0; i < w->proto_count; ++i) {
+        const smac_sim_proto *p = &w->protos[i];
+        if (!p->active) continue;
+        WIDE(i); MIX(p->active); MIX(p->chassis_id); MIX(p->weapon_id); MIX(p->armor_id);
+        MIX(p->reactor_id); MIX(p->triad); MIX(p->speed); MIX(p->carry_capacity); MIX(p->cost);
+        MIX(p->plan); MIX(p->is_psi_weapon); MIX(p->is_psi_armor); MIX(p->offense);
+        MIX(p->defense); MIX(p->preq_tech); MIX(p->ability_flags); TEXT(p->name);
+    }
+    WIDE(w->unit_count);
+    for (size_t i = 0; i < w->unit_count; ++i) {
+        const smac_sim_unit *u = &w->units[i];
+        MIX(u->id); MIX(u->alive); MIX(u->faction_id); MIX(u->morale); MIX(u->order);
+        MIX(u->proto_id); MIX(u->x); MIX(u->y); MIX(u->hp); MIX(u->max_hp);
+        MIX(u->moves_thirds); MIX(u->max_moves_thirds); MIX(u->home_base_id);
+    }
+    WIDE(w->base_count);
+    for (size_t i = 0; i < w->base_count; ++i) {
+        const smac_sim_base *b = &w->bases[i];
+        MIX(b->id); MIX(b->alive); MIX(b->faction_id); MIX(b->pop_size); MIX(b->prod_is_facility);
+        MIX(b->prod_id); MIX(b->x); MIX(b->y); MIX(b->nutrients_stored); MIX(b->minerals_stored);
+        MIX(b->worked_mask);
+        WIDE(b->facilities_mask[0]); WIDE(b->facilities_mask[1]);
+        MIX(b->nutrients_net);
+        MIX(b->minerals_net); MIX(b->energy_net); MIX(b->economy_out); MIX(b->labs_out);
+        MIX(b->psych_out); TEXT(b->name);
+    }
+    MIX(w->next_unit_id); MIX(w->next_base_id);
+#undef TEXT
+#undef WIDE
+#undef MIX
+    return smac_replay_digest(&h);
+}

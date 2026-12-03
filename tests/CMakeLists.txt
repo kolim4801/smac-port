@@ -198,3 +198,10 @@ target_include_directories(test_sav PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(test_sav PRIVATE smac_fmt smac_vfs smac_core)
 add_test(NAME sav COMMAND test_sav)
 set_tests_properties(sav PROPERTIES TIMEOUT 180)
+
+# L2-SIM: deterministic authoritative world simulation, movement/ZOC, combat, bases, and native checkpoints.
+add_executable(test_sim test_sim.c)
+target_include_directories(test_sim PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(test_sim PRIVATE smac_sim smac_rules smac_fmt smac_vfs smac_core)
+add_test(NAME sim COMMAND test_sim)
+set_tests_properties(sim PROPERTIES TIMEOUT 180)

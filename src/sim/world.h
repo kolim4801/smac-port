@@ -1,0 +1,264 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#ifndef SMAC_SIM_WORLD_H
+#define SMAC_SIM_WORLD_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "core/rng.h"
+#include "fmt/map.h"
+#include "fmt/sav.h"
+#include "rules/rules.h"
+
+enum {
+    SMAC_SIM_MAX_FACTIONS = 8, /* Slot 0 is native/neutral, slots 1 through 7 are factions. */
+    SMAC_SIM_MAX_HUMANS = 6, /* D-004 hotseat cap. */
+    SMAC_SIM_MAX_PROTOS = 512,
+    SMAC_SIM_MAX_UNITS = 4096,
+    SMAC_SIM_MAX_BASES = 1024,
+    SMAC_SIM_BASE_RADIUS_TILES = 21,
+    SMAC_SIM_NAME_BYTES = 32,
+    SMAC_SIM_NATIVE_MAGIC_LEN = 8,
+    SMAC_SIM_NATIVE_VERSION = 1,
+    SMAC_SIM_MAX_NATIVE_BYTES = 16 * 1024 * 1024
+};
+
+#define SMAC_ITEM_BASE        0x00000001u
+#define SMAC_ITEM_UNIT        0x00000002u
+#define SMAC_ITEM_FARM        0x00000004u
+#define SMAC_ITEM_ENRICHER    0x00000008u
+#define SMAC_ITEM_MINE        0x00000010u
+#define SMAC_ITEM_FUNGUS      0x00000020u
+#define SMAC_ITEM_SOLAR       0x00000040u
+#define SMAC_ITEM_RIVER       0x00000080u
+#define SMAC_ITEM_MONOLITH    0x00000800u
+#define SMAC_ITEM_BASE_RADIUS 0x00001000u
+#define SMAC_ITEM_ROAD        0x00008000u
+#define SMAC_ITEM_FOREST      0x00020000u
+#define SMAC_ITEM_SUPPLY_POD  0x00100000u
+#define SMAC_ITEM_BOREHOLE    0x00200000u
+#define SMAC_ITEM_MIRROR      0x00400000u
+#define SMAC_ITEM_CONDENSER   0x01000000u
+#define SMAC_ITEM_NUTRIENT_RES 0x10000000u
+#define SMAC_ITEM_MINERAL_RES  0x20000000u
+#define SMAC_ITEM_ENERGY_RES   0x40000000u
+#define SMAC_ITEM_BONUS_RES    (SMAC_ITEM_NUTRIENT_RES | SMAC_ITEM_MINERAL_RES | SMAC_ITEM_ENERGY_RES)
+
+typedef enum smac_dir {
+    SMAC_DIR_N = 0,
+    SMAC_DIR_NE,
+    SMAC_DIR_E,
+    SMAC_DIR_SE,
+    SMAC_DIR_S,
+    SMAC_DIR_SW,
+    SMAC_DIR_W,
+    SMAC_DIR_NW,
+    SMAC_DIR_COUNT
+} smac_dir;
+
+typedef struct smac_sim_tile {
+    uint8_t altitude_level;
+    uint8_t contour;
+    uint8_t region;
+    uint8_t rockiness;
+    uint8_t rainfall_raw;
+    uint8_t visibility_mask;
+    int8_t owner;
+    uint16_t landmarks;
+    uint32_t items;
+} smac_sim_tile;
+
+typedef struct smac_tile_yield {
+    int32_t nutrients;
+    int32_t minerals;
+    int32_t energy;
+} smac_tile_yield;
+
+typedef struct smac_sim_faction {
+    uint8_t active;
+    uint8_t is_human;
+    uint8_t hotseat_seat; /* 0 through SMAC_SIM_MAX_HUMANS. */
+    char file_stem[SMAC_RULES_MAX_ID];
+    char formal_name[SMAC_RULES_MAX_NAME];
+    char leader_name[SMAC_RULES_MAX_NAME];
+    int32_t energy_credits;
+    int32_t research_accum;
+    uint32_t bases_founded;
+    uint32_t tech_count;
+    uint64_t tech_mask[2];
+    int32_t research_target;
+} smac_sim_faction;
+
+typedef struct smac_sim_proto {
+    uint8_t active;
+    uint8_t chassis_id;
+    uint8_t weapon_id;
+    uint8_t armor_id;
+    uint8_t reactor_id;
+    uint8_t triad;
+    uint8_t speed;
+    uint8_t carry_capacity;
+    uint8_t cost;
+    uint8_t plan;
+    uint8_t is_psi_weapon;
+    uint8_t is_psi_armor;
+    int16_t offense;
+    int16_t defense;
+    int16_t preq_tech;
+    uint32_t ability_flags;
+    char name[33];
+} smac_sim_proto;
+
+typedef struct smac_sim_unit {
+    uint32_t id;
+    uint8_t alive;
+    uint8_t faction_id;
+    uint8_t morale;
+    uint8_t order;
+    uint16_t proto_id;
+    int16_t x;
+    int16_t y;
+    int16_t hp;
+    int16_t max_hp;
+    int16_t moves_thirds;
+    int16_t max_moves_thirds;
+    int16_t home_base_id;
+} smac_sim_unit;
+
+typedef struct smac_sim_base {
+    uint32_t id;
+    uint8_t alive;
+    uint8_t faction_id;
+    uint8_t pop_size;
+    uint8_t prod_is_facility;
+    uint16_t prod_id;
+    int16_t x;
+    int16_t y;
+    int32_t nutrients_stored;
+    int32_t minerals_stored;
+    uint32_t worked_mask;
+    uint64_t facilities_mask[2];
+    int32_t nutrients_net;
+    int32_t minerals_net;
+    int32_t energy_net;
+    int32_t economy_out;
+    int32_t labs_out;
+    int32_t psych_out;
+    char name[SMAC_SIM_NAME_BYTES];
+} smac_sim_base;
+
+typedef struct smac_combat_result {
+    uint8_t happened;
+    uint8_t attacker_won;
+    uint8_t base_captured;
+    uint32_t attacker_id;
+    uint32_t defender_id;
+    uint32_t rounds;
+    uint32_t attacker_strength;
+    uint32_t defender_strength;
+    int16_t attacker_hp_left;
+    int16_t defender_hp_left;
+} smac_combat_result;
+
+/* The world owns its dynamic arrays and borrows rules for its lifetime. */
+typedef struct smac_world {
+    const smac_rules *rules;
+    uint32_t ruleset_is_expansion;
+    uint64_t rules_fingerprint;
+    uint32_t turn;
+    uint32_t year;
+    uint8_t active_faction;
+    uint32_t active_seat_player;
+    smac_rng rng;
+    uint32_t axis_x;
+    uint32_t axis_y;
+    uint32_t landmark_count;
+    smac_map_landmark landmarks[SMAC_MAP_MAX_LANDMARKS];
+    smac_sim_tile *tiles;
+    size_t tile_count;
+    smac_sim_faction factions[SMAC_SIM_MAX_FACTIONS];
+    smac_sim_proto *protos;
+    size_t proto_count;
+    smac_sim_unit *units;
+    size_t unit_count;
+    size_t unit_cap;
+    uint32_t next_unit_id;
+    smac_sim_base *bases;
+    size_t base_count;
+    size_t base_cap;
+    uint32_t next_base_id;
+} smac_world;
+
+/*
+ * On error, initializers, commands and native loading preserve the entire
+ * destination world, including RNG state and owned storage. Any function
+ * with output parameters preserves them on error. Lookups also preserve
+ * outputs when no match is found.
+ */
+uint64_t smac_rules_fingerprint(const smac_rules *rules);
+void smac_world_free(smac_world *w);
+/*
+ * The destination *w MUST be zero-initialized ({0}) or hold a previously
+ * initialized smac_world. On success, prior allocations are freed and
+ * replaced. On error, *w is left unchanged.
+ */
+int smac_world_init_from_map(smac_world *w, const smac_rules *rules,
+                             const smac_map *map, uint64_t seed,
+                             uint8_t human_faction_mask);
+/*
+ * L2 legacy import loads verified turn-boundary state (map, landmarks, active
+ * factions, prototypes, bases, and on-map unit positions and home bases) and
+ * starts at the first active faction with fresh unit HP and full movement.
+ * Mid-turn legacy fields (partial movement, unit damage, active-faction cursor,
+ * and faction-state blocks) remain deferred to L4 interchange under OPEN-006.
+ *
+ * The destination *w MUST be zero-initialized ({0}) or hold a previously
+ * initialized smac_world. On success, prior allocations are freed and
+ * replaced. On error, *w is left unchanged.
+ */
+int smac_world_init_from_sav(smac_world *w, const smac_rules *rules,
+                             const smac_sav *sav, uint64_t seed,
+                             uint8_t human_faction_mask);
+uint64_t smac_world_hash(const smac_world *w);
+
+int32_t smac_world_wrap_x(const smac_world *w, int32_t x);
+int smac_world_step(const smac_world *w, int32_t x, int32_t y, smac_dir dir,
+                    int32_t *out_x, int32_t *out_y);
+int smac_world_tile_index(const smac_world *w, int32_t x, int32_t y,
+                          size_t *out_idx);
+smac_sim_tile *smac_world_tile_at(smac_world *w, int32_t x, int32_t y);
+const smac_sim_tile *smac_world_tile_at_const(const smac_world *w,
+                                             int32_t x, int32_t y);
+int smac_world_tile_visible(const smac_world *w, int32_t x, int32_t y,
+                            uint8_t faction_id);
+/* Active fog-of-war sight: 1 iff any live unit (radius 1) or base (radius 2) of faction_id currently sees (x, y). smac_world_tile_visible() reports persistent explored territory. */
+int smac_world_tile_in_sight(const smac_world *w, int32_t x, int32_t y, uint8_t faction_id);
+int smac_world_tile_yield(const smac_world *w, int32_t x, int32_t y,
+                          uint8_t faction_id, smac_tile_yield *out);
+int smac_world_find_unit_at(const smac_world *w, int32_t x, int32_t y,
+                            uint8_t filter_faction, uint32_t *out_unit_id);
+int smac_world_find_base_at(const smac_world *w, int32_t x, int32_t y,
+                            uint32_t *out_base_id);
+
+int smac_world_move_unit(smac_world *w, uint32_t unit_id, smac_dir dir,
+                         smac_combat_result *combat_out);
+int smac_world_found_base(smac_world *w, uint32_t unit_id, const char *name_opt,
+                          uint32_t *out_base_id);
+int smac_world_set_base_prod(smac_world *w, uint32_t base_id,
+                             uint8_t is_facility, uint16_t item_id);
+int smac_world_toggle_worked(smac_world *w, uint32_t base_id,
+                             uint8_t radius_slot);
+int smac_world_end_turn(smac_world *w);
+
+/* The caller owns the returned buffer and releases it with free(). */
+int smac_world_save_native(const smac_world *w, uint8_t **out_buf,
+                           size_t *out_len);
+/*
+ * The destination *out MUST be zero-initialized ({0}) or hold a previously
+ * initialized smac_world. On success, prior allocations are freed and
+ * replaced. On error, *out is left unchanged.
+ */
+int smac_world_load_native(const uint8_t *buf, size_t len,
+                           const smac_rules *rules, smac_world *out);
+
+#endif

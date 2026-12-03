@@ -356,6 +356,8 @@ target_sources(smac_input PRIVATE src/input/seats.c src/input/bindings.c
   src/input/touch.c src/input/sdl.c)
 target_sources(smac_fmt PRIVATE src/fmt/pcx.c src/fmt/txt.c src/fmt/map.c src/fmt/wav.c src/fmt/flc.c src/fmt/av_dl.c src/fmt/mp3.c src/fmt/wve.c
   src/fmt/ft_dl.c src/fmt/ttf.c src/fmt/amb.c src/fmt/cvr.c src/fmt/sav.c)
+target_sources(smac_sim PRIVATE src/sim/world.c src/sim/economy.c src/sim/init.c
+  src/sim/actions.c src/sim/persist.c)
 target_link_libraries(smac_platform PUBLIC PkgConfig::SDL2 smac_core)
 target_link_libraries(smac_render PUBLIC smac_fmt smac_vfs m
   PRIVATE PkgConfig::SDL2 smac_core)
@@ -375,7 +377,7 @@ if(SMAC_USE_LIBAV_FORMAT)
   target_include_directories(smac_fmt SYSTEM PRIVATE ${_smac_libav_format_inc} ${_smac_libav_format_extra_inc})
 endif()
 target_link_libraries(smac_rules PUBLIC smac_fmt smac_vfs m)
-target_link_libraries(smac_sim PUBLIC smac_rules smac_fmt smac_vfs smac_input m)
+target_link_libraries(smac_sim PUBLIC smac_rules smac_fmt smac_vfs smac_input smac_core m)
 target_link_libraries(smac_ui PUBLIC smac_sim smac_render m)
 target_link_libraries(smac_input PRIVATE PkgConfig::SDL2 smac_core m)
 target_link_libraries(smac_vfs PUBLIC smac_core)
