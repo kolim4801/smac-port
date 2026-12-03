@@ -276,6 +276,127 @@ cleanup:
     return result;
 }
 
+static int test_embedded_and_tiles(void)
+{
+    enum { BODY_LEN = SMAC_MAP_EMBEDDED_HEADER_BYTES + MAP_A_TILES * SMAC_MAP_TILE_BYTES + 9 };
+    static const struct {
+        int32_t x, y;
+        size_t index;
+    } valid[] = {{0, 0, 0u}, {2, 0, 1u}, {1, 1, 4u}, {7, 5, 23u}};
+    static const int32_t invalid[][2] = {
+        {1, 0}, {0, 1}, {-2, 0}, {0, -2}, {8, 0}, {0, 6}
+    };
+    static const uint8_t rockiness[] = {0u, 1u, 2u, 2u};
+    uint8_t extended[AXIS_X_OFFSET + BODY_LEN + 3u];
+    uint8_t *body = extended + AXIS_X_OFFSET;
+    smac_map map = {0};
+    const smac_map empty = {.axis_x = 8u, .axis_y = 6u};
+    unsigned char saved[sizeof(map)];
+    smac_map_tile tile = {.raw = {
+        [1] = 0xa2u, [3] = 0xb3u, [4] = 0xc4u, [6] = 0xe6u, [7] = 0xffu,
+        [8] = 0x78u, [9] = 0x56u, [10] = 0x34u, [11] = 0x92u,
+        [12] = 0xcdu, [13] = 0xabu
+    }};
+    size_t len = 0;
+    size_t consumed = SIZE_MAX;
+    size_t index = SIZE_MAX;
+    uint8_t *data = build_synthetic_map(8u, 6u, 5u, 3u, 2u, 0x29u, &len);
+    int result = 1;
+
+    CHECK(data != NULL && len == AXIS_X_OFFSET + BODY_LEN - 2u);
+    CHECK(smac_map_decode(data, len, &map) == 0);
+    CHECK(check_synthetic_map(&map, 8u, 6u, MAP_A_TILES, 4u, 5u, 3u, 2u, 0x29u) == 0);
+    memcpy(extended, data, len);
+    memset(extended + len, 0xa5, sizeof(extended) - len);
+    write_u32le(extended + TAIL_OFFSET + 8u, 9u);
+    memcpy(saved, &map, sizeof(saved));
+    CHECK(smac_map_decode(extended, AXIS_X_OFFSET + BODY_LEN, &map) != 0);
+    CHECK(memcmp(saved, &map, sizeof(saved)) == 0);
+    CHECK(smac_map_decode_body(body, sizeof(extended) - AXIS_X_OFFSET, &consumed, &map) == 0);
+    CHECK(consumed == BODY_LEN && map.version == 0u);
+    CHECK(map.axis_x == 8u && map.axis_y == 6u);
+    CHECK(map.tiles != NULL && map.tile_count == MAP_A_TILES);
+    CHECK(map.abstract_x == 5u && map.abstract_y == 3u && map.abstract_tiles == 9u);
+    CHECK(map.abstract_area != NULL && map.abstract_len == 9u);
+    CHECK(memcmp(map.abstract_area, body + BODY_LEN - 9u, 9u) == 0);
+
+    memcpy(saved, &map, sizeof(saved));
+    consumed = SIZE_MAX;
+    write_u32le(body + TAIL_OFFSET + 8u - AXIS_X_OFFSET, (5u * 3u) / 2u);
+    CHECK(smac_map_decode_body(body, BODY_LEN - 2u, &consumed, &map) != 0);
+    CHECK(consumed == SIZE_MAX && memcmp(saved, &map, sizeof(saved)) == 0);
+    write_u32le(body + TAIL_OFFSET + 8u - AXIS_X_OFFSET, 9u);
+    CHECK(smac_map_decode_body(body, BODY_LEN - 1u, &consumed, &map) != 0);
+    CHECK(consumed == SIZE_MAX && memcmp(saved, &map, sizeof(saved)) == 0);
+    CHECK(smac_map_decode_body(NULL, BODY_LEN, &consumed, &map) != 0);
+    CHECK(consumed == SIZE_MAX && memcmp(saved, &map, sizeof(saved)) == 0);
+    CHECK(smac_map_decode_body(body, BODY_LEN, &consumed, NULL) != 0);
+    CHECK(consumed == SIZE_MAX);
+    CHECK(smac_map_decode_body(body, BODY_LEN, NULL, &map) == 0);
+
+    for (size_t i = 0; i < sizeof(valid) / sizeof(valid[0]); ++i) {
+        CHECK(smac_map_tile_index(&map, valid[i].x, valid[i].y, &index) == 0);
+        CHECK(index == valid[i].index);
+        CHECK(smac_map_tile_at(&map, valid[i].x, valid[i].y) == &map.tiles[index]);
+    }
+    index = SIZE_MAX;
+    for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i) {
+        CHECK(smac_map_tile_index(&map, invalid[i][0], invalid[i][1], &index) != 0);
+        CHECK(index == SIZE_MAX);
+        CHECK(smac_map_tile_at(&map, invalid[i][0], invalid[i][1]) == NULL);
+    }
+    CHECK(smac_map_tile_index(&empty, 0, 0, &index) != 0 && index == SIZE_MAX);
+    CHECK(smac_map_tile_at(&empty, 0, 0) == NULL);
+    CHECK(smac_map_tile_index(NULL, 0, 0, &index) != 0 && index == SIZE_MAX);
+    CHECK(smac_map_tile_at(NULL, 0, 0) == NULL);
+
+    CHECK(smac_tile_altitude_level(NULL) == 0u);
+    CHECK(smac_tile_is_land(NULL) == 0);
+    CHECK(smac_tile_contour(NULL) == 0u);
+    CHECK(smac_tile_region(NULL) == 0u);
+    CHECK(smac_tile_visibility_mask(NULL) == 0u);
+    CHECK(smac_tile_rockiness(NULL) == 0u);
+    CHECK(smac_tile_rainfall_raw(NULL) == 0u);
+    CHECK(smac_tile_owner(NULL) == -1);
+    CHECK(smac_tile_items(NULL) == 0u);
+    CHECK(smac_tile_landmarks(NULL) == 0u);
+    CHECK(smac_tile_visible_items(NULL, 1u) == 0u);
+
+    for (unsigned level = 0; level < 8u; ++level) {
+        tile.raw[0] = (uint8_t)((level << 5) | 0x1fu);
+        CHECK(smac_tile_altitude_level(&tile) == level);
+        CHECK(smac_tile_is_land(&tile) == (level >= 3u));
+    }
+    for (unsigned raw = 0; raw < 4u; ++raw) {
+        tile.raw[5] = (uint8_t)((raw << 6) | 0x3fu);
+        CHECK(smac_tile_rockiness(&tile) == rockiness[raw]);
+    }
+    CHECK(smac_tile_contour(&tile) == 0xa2u);
+    CHECK(smac_tile_region(&tile) == 0xb3u);
+    CHECK(smac_tile_visibility_mask(&tile) == 0xc4u);
+    CHECK(smac_tile_rainfall_raw(&tile) == 0xe6u);
+    CHECK(smac_tile_owner(&tile) == -1);
+    tile.raw[7] = 5u;
+    CHECK(smac_tile_owner(&tile) == 5);
+    CHECK(smac_tile_items(&tile) == UINT32_C(0x92345678));
+    CHECK(smac_tile_landmarks(&tile) == 0xabcdu);
+
+    for (unsigned slot = 1; slot <= 7u; ++slot) {
+        write_u32le(tile.raw + 16u + (slot - 1u) * 4u, UINT32_C(0x89abcd00) + slot);
+    }
+    CHECK(smac_tile_visible_items(&tile, 0u) == 0u);
+    for (unsigned slot = 1; slot <= 7u; ++slot) {
+        CHECK(smac_tile_visible_items(&tile, slot) == UINT32_C(0x89abcd00) + slot);
+    }
+    CHECK(smac_tile_visible_items(&tile, 8u) == 0u);
+    result = 0;
+
+cleanup:
+    smac_map_free(&map);
+    free(data);
+    return result;
+}
+
 static int test_owner_maps(void)
 {
     static const struct {
@@ -287,11 +408,13 @@ static int test_owner_maps(void)
         uint32_t abstract_x;
         uint32_t abstract_y;
         size_t abstract_len;
+        size_t sea_tiles;
+        size_t land_tiles;
     } corpus[] = {
-        {"maps/planet.MP",    80u, 3200u, 56u, 30u, 16u, 16u, 128u},
-        {"maps/xplanet.MP",   80u, 3200u, 56u, 34u, 16u, 16u, 128u},
-        {"maps/planetx.MP",  128u, 8192u, 90u, 31u, 26u, 26u, 338u},
-        {"maps/xplanetx.MP", 128u, 8192u, 90u, 35u, 26u, 26u, 338u},
+        {"maps/planet.MP",    80u, 3200u, 56u, 30u, 16u, 16u, 128u, 1826u, 1374u},
+        {"maps/xplanet.MP",   80u, 3200u, 56u, 34u, 16u, 16u, 128u, 1819u, 1381u},
+        {"maps/planetx.MP",  128u, 8192u, 90u, 31u, 26u, 26u, 338u, 5143u, 3049u},
+        {"maps/xplanetx.MP", 128u, 8192u, 90u, 35u, 26u, 26u, 338u, 5144u, 3048u},
     };
     const char *owner = getenv("SMAC_OWNER_DIR");
     const char *component = smac_fmt_component();
@@ -323,6 +446,21 @@ static int test_owner_maps(void)
               map.abstract_y == corpus[i].abstract_y &&
               map.abstract_tiles == corpus[i].abstract_len &&
               map.abstract_len == corpus[i].abstract_len);
+        size_t land_tiles = 0;
+        for (size_t j = 0; j < map.tile_count; ++j) {
+            land_tiles += (size_t)smac_tile_is_land(&map.tiles[j]);
+        }
+        CHECK(land_tiles == corpus[i].land_tiles);
+        CHECK(map.tile_count - land_tiles == corpus[i].sea_tiles);
+        for (size_t j = 0; j < map.landmark_count; ++j) {
+            const smac_map_landmark *landmark = &map.landmarks[j];
+            int32_t x = landmark->x;
+            int32_t y = landmark->y;
+
+            if (x >= 0 && y >= 0 && (((uint32_t)x + (uint32_t)y) & 1u) == 0u) {
+                CHECK(smac_map_tile_at(&map, x, y) != NULL);
+            }
+        }
         CHECK(smac_map_decode(data, len - 1u, &map) != 0);
         CHECK(map.tile_count == corpus[i].area_tiles);
         free(data);
@@ -345,7 +483,7 @@ cleanup:
 int main(void)
 {
     if (test_round_trip_and_reuse() != 0 || test_invalid_maps() != 0 ||
-        test_owner_maps() != 0) {
+        test_embedded_and_tiles() != 0 || test_owner_maps() != 0) {
         return EXIT_FAILURE;
     }
 

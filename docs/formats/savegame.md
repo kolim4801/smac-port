@@ -125,10 +125,89 @@ Facts established first-hand (all log lines verbatim in `x.log` there):
      until a matched same-filename reload control is collected in a follow-up
      `L1-09` slice.
 4. **Remaining unknowns (`OPEN-006`, `OPEN-017`):**
-   - Exact compression/chunk framing for post-header state records, full entity
-     counts (bases/units/tiles/faction structs), exact turn-counter/RNG seed
-     offsets inside the Turn 1 vs Turn 2 delta, password obfuscation key schedule,
-     and vanilla vs PRACX exe save-file identity check.
+   - Multiplayer obfuscation cipher and key schedule, password and curtain byte
+     bounds (awaiting a same-filename reload control), and the SMAC obfuscated
+     multiplayer map offset.
+   - Vanilla vs PRACX save-file identity check.
+   - Per-faction economy, tech, and diplomacy fields in the `8,380`-byte SMAC
+     and `8,396`-byte SMAX faction state blocks, the exact RNG seed offset, and
+     the remaining `VEH` and `BASE` fields.
+
+## Verified v86 Container & Record Layout (2026-12-03)
+
+The uncompressed container is shared by `.sav` savegames and `.SC` scenarios.
+It starts with `TERRAN\0\x1A` followed at offset `8` by little-endian
+`u32 version = 86`. Here, `moff` is the absolute embedded map offset.
+
+| Variant | `hshift` | `moff` | `BASE` size |
+| --- | ---: | ---: | ---: |
+| SMAC | 0 | 79,372 | 304 B |
+| SMAX single-player | 796 | 80,420 | 308 B |
+| SMAX obfuscated multiplayer | 796 | 84,832 | 308 B |
+
+The SMAX shift consists of a 512-byte UTF-16LE save-path prefix after the
+version and a 284-byte header block. Header fields are little-endian `u32`
+values at the following offsets relative to `hshift`.
+
+| Offset | Field | Verified flags |
+| ---: | --- | --- |
+| +12 | `game_flags` | |
+| +16 | `game_rules` | `0x00004000` controls the 10,144-byte trailing history block |
+| +20 | `game_more_rules` | |
+| +60 | `scenario_flags` | `0x00000040` marks the 256-byte scenario path prefix in `.SC` trailers. `0x10000000` marks obfuscated multiplayer. |
+| +68 | `total_num_vehicles` (`nv`) | |
+| +72 | `total_num_bases` (`nb`) | |
+| +80 | `turn_current` | |
+| +84 | `year_current` | |
+
+In non-obfuscated SMAC and SMAX files, seven `MFaction` metadata records
+start at `moff - 10,080` with a stride of 1,436 bytes. Each record has
+24-byte fields for `filename` at `+0`, `search_key` at `+24`,
+`leader_name` at `+48`, and `leader_title` at `+72`. Its 40-byte
+`formal_name` starts at `+896`.
+
+The embedded `TERRANMAP` payload starts at `moff` with a 2,724-byte header
+that omits the 15-byte standalone `.MP` prefix. The header is followed by
+`area_tiles * 44` bytes of tiles and `((abstract_x + 1) / 2) * abstract_y`
+bytes of abstract area, using integer division.
+
+Non-obfuscated SMAC and SMAX files have the following sections immediately
+after the map, in file order.
+
+1. A 16,000-byte fixed block.
+2. Little-endian `u32 replay_bytes` followed by `replay_bytes` bytes.
+   The byte count is a multiple of 8.
+3. `128 * 28` bytes of continent records.
+4. A 30,720-byte prototype block comprising `512 * 52` bytes of prototypes
+   and 4,096 additional bytes.
+5. `nv * 52` bytes of `VEH` records. Each record has `i16` coordinates
+   at `+0` and `+2`, `u32 state` at `+4`, `u16 flags` at `+8`,
+   `i16 unit_id` at `+10`, `u8 faction_id` at `+14`, `u8 order` at
+   `+17`, and `i16 home_base_id` at `+46`.
+6. `nb * (304 | 308)` bytes of `BASE` records, using the variant's record
+   size. Each record has `i16` coordinates at `+0` and `+2`,
+   `faction_id` at `+4`, `faction_id_former` at `+5`, `pop_size` at
+   `+6`, and `name[25]` at `+19..43` inclusive.
+7. An exact-length trailer of
+   `604 + 52 + (has_scenario_path ? 256 : 0) + (has_history_block ? 10144 : 0) + (is_smax ? 32 : 0)`
+   bytes, ending with a four-byte little-endian `u32` footer.
+
+`smac_sav_decode` requires exact full-file plaintext framing and fails closed
+on obfuscated multiplayer saves (`scenario_flags & 0x10000000`). For obfuscated
+SMAX saves, `smac_sav_peek_header` performs a zero-allocation, read-only peek at
+the plaintext header and embedded map prefix at offset `84,832`. The opaque
+post-map body is outside the scope of the peek. Both APIs fail closed on
+obfuscated SMAC multiplayer saves pending a sample that establishes the map
+offset.
+
+The bounded C11 reader was verified on 16/16 owner `.SC` scenarios and 6/6
+minted `.sav` fixtures on x86_64 and ARM64.
+See [sav.h](../../src/fmt/sav.h), [sav.c](../../src/fmt/sav.c), and
+[test_sav.c](../../tests/test_sav.c).
+Because SMAC and SMAX share the identical 12-byte `TERRAN` v86 header,
+`smac_sav_decode` and `smac_sav_peek_header` both take an explicit
+`smac_sav_variant` (`SMAC_SAV_VARIANT_SMAC` or `SMAC_SAV_VARIANT_SMAX`)
+corresponding to the separate original executables.
 
 ## Breakthrough (2026-11-17, slice L1-SAV-WINE): game boots & plays headlessly
 

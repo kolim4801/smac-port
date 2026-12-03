@@ -191,3 +191,10 @@ target_include_directories(test_cvr PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(test_cvr PRIVATE smac_fmt smac_vfs smac_core m)
 add_test(NAME cvr COMMAND test_cvr)
 set_tests_properties(cvr PROPERTIES TIMEOUT 180)
+
+# L1-SAV: bounded TERRAN v86 scenario (.SC) and savegame (.sav) reader and opt-in corpus tests.
+add_executable(test_sav test_sav.c)
+target_include_directories(test_sav PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(test_sav PRIVATE smac_fmt smac_vfs smac_core)
+add_test(NAME sav COMMAND test_sav)
+set_tests_properties(sav PROPERTIES TIMEOUT 180)
