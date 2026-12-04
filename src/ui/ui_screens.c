@@ -1,0 +1,319 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#define _POSIX_C_SOURCE 200809L
+#include "ui/internal.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+static int set_status(smac_ui_state *ui, const char *status)
+{
+    snprintf(ui->status_msg, sizeof ui->status_msg, "%s", status);
+    return 1;
+}
+
+void smac_ui_center_on(smac_ui_state *ui, const smac_world *w, int32_t tx, int32_t ty)
+{
+    if (!ui || !w || !w->axis_x || !w->axis_y) return;
+    if (ty < 0) ty = 0;
+    if ((uint32_t)ty >= w->axis_y) ty = (int32_t)(w->axis_y - 1);
+    tx = smac_world_wrap_x(w, tx);
+    if (((int64_t)tx + ty) & 1) tx = smac_world_wrap_x(w, tx + 1);
+    ui->cam.center_x = ui->cursor_x = tx;
+    ui->cam.center_y = ui->cursor_y = ty;
+    ui->cam.pan_px_x = ui->cam.pan_px_y = 0;
+}
+
+int smac_ui_select_next_unit(smac_ui_state *ui, const smac_world *w)
+{
+    size_t start = 0;
+    while (ui->selected_unit_id && start < w->unit_count) {
+        if (w->units[start++].id == ui->selected_unit_id) break;
+    }
+    const smac_sim_unit *next = NULL;
+    for (size_t seen = 0, i = start; seen < w->unit_count; ++seen, ++i) {
+        if (i == w->unit_count) i = 0;
+        const smac_sim_unit *u = &w->units[i];
+        if (!u->alive || u->faction_id != w->active_faction) continue;
+        if (!next || u->moves_thirds > 0) next = u;
+        if (u->moves_thirds > 0) break;
+    }
+    ui->selected_unit_id = next ? next->id : 0;
+    if (!next) return set_status(ui, "No active units");
+    const char *name = next->proto_id < w->proto_count
+                           ? w->protos[next->proto_id].name : "Unit";
+    smac_ui_center_on(ui, w, next->x, next->y);
+    snprintf(ui->status_msg, sizeof ui->status_msg, "%.*s  Moves %d/3  HP %d/%d",
+             (int)sizeof w->protos[0].name, name, (int)next->moves_thirds,
+             (int)next->hp, (int)next->max_hp);
+    return 1;
+}
+
+static int write_save_file(const char *path, const uint8_t *buf, size_t len)
+{
+    char tmp[sizeof ((smac_ui_state *)0)->save_path + 32];
+    int fd = -1;
+    for (unsigned attempt = 0; attempt < 64; ++attempt) {
+        int n = snprintf(tmp, sizeof tmp, "%s.%lu.%u.tmp",
+                         path, (unsigned long)getpid(), attempt);
+        if (n < 0 || (size_t)n >= sizeof tmp) return -1;
+        fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
+        if (fd >= 0) break;
+        if (errno != EEXIST) return -1;
+    }
+    if (fd < 0) return -1;
+
+    size_t written = 0;
+    while (written < len) {
+        ssize_t n = write(fd, buf + written, len - written);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) break;
+        written += (size_t)n;
+    }
+    if (close(fd) == 0 && written == len && rename(tmp, path) == 0) return 0;
+    unlink(tmp);
+    return -1;
+}
+
+static int read_save_file(const char *path, uint8_t **out_buf, size_t *out_len)
+{
+    int fd = open(path, O_RDONLY | O_NOFOLLOW);
+    if (fd < 0) return -1;
+
+    struct stat st;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) ||
+        st.st_size <= 0 || st.st_size > SMAC_SIM_MAX_NATIVE_BYTES) {
+        close(fd);
+        return -1;
+    }
+
+    size_t len = (size_t)st.st_size;
+    uint8_t *buf = malloc(len);
+    if (!buf) {
+        close(fd);
+        return -1;
+    }
+
+    size_t received = 0;
+    while (received < len) {
+        ssize_t n = read(fd, buf + received, len - received);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) break;
+        received += (size_t)n;
+    }
+    if (close(fd) != 0 || received != len) {
+        free(buf);
+        return -1;
+    }
+    *out_buf = buf;
+    *out_len = len;
+    return 0;
+}
+
+int smac_ui_do_save(smac_ui_state *ui, const smac_world *w)
+{
+    uint8_t *buf;
+    size_t len;
+    if (smac_world_save_native(w, &buf, &len) != 0) return set_status(ui, "Save failed");
+    if (ui->save_path[0] != '\0' && write_save_file(ui->save_path, buf, len) != 0) {
+        free(buf);
+        return set_status(ui, "Save failed");
+    }
+    free(ui->checkpoint_buf);
+    ui->checkpoint_buf = buf;
+    ui->checkpoint_len = len;
+    return set_status(ui, "Checkpoint saved");
+}
+
+int smac_ui_do_load(smac_ui_state *ui, smac_world *w, smac_seats *seats_opt)
+{
+    if (ui->save_path[0] != '\0') {
+        uint8_t *disk_buf;
+        size_t disk_len;
+        if (read_save_file(ui->save_path, &disk_buf, &disk_len) != 0)
+            return set_status(ui, "No checkpoint");
+        if (smac_world_load_native(disk_buf, disk_len, w->rules, w) != 0) {
+            free(disk_buf);
+            return set_status(ui, "Load failed");
+        }
+        free(ui->checkpoint_buf);
+        ui->checkpoint_buf = disk_buf;
+        ui->checkpoint_len = disk_len;
+    } else {
+        if (!ui->checkpoint_buf || !ui->checkpoint_len) return set_status(ui, "No checkpoint");
+        if (smac_world_load_native(ui->checkpoint_buf, ui->checkpoint_len, w->rules, w) != 0)
+            return set_status(ui, "Load failed");
+    }
+    ui->open_base_id = ui->selected_unit_id = ui->bar_focus = 0;
+    ui->cursor_from_pointer = 0;
+    if (w->active_faction < SMAC_SIM_MAX_FACTIONS &&
+        !w->factions[w->active_faction].is_human) {
+        smac_ui_advance_ai_and_handover(ui, w, seats_opt);
+        if (w->active_faction >= SMAC_SIM_MAX_FACTIONS ||
+            !w->factions[w->active_faction].is_human) {
+            ui->screen = SMAC_UI_SCREEN_HANDOVER;
+            ui->viewer_faction = ui->pending_faction = 0;
+            if (seats_opt) smac_seats_set_active(seats_opt, 0);
+            return set_status(ui, "No active human faction");
+        }
+    }
+    ui->screen = SMAC_UI_SCREEN_MAP;
+    if (smac_ui_count_humans(w) >= 2) {
+        ui->screen = SMAC_UI_SCREEN_HANDOVER;
+        ui->viewer_faction = 0;
+        ui->pending_faction = w->active_faction;
+        if (seats_opt) smac_seats_set_active(seats_opt, 0);
+        ui->status_msg[0] = '\0';
+        return 1;
+    }
+    ui->viewer_faction = w->active_faction;
+    ui->pending_faction = 0;
+    if (seats_opt && w->active_faction < SMAC_SIM_MAX_FACTIONS)
+        smac_seats_set_active(seats_opt, w->factions[w->active_faction].hotseat_seat);
+    smac_ui_select_next_unit(ui, w);
+    return set_status(ui, "Checkpoint loaded");
+}
+
+static int close_base(smac_ui_state *ui)
+{
+    ui->screen = SMAC_UI_SCREEN_MAP;
+    ui->open_base_id = 0;
+    return 1;
+}
+
+static int activate_base(smac_ui_state *ui, smac_world *w, uint8_t slot,
+                         const smac_ui_prod_item *item)
+{
+    if (item)
+        return set_status(ui, smac_world_set_base_prod(w, ui->open_base_id, item->is_facility, item->id) == 0
+                     ? "Production updated" : "Production unavailable");
+    return set_status(ui, smac_world_toggle_worked(w, ui->open_base_id, slot) == 0
+                     ? "Worker updated" : "Tile unavailable");
+}
+
+int smac_ui_handle_base_event(smac_ui_state *ui, smac_world *w,
+                              const smac_ui_layout *lay, const smac_input_event *ev)
+{
+    const smac_sim_base *base = smac_ui_find_base(w, ui->open_base_id);
+    if (!base || base->faction_id != w->active_faction || base->faction_id != ui->viewer_faction)
+        return close_base(ui);
+    size_t nprod = smac_ui_count_prod(w, base->id);
+    size_t rows = 0;
+    for (size_t i = 0; i < SMAC_UI_PROD_VISIBLE_ROWS; ++i)
+        if (lay->base_prod_rows[i].h > 0) ++rows;
+    if (!rows) rows = 1;
+    size_t cursor = ui->base_prod_cursor < nprod ? ui->base_prod_cursor : (nprod ? nprod - 1 : 0);
+    size_t max_scroll = nprod > rows ? nprod - rows : 0;
+    size_t scroll = ui->base_prod_scroll < max_scroll ? ui->base_prod_scroll : max_scroll;
+    ui->base_prod_cursor = (uint16_t)cursor;
+    if (cursor < scroll) scroll = cursor;
+    if (cursor >= scroll + rows) scroll = cursor - rows + 1;
+    ui->base_prod_scroll = (uint16_t)scroll;
+    switch (ev->cmd) {
+    case SMAC_CMD_CANCEL: case SMAC_CMD_NAV_BACK: case SMAC_CMD_MENU: return close_base(ui);
+    case SMAC_CMD_CONTEXT:
+        ui->base_focus_zone = (ui->base_focus_zone + 1) % 3;
+        return 1;
+    case SMAC_CMD_ZOOM_IN: case SMAC_CMD_ZOOM_OUT: case SMAC_CMD_PAN:
+        if (ev->cmd == SMAC_CMD_ZOOM_IN || (ev->cmd == SMAC_CMD_PAN && ev->dy > 8.0f)) {
+            if (scroll > 0) --scroll;
+        } else if (ev->cmd == SMAC_CMD_ZOOM_OUT || (ev->cmd == SMAC_CMD_PAN && ev->dy < -8.0f)) {
+            if (scroll < max_scroll) ++scroll;
+        }
+        if (cursor < scroll) cursor = scroll;
+        if (cursor >= scroll + rows) cursor = scroll + rows - 1;
+        ui->base_prod_scroll = (uint16_t)scroll;
+        ui->base_prod_cursor = (uint16_t)cursor;
+        return 1;
+    case SMAC_CMD_CURSOR_UP: case SMAC_CMD_CURSOR_DOWN:
+    case SMAC_CMD_CURSOR_LEFT: case SMAC_CMD_CURSOR_RIGHT: {
+        int back = ev->cmd == SMAC_CMD_CURSOR_UP || ev->cmd == SMAC_CMD_CURSOR_LEFT;
+        ui->cursor_from_pointer = 0;
+        if (ui->base_focus_zone == 0) {
+            unsigned slot = ui->base_radius_slot;
+            unsigned last = SMAC_SIM_BASE_RADIUS_TILES - 1;
+            if (back) ui->base_radius_slot = slot > 1 ? slot - 1 : last;
+            else ui->base_radius_slot = slot < last ? slot + 1 : 1;
+        } else if (ui->base_focus_zone == 1) {
+            if (ev->cmd == SMAC_CMD_CURSOR_LEFT) ui->base_focus_zone = 0;
+            if (ev->cmd == SMAC_CMD_CURSOR_RIGHT) ui->base_focus_zone = 2;
+            if (ev->cmd == SMAC_CMD_CURSOR_UP && cursor > 0) --cursor;
+            if (ev->cmd == SMAC_CMD_CURSOR_DOWN && cursor + 1 < nprod) ++cursor;
+            ui->base_prod_cursor = (uint16_t)cursor;
+            if (cursor < scroll) ui->base_prod_scroll = (uint16_t)cursor;
+            if (cursor >= scroll + rows) ui->base_prod_scroll = (uint16_t)(cursor - rows + 1);
+        } else if (back) {
+            ui->base_focus_zone = ev->cmd == SMAC_CMD_CURSOR_LEFT ? 1 : 0;
+        }
+        return 1;
+    }
+    case SMAC_CMD_SELECT: {
+        smac_ui_prod_item item;
+        if (!ui->cursor_from_pointer) {
+            if (ui->base_focus_zone == 2) return close_base(ui);
+            if (ui->base_focus_zone == 0)
+                return activate_base(ui, w, ui->base_radius_slot ? ui->base_radius_slot : 1, NULL);
+            return cursor < nprod && smac_ui_get_prod(w, base->id, cursor, &item) == 0
+                 ? activate_base(ui, w, 0, &item) : 1;
+        }
+        if (smac_ui_rect_contains(&lay->base_close_btn, (int32_t)ev->x, (int32_t)ev->y))
+            return close_base(ui);
+        for (uint8_t s = 1; s < SMAC_SIM_BASE_RADIUS_TILES; ++s) {
+            if (!smac_ui_rect_contains(&lay->base_slots[s], (int32_t)ev->x, (int32_t)ev->y)) continue;
+            ui->base_radius_slot = s;
+            return activate_base(ui, w, s, NULL);
+        }
+        for (size_t row = 0; row < SMAC_UI_PROD_VISIBLE_ROWS; ++row) {
+            if (!smac_ui_rect_contains(&lay->base_prod_rows[row], (int32_t)ev->x, (int32_t)ev->y))
+                continue;
+            size_t idx = scroll + row;
+            if (idx >= nprod || smac_ui_get_prod(w, base->id, idx, &item) != 0) return 1;
+            ui->base_prod_cursor = (uint16_t)idx;
+            return activate_base(ui, w, 0, &item);
+        }
+        return 0;
+    }
+    default: return 0;
+    }
+}
+
+int smac_ui_handle_menu_event(smac_ui_state *ui, smac_world *w, smac_seats *seats_opt,
+                              const smac_ui_layout *lay, const smac_input_event *ev)
+{
+    switch (ev->cmd) {
+    case SMAC_CMD_CANCEL: case SMAC_CMD_NAV_BACK: case SMAC_CMD_MENU:
+        break;
+    case SMAC_CMD_CURSOR_UP: case SMAC_CMD_CURSOR_DOWN: {
+        unsigned step = ev->cmd == SMAC_CMD_CURSOR_UP ? SMAC_UI_MENU_COUNT - 1 : 1;
+        ui->cursor_from_pointer = 0;
+        ui->menu_cursor = (ui->menu_cursor + step) % SMAC_UI_MENU_COUNT;
+        return 1;
+    }
+    case SMAC_CMD_SELECT:
+        if (ui->cursor_from_pointer) {
+            uint8_t i = 0;
+            while (i < SMAC_UI_MENU_COUNT &&
+                   !smac_ui_rect_contains(&lay->menu_items[i], (int32_t)ev->x, (int32_t)ev->y)) ++i;
+            if (i == SMAC_UI_MENU_COUNT) return 0;
+            ui->menu_cursor = i;
+        }
+        switch (ui->menu_cursor) {
+        case SMAC_UI_MENU_RESUME: break;
+        case SMAC_UI_MENU_SAVE: smac_ui_do_save(ui, w); break;
+        case SMAC_UI_MENU_LOAD: return smac_ui_do_load(ui, w, seats_opt);
+        case SMAC_UI_MENU_END_TURN:
+            ui->screen = SMAC_UI_SCREEN_MAP;
+            if (smac_world_end_turn(w) == 0) smac_ui_advance_ai_and_handover(ui, w, seats_opt);
+            return 1;
+        case SMAC_UI_MENU_QUIT: ui->quit_requested = 1; return 1;
+        default: return 1;
+        }
+        break;
+    default: return 0;
+    }
+    ui->screen = SMAC_UI_SCREEN_MAP;
+    return 1;
+}

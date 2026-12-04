@@ -359,6 +359,8 @@ target_sources(smac_fmt PRIVATE src/fmt/pcx.c src/fmt/txt.c src/fmt/map.c src/fm
   src/fmt/ft_dl.c src/fmt/ttf.c src/fmt/amb.c src/fmt/cvr.c src/fmt/sav.c)
 target_sources(smac_sim PRIVATE src/sim/world.c src/sim/economy.c src/sim/init.c
   src/sim/actions.c src/sim/persist.c)
+target_sources(smac_ui PRIVATE src/ui/layout.c src/ui/ui_screens.c
+  src/ui/game_ui.c src/ui/ui_render.c src/ui/session.c)
 target_link_libraries(smac_platform PUBLIC PkgConfig::SDL2 smac_core)
 target_link_libraries(smac_render PUBLIC smac_sim smac_fmt smac_vfs m
   PRIVATE PkgConfig::SDL2 smac_core)

@@ -414,6 +414,14 @@ static int valid_production(const smac_world *w, const smac_sim_base *b,
     return 1;
 }
 
+int smac_world_base_can_build(const smac_world *w, uint32_t base_id,
+                             uint8_t is_facility, uint16_t item_id)
+{
+    size_t i;
+    if (smac_sim_find_base_index(w, base_id, &i)) return 0;
+    return valid_production(w, &w->bases[i], is_facility, item_id) != 0;
+}
+
 int smac_world_set_base_prod(smac_world *w, uint32_t base_id,
                              uint8_t is_facility, uint16_t item_id)
 {

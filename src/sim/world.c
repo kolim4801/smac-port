@@ -177,6 +177,11 @@ int smac_sim_base_radius_offset(uint8_t slot, int32_t *out_dx, int32_t *out_dy)
     return 0;
 }
 
+int smac_world_base_radius_offset(uint8_t slot, int32_t *out_dx, int32_t *out_dy)
+{
+    return smac_sim_base_radius_offset(slot, out_dx, out_dy);
+}
+
 int smac_world_tile_visible(const smac_world *w, int32_t x, int32_t y, uint8_t faction_id)
 {
     const smac_sim_tile *t = smac_world_tile_at_const(w, x, y);

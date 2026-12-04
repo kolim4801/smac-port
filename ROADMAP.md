@@ -98,13 +98,13 @@ The first slice proves a complete small loop, not arbitrary placeholder gameplay
 | Slice series | Specific scope | Acceptance | Status |
 |---|---|---|---|
 | L2-01 | Load one reference map and rules profile into native state | Topology/IDs/fingerprint verified | Done (deterministic native world loader from .MP maps and .SC/.sav files with alpha.txt/alphax.txt rules fingerprint in src/sim/{world,init,economy}.c; verified on maps/planet.MP, Build.SC, and smax_t1_pre.sav) |
-| L2-02 | Render map and one real assembled unit through both paths | Terrain/unit order and selection agree with probes | In Progress (renderer core landed; app wiring pending) |
+| L2-02 | Render map and one real assembled unit through both paths | Terrain/unit order and selection agree with probes | Done (continuous isometric heightfield map + Z-buffered CVR voxel renderer in src/render/{voxel,iso,iso_text}.c wired live into smacport via src/ui/session.c; bit-exact across soft and gles2) |
 | L2-03 | Reference map selection/movement action and turn cursor | Owner-observed movement/visibility result reproduced | In Progress (core landed; reference parity verification pending) |
 | L2-04 | Found one base and resolve one production/resource cycle | Measured population/yields/support match reference | In Progress (core landed; reference parity verification pending) |
 | L2-05 | One conventional-combat path with seeded RNG | Native replay stable; observed combat contract satisfied | In Progress (core landed; reference parity verification pending) |
-| L2-06 | Map/base screens, one screen per dispatch | Mouse/pad/touch equivalent actions without hidden required control | Pending |
+| L2-06 | Map/base screens, one screen per dispatch | Mouse/pad/touch equivalent actions without hidden required control | Done (interactive Map, Base Screen 21-slot worker + production picker, Minimap, Game Menu, and zero-leak 6-human Hotseat Handover curtain in src/ui/{game_ui,ui_screens,ui_render,layout}.c; identical action hash proven across mouse+kb, controller, and touch in tests/test_game_ui.c) |
 | L2-07 | Native save/load at selected mid-turn/end-turn points | State and subsequent RNG/commands identical | Done (versioned SMACSIM canonical native save/load checkpoint with ruleset fingerprint and FNV-1a/64 integrity checksum in src/sim/persist.c; mid-turn/end-turn continuation hashes identical across x86_64 and ARM64) |
-| L2-08 | Complete vertical trace and ARM proxy profile | Real assets, playable loop, §7 metrics and no unbounded caches | Pending |
+| L2-08 | Complete vertical trace and ARM proxy profile | Real assets, playable loop, §7 metrics and no unbounded caches | Done (live smacport --data-dir playable vertical slice across SMAC/SMAX maps and saves + CTest perf_l2 §7 gate measuring 800x600 pan p95/p99, command latency, round time, RSS, and <=1 MiB voxel cache on synthetic and owner worlds) |
 
 **L2 gate:** one real scenario proceeds through map → base → movement/combat → turn
 completion → save/reload, using all input modes and both renderers. Remaining

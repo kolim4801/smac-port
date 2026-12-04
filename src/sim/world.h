@@ -239,6 +239,9 @@ int smac_world_find_unit_at(const smac_world *w, int32_t x, int32_t y,
                             uint8_t filter_faction, uint32_t *out_unit_id);
 int smac_world_find_base_at(const smac_world *w, int32_t x, int32_t y,
                             uint32_t *out_base_id);
+int smac_world_base_radius_offset(uint8_t slot, int32_t *out_dx, int32_t *out_dy);
+int smac_world_base_can_build(const smac_world *w, uint32_t base_id,
+                             uint8_t is_facility, uint16_t item_id);
 
 int smac_world_move_unit(smac_world *w, uint32_t unit_id, smac_dir dir,
                          smac_combat_result *combat_out);

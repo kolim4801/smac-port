@@ -14,8 +14,10 @@
 #include "input/input.h"
 #include "platform/platform.h"
 #include "render/render.h"
+#include "ui/session.h"
 
 #include <SDL2/SDL.h>
+#include <ctype.h>
 #include <errno.h>
 #include <inttypes.h>
 #include <stdio.h>
@@ -27,6 +29,9 @@ struct app {
   struct smac_scene scene;
   struct smac_input *input;
   uint32_t input_events;
+  smac_session session;
+  int has_session;
+  int dirty;
 };
 
 static void on_event(void *user, const void *sdl_event)
@@ -49,6 +54,18 @@ static void on_tick(void *user, uint32_t index)
     smac_log(SMAC_LOG_TRACE, "input", "tick %u: %s (device %d, player %u)",
              (unsigned)index, smac_command_name(ev.cmd), ev.device,
              ev.player);
+    if (a->has_session) {
+      if (smac_ui_handle_event(&a->session.ui, &a->session.world,
+                               smac_input_seats(a->input), &ev) > 0)
+        a->dirty = 1;
+      if (a->session.ui.quit_requested) {
+        SDL_Event q;
+
+        SDL_zero(q);
+        q.type = SDL_QUIT;
+        SDL_PushEvent(&q);
+      }
+    }
   }
 }
 
@@ -57,8 +74,15 @@ static void on_render(void *user, double alpha)
   struct app *a = user;
 
   (void)alpha;
-  if (smac_renderer_draw(a->ren, &a->scene) != 0 ||
-      smac_renderer_present(a->ren) != 0)
+  if (a->has_session) {
+    if (a->dirty && smac_session_render(&a->session) == 0)
+      a->dirty = 0;
+    if (smac_renderer_draw_rgba(a->ren, a->session.fb,
+                               a->session.vw, a->session.vh) != 0 ||
+        smac_renderer_present(a->ren) != 0)
+      smac_log(SMAC_LOG_WARN, "render", "frame dropped (draw/present)");
+  } else if (smac_renderer_draw(a->ren, &a->scene) != 0 ||
+             smac_renderer_present(a->ren) != 0)
     smac_log(SMAC_LOG_WARN, "render", "frame dropped (draw/present)");
 }
 
@@ -83,7 +107,15 @@ static void usage(FILE *out)
           "  --render PATH      auto|gles2|soft present path (default: auto)\n"
           "  --settings PATH    settings INI (default: ./smacport.ini if present)\n"
           "  --log-level L      trace|debug|info|warn|error (default: info; env SMAC_LOG)\n"
-          "  --headless         force the SDL dummy video driver (no display needed)\n");
+          "  --headless         force the SDL dummy video driver (no display needed)\n"
+          "  --data-dir DIR     load real game data from read-only DIR\n"
+          "  --ruleset R        smac|smax (default: smac)\n"
+          "  --map RELPATH      relative map path inside data-dir\n"
+          "  --scenario PATH    scenario/save path (relative to data-dir or absolute)\n"
+          "  --save-path PATH   checkpoint save file (default: ./smacport-save.smac)\n"
+          "  --humans MASK      hex/dec human faction bitmask (bits 1..7, default: 0x02)\n"
+          "  --seed N           64-bit RNG seed (hex or dec, default: 0x534d4143)\n"
+          "  --screenshot PATH  write final frame as binary P6 PPM (requires --data-dir)\n");
 }
 
 static int parse_u32(const char *s, uint32_t *out)
@@ -100,6 +132,23 @@ static int parse_u32(const char *s, uint32_t *out)
   if (errno != 0 || *end != '\0' || v > 0xFFFFFFFFULL)
     return 0;
   *out = (uint32_t)v;
+  return 1;
+}
+
+static int parse_u64(const char *s, uint64_t *out)
+{
+  char *end;
+  unsigned long long v;
+
+  while (isspace((unsigned char)*s))
+    s++;
+  if (*s == '\0' || *s == '-')
+    return 0;
+  errno = 0;
+  v = strtoull(s, &end, 0);
+  if (errno != 0 || end == s || *end != '\0' || v > UINT64_MAX)
+    return 0;
+  *out = (uint64_t)v;
   return 1;
 }
 
@@ -240,7 +289,14 @@ int main(int argc, char **argv)
 {
   uint32_t ticks = 0;
   uint32_t replay_passes = 0;
+  uint64_t seed = 0x534d4143ULL;
+  int have_seed = 0;
   const char *settings_path = "smacport.ini";
+  const char *save_path = "smacport-save.smac";
+  smac_session_cfg scfg = {
+    .human_mask = 0x02,
+  };
+  const char *screenshot_path = NULL;
   smac_log_level lvl = SMAC_LOG_INFO;
   enum smac_render_path path = SMAC_RENDER_AUTO;
   int headless = 0;
@@ -318,8 +374,62 @@ int main(int argc, char **argv)
       have_log_level = 1;
       continue;
     }
+    if (strcmp(argv[i], "--data-dir") == 0) {
+      scfg.data_dir = argv[++i];
+      continue;
+    }
+    if (strcmp(argv[i], "--ruleset") == 0) {
+      const char *v = argv[++i];
+
+      if (strcmp(v, "smac") != 0 && strcmp(v, "smax") != 0) {
+        fprintf(stderr, "smacport: invalid ruleset: %s\n", v);
+        return 2;
+      }
+      scfg.use_expansion = strcmp(v, "smax") == 0;
+      continue;
+    }
+    if (strcmp(argv[i], "--map") == 0) {
+      scfg.map_rel = argv[++i];
+      continue;
+    }
+    if (strcmp(argv[i], "--scenario") == 0) {
+      scfg.scenario_rel = argv[++i];
+      continue;
+    }
+    if (strcmp(argv[i], "--save-path") == 0) {
+      save_path = argv[++i];
+      continue;
+    }
+    if (strcmp(argv[i], "--humans") == 0) {
+      uint64_t mask;
+
+      if (!parse_u64(argv[++i], &mask) || mask > UINT8_MAX ||
+          (mask & 0xfe) == 0 || (mask & 1) != 0) {
+        fprintf(stderr, "smacport: invalid human faction mask: %s\n", argv[i]);
+        return 2;
+      }
+      scfg.human_mask = (uint8_t)mask;
+      continue;
+    }
+    if (strcmp(argv[i], "--seed") == 0) {
+      if (!parse_u64(argv[++i], &seed)) {
+        fprintf(stderr, "smacport: invalid seed: %s\n", argv[i]);
+        return 2;
+      }
+      have_seed = 1;
+      continue;
+    }
+    if (strcmp(argv[i], "--screenshot") == 0) {
+      screenshot_path = argv[++i];
+      continue;
+    }
     fprintf(stderr, "smacport: unknown option: %s\n", argv[i]);
     usage(stderr);
+    return 2;
+  }
+
+  if (screenshot_path != NULL && scfg.data_dir == NULL) {
+    fprintf(stderr, "smacport: --screenshot requires --data-dir\n");
     return 2;
   }
 
@@ -357,10 +467,12 @@ int main(int argc, char **argv)
     smac_platform_shutdown();
     return 1;
   }
-  smac_scene_test_pattern(&a.scene, (unsigned)s.window_w,
-                          (unsigned)s.window_h);
-  smac_log(SMAC_LOG_INFO, "render", "backend %s @ %ux%u, test pattern",
-           smac_renderer_name(a.ren), a.scene.w, a.scene.h);
+  if (scfg.data_dir == NULL) {
+    smac_scene_test_pattern(&a.scene, (unsigned)s.window_w,
+                            (unsigned)s.window_h);
+    smac_log(SMAC_LOG_INFO, "render", "backend %s @ %ux%u, test pattern",
+             smac_renderer_name(a.ren), a.scene.w, a.scene.h);
+  }
 
   a.input = smac_input_create((unsigned)s.window_w, (unsigned)s.window_h);
   if (a.input == NULL) {
@@ -374,6 +486,22 @@ int main(int argc, char **argv)
     smac_log(SMAC_LOG_WARN, "input", "bindings file %s not loaded — defaults",
              s.input_bindings);
 
+  if (scfg.data_dir != NULL) {
+    scfg.has_seed = (uint8_t)have_seed;
+    scfg.seed = seed;
+    scfg.vw = (unsigned)s.window_w;
+    scfg.vh = (unsigned)s.window_h;
+    scfg.save_path = save_path;
+    if (smac_session_open(&a.session, &scfg, smac_input_seats(a.input)) != 0) {
+      smac_log(SMAC_LOG_ERROR, "session", "failed to open session from %s",
+               scfg.data_dir);
+      rc = 1;
+      goto cleanup;
+    }
+    a.has_session = 1;
+    a.dirty = smac_session_render(&a.session) != 0;
+  }
+
   memset(&cfg, 0, sizeof(cfg));
   cfg.settings = &s;
   cfg.max_ticks = ticks;
@@ -385,8 +513,22 @@ int main(int argc, char **argv)
 
   if (smac_platform_run(&cfg, &ran) != 0)
     rc = 1;
+  if (rc == 0 && a.has_session && screenshot_path != NULL) {
+    if (a.dirty && smac_session_render(&a.session) != 0) {
+      smac_log(SMAC_LOG_ERROR, "render", "failed to render screenshot %s",
+               screenshot_path);
+      rc = 1;
+    } else if (smac_session_write_ppm(&a.session, screenshot_path) != 0) {
+      smac_log(SMAC_LOG_ERROR, "render", "failed to write screenshot %s",
+               screenshot_path);
+      rc = 1;
+    }
+  }
   smac_log(SMAC_LOG_INFO, "input", "%u commands routed",
            (unsigned)a.input_events);
+cleanup:
+  if (a.has_session)
+    smac_session_close(&a.session);
   smac_input_destroy(a.input);
   smac_renderer_destroy(a.ren);
   smac_platform_shutdown();

@@ -1,0 +1,41 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#ifndef SMAC_UI_SESSION_H
+#define SMAC_UI_SESSION_H
+
+#include "rules/rules.h"
+#include "ui/game_ui.h"
+#include "vfs/vfs.h"
+
+#include <stdint.h>
+
+typedef struct smac_session_cfg {
+    const char *data_dir;       /* owner installed tree root */
+    const char *map_rel;        /* optional relative .MP path inside data_dir */
+    const char *scenario_rel;   /* optional relative .SC/.sav path inside data_dir (or absolute path if starts with '/') */
+    const char *save_path;      /* optional disk path for Save/Load checkpoints */
+    uint8_t use_expansion;      /* 0 = base ruleset, 1 = expansion ruleset */
+    uint8_t human_mask;         /* bitmask of human factions (1..7, default 0x02) */
+    uint8_t has_seed;
+    uint64_t seed;              /* deterministic RNG seed */
+    unsigned vw;
+    unsigned vh;
+} smac_session_cfg;
+
+typedef struct smac_session {
+    smac_vfs *vfs;
+    smac_rules rules;
+    smac_world world;
+    smac_iso_assets assets;
+    smac_ui_state ui;
+    uint32_t *fb;
+    unsigned vw;
+    unsigned vh;
+    int loaded;
+} smac_session;
+
+int smac_session_open(smac_session *s, const smac_session_cfg *cfg, smac_seats *seats_opt);
+void smac_session_close(smac_session *s);
+int smac_session_render(smac_session *s);
+int smac_session_write_ppm(const smac_session *s, const char *path);
+
+#endif

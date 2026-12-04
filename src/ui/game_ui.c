@@ -1,0 +1,271 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#include "ui/internal.h"
+#include <inttypes.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+static int status(smac_ui_state *ui, const char *msg) {
+    snprintf(ui->status_msg, sizeof ui->status_msg, "%s", msg);
+    return 1;
+}
+static uint32_t friendly_base(const smac_world *w, int32_t x, int32_t y) {
+    uint32_t id;
+    const smac_sim_base *b = smac_world_find_base_at(w, x, y, &id) ? NULL : smac_ui_find_base(w, id);
+    return b && b->faction_id == w->active_faction ? id : 0;
+}
+static const smac_sim_base *first_base(const smac_world *w) {
+    for (size_t i = 0; i < w->base_count; ++i)
+        if (w->bases[i].alive && w->bases[i].faction_id == w->active_faction) return &w->bases[i];
+    return NULL;
+}
+static void select_first(smac_ui_state *ui, const smac_world *w) {
+    ui->selected_unit_id = 0;
+    smac_ui_select_next_unit(ui, w);
+    if (!ui->selected_unit_id) {
+        const smac_sim_base *b = first_base(w);
+        smac_ui_center_on(ui, w, b ? b->x : (int32_t)(w->axis_x / 2),
+                                b ? b->y : (int32_t)(w->axis_y / 2));
+    }
+}
+static void curtain(smac_ui_state *ui, unsigned pending, smac_seats *seats) {
+    ui->screen = SMAC_UI_SCREEN_HANDOVER;
+    ui->pending_faction = pending;
+    ui->viewer_faction = ui->bar_focus = 0;
+    ui->selected_unit_id = ui->open_base_id = 0;
+    ui->cursor_from_pointer = 0;
+    ui->pointer_device = -1;
+    ui->status_msg[0] = '\0';
+    if (seats) smac_seats_set_active(seats, 0);
+}
+void smac_ui_init(smac_ui_state *ui, const smac_world *w, smac_seats *seats,
+                  unsigned vw, unsigned vh) {
+    if (!ui) return;
+    *ui = (smac_ui_state){.viewport_w = vw ? vw : 800, .viewport_h = vh ? vh : 600,
+        .pointer_device = -1,
+        .cam = {.tile_w = SMAC_ISO_DEFAULT_TILE_W, .tile_h = SMAC_ISO_DEFAULT_TILE_H,
+                .elev_px = SMAC_ISO_DEFAULT_ELEV_PX}};
+    if (!w) return;
+    unsigned f = w->active_faction;
+    if (f >= SMAC_SIM_MAX_FACTIONS || !w->factions[f].is_human) {
+        curtain(ui, 0, seats);
+        return;
+    }
+    if (smac_ui_count_humans(w) >= 2) {
+        curtain(ui, f, seats);
+        return;
+    }
+    ui->viewer_faction = w->active_faction;
+    if (seats) smac_seats_set_active(seats, w->factions[f].hotseat_seat);
+    select_first(ui, w);
+}
+int smac_ui_set_save_path(smac_ui_state *ui, const char *path) {
+    if (!ui) return -1;
+    if (!path || !*path) {
+        ui->save_path[0] = '\0';
+        return 0;
+    }
+    size_t n = strlen(path);
+    if (n >= sizeof ui->save_path) return -1;
+    memcpy(ui->save_path, path, n + 1);
+    return 0;
+}
+void smac_ui_free(smac_ui_state *ui) {
+    if (!ui) return;
+    free(ui->checkpoint_buf);
+    *ui = (smac_ui_state){0};
+}
+void smac_ui_resize(smac_ui_state *ui, unsigned vw, unsigned vh) {
+    if (ui && vw && vh) { ui->viewport_w = vw; ui->viewport_h = vh; }
+}
+int smac_ui_advance_ai_and_handover(smac_ui_state *ui, smac_world *w, smac_seats *seats) {
+    if (!ui || !w) return -1;
+    for (unsigned i = 0; i < SMAC_SIM_MAX_FACTIONS && w->active_faction < SMAC_SIM_MAX_FACTIONS &&
+         !w->factions[w->active_faction].is_human; ++i)
+        if (smac_world_end_turn(w)) break;
+    unsigned f = w->active_faction;
+    if (f >= SMAC_SIM_MAX_FACTIONS || !w->factions[f].is_human) {
+        curtain(ui, 0, seats);
+        return -1;
+    }
+    if (f != ui->viewer_faction && smac_ui_count_humans(w) >= 2) {
+        curtain(ui, f, seats);
+        return 0;
+    }
+    ui->viewer_faction = w->active_faction;
+    ui->pending_faction = ui->open_base_id = 0;
+    ui->screen = SMAC_UI_SCREEN_MAP;
+    if (seats) smac_seats_set_active(seats, w->factions[f].hotseat_seat);
+    select_first(ui, w);
+    return 0;
+}
+static int open_base(smac_ui_state *ui, uint32_t id) {
+    if (!id) return status(ui, "No base");
+    ui->screen = SMAC_UI_SCREEN_BASE;
+    ui->open_base_id = id;
+    ui->base_focus_zone = ui->base_prod_cursor = ui->base_prod_scroll = 0;
+    ui->base_radius_slot = 1;
+    return 1;
+}
+static int bar_action(smac_ui_state *ui, smac_world *w, smac_seats *seats, unsigned idx) {
+    uint32_t uid = ui->selected_unit_id, bid;
+    const smac_sim_unit *u = smac_ui_find_unit(w, uid);
+    switch (idx) {
+    case SMAC_UI_BAR_NEXT_UNIT: smac_ui_select_next_unit(ui, w); break;
+    case SMAC_UI_BAR_FOUND_BASE:
+        if (!uid) smac_world_find_unit_at(w, ui->cursor_x, ui->cursor_y, w->active_faction, &uid);
+        if (smac_world_found_base(w, uid, NULL, &bid)) return status(ui, "Cannot found base");
+        ui->selected_unit_id = 0;
+        return status(ui, "Base founded");
+    case SMAC_UI_BAR_OPEN_BASE: {
+        bid = friendly_base(w, ui->cursor_x, ui->cursor_y);
+        if (!bid && u) bid = friendly_base(w, u->x, u->y);
+        const smac_sim_base *b = bid ? NULL : first_base(w);
+        return open_base(ui, b ? b->id : bid);
+    }
+    case SMAC_UI_BAR_END_TURN:
+        if (!smac_world_end_turn(w)) smac_ui_advance_ai_and_handover(ui, w, seats);
+        break;
+    case SMAC_UI_BAR_MENU: ui->screen = SMAC_UI_SCREEN_MENU; ui->menu_cursor = 0; break;
+    }
+    return 1;
+}
+static int activate_tile(smac_ui_state *ui, smac_world *w, int32_t x, int32_t y) {
+    uint32_t id;
+    const smac_sim_unit *u = smac_ui_find_unit(w, ui->selected_unit_id);
+    for (smac_dir dir = SMAC_DIR_N; u && u->faction_id == w->active_faction && dir < SMAC_DIR_COUNT; ++dir) {
+        int32_t nx, ny;
+        if (smac_world_step(w, u->x, u->y, dir, &nx, &ny) || nx != x || ny != y) continue;
+        smac_combat_result combat = {0};
+        if (!smac_world_move_unit(w, u->id, dir, &combat)) {
+            u = smac_ui_find_unit(w, ui->selected_unit_id);
+            if (!u) ui->selected_unit_id = 0;
+            smac_ui_center_on(ui, w, u ? u->x : x, u ? u->y : y);
+            return status(ui, !u ? "Unit lost" : combat.base_captured ? "Base captured" :
+                              combat.happened ? "Combat won" : "Unit moved");
+        }
+        if (u->moves_thirds > 0) return status(ui, "Move blocked");
+        break;
+    }
+    if (!smac_world_find_unit_at(w, x, y, w->active_faction, &id) && id != ui->selected_unit_id) {
+        ui->selected_unit_id = id;
+        smac_ui_center_on(ui, w, x, y);
+        return status(ui, "Unit selected");
+    }
+    if ((id = friendly_base(w, x, y))) return open_base(ui, id);
+    ui->cursor_x = x;
+    ui->cursor_y = y;
+    smac_tile_yield yield;
+    if (!smac_world_tile_visible(w, x, y, ui->viewer_faction) ||
+        smac_world_tile_yield(w, x, y, ui->viewer_faction, &yield)) return status(ui, "Unexplored");
+    snprintf(ui->status_msg, sizeof ui->status_msg, "Nutrients %" PRId32 "  Minerals %" PRId32
+             "  Energy %" PRId32, yield.nutrients, yield.minerals, yield.energy);
+    return 1;
+}
+static void pan(smac_iso_camera *cam, const smac_world *w, int32_t dx, int32_t dy) {
+    if (!w->axis_x || !w->axis_y || !cam->tile_w || !cam->tile_h) return;
+    int64_t px = (int64_t)cam->pan_px_x + dx, py = (int64_t)cam->pan_px_y + dy;
+    int64_t sx = px / cam->tile_w, sy = py / cam->tile_h;
+    int64_t new_x = cam->center_x + 2 * sx, target_y = cam->center_y + 2 * sy;
+    int64_t max_y = (int64_t)w->axis_y - 1, tile_h = cam->tile_h;
+    int64_t new_y = target_y < 0 ? 0 : target_y > max_y ? max_y : target_y;
+    cam->pan_px_x = (int32_t)(px % cam->tile_w);
+    cam->pan_px_y = (int32_t)(new_y == target_y ? py % tile_h :
+                             py < -tile_h ? -tile_h : py > tile_h ? tile_h : py);
+    if ((new_x + new_y) & 1) { ++new_x; cam->pan_px_x -= cam->tile_w / 2; }
+    cam->center_x = smac_world_wrap_x(w, (int32_t)(new_x % w->axis_x));
+    cam->center_y = (int32_t)new_y;
+}
+int smac_ui_handle_event(smac_ui_state *ui, smac_world *w, smac_seats *seats, const smac_input_event *ev) {
+    if (!ui || !w || !ev) return -1;
+    if (w->active_faction >= SMAC_SIM_MAX_FACTIONS ||
+        !w->factions[w->active_faction].is_human) return 0;
+    const smac_device *dev = seats ? smac_seats_device(seats, ev->device) : NULL;
+    if (ui->screen == SMAC_UI_SCREEN_HANDOVER) {
+        if (ev->cmd != SMAC_CMD_SELECT) return 0;
+        unsigned f = ui->pending_faction;
+        if (f >= SMAC_SIM_MAX_FACTIONS || !w->factions[f].is_human ||
+            f != w->active_faction) return 0;
+        unsigned player = w->factions[f].hotseat_seat;
+        if (seats && player) {
+            if (!dev) return 0;
+            if (dev->player != player) {
+                for (unsigned i = 0; i < SMAC_INPUT_MAX_DEVICES; ++i)
+                    if (seats->dev[i].in_use && seats->dev[i].player == player) return 0;
+                smac_seats_adopt(seats, ev->device, player);
+            }
+            smac_seats_set_active(seats, player);
+        }
+        ui->viewer_faction = ui->pending_faction;
+        ui->pending_faction = ui->bar_focus = ui->open_base_id = 0;
+        ui->screen = SMAC_UI_SCREEN_MAP;
+        select_first(ui, w);
+        return 1;
+    }
+    if (seats && seats->active_player && (!smac_seats_authoritative(seats, ev->device) ||
+        ev->player != seats->active_player)) return 0;
+    if (ev->cmd == SMAC_CMD_CURSOR || (dev && dev->kind == SMAC_DEV_TOUCH &&
+        (ev->cmd == SMAC_CMD_SELECT || ev->cmd == SMAC_CMD_CONTEXT))) {
+        ui->pointer_x = (int32_t)ev->x; ui->pointer_y = (int32_t)ev->y;
+        ui->cursor_from_pointer = 1;
+        ui->pointer_device = ev->device;
+        if (ev->cmd == SMAC_CMD_CURSOR) return 0;
+    } else if (ev->device != ui->pointer_device) {
+        ui->cursor_from_pointer = 0;
+        ui->pointer_device = -1;
+    }
+    smac_ui_layout lay;
+    smac_ui_compute_layout(ui->viewport_w, ui->viewport_h, &lay);
+    if (ui->screen == SMAC_UI_SCREEN_BASE) return smac_ui_handle_base_event(ui, w, &lay, ev);
+    if (ui->screen == SMAC_UI_SCREEN_MENU) return smac_ui_handle_menu_event(ui, w, seats, &lay, ev);
+    switch (ev->cmd) {
+    case SMAC_CMD_MENU: return bar_action(ui, w, seats, SMAC_UI_BAR_MENU);
+    case SMAC_CMD_MAP_TOGGLE: ui->show_minimap = !ui->show_minimap; return 1;
+    case SMAC_CMD_CANCEL: case SMAC_CMD_NAV_BACK:
+        if (ui->bar_focus) { ui->bar_focus = 0; return 1; }
+        if (ui->selected_unit_id) { ui->selected_unit_id = 0; return 1; }
+        return 0;
+    case SMAC_CMD_PAN: pan(&ui->cam, w, (int32_t)ev->dx, (int32_t)ev->dy); return 1;
+    case SMAC_CMD_ZOOM: case SMAC_CMD_ZOOM_IN: case SMAC_CMD_ZOOM_OUT: {
+        float width = ui->cam.tile_w;
+        if (ev->cmd == SMAC_CMD_ZOOM) width *= ev->zoom;
+        else width += ev->cmd == SMAC_CMD_ZOOM_IN ? 16 : -16;
+        ui->cam.tile_w = !(width >= 32) ? 32 : width > 128 ? 128 : (uint16_t)width;
+        ui->cam.tile_h = ui->cam.tile_w / 2;
+        ui->cam.elev_px = ui->cam.tile_w / 8;
+        return 1;
+    }
+    case SMAC_CMD_CONTEXT: ui->bar_focus = !ui->bar_focus; return 1;
+    case SMAC_CMD_CURSOR_UP: case SMAC_CMD_CURSOR_DOWN:
+    case SMAC_CMD_CURSOR_LEFT: case SMAC_CMD_CURSOR_RIGHT: {
+        static const smac_dir dirs[] = {SMAC_DIR_NW, SMAC_DIR_SE, SMAC_DIR_SW, SMAC_DIR_NE};
+        smac_dir dir = dirs[ev->cmd - SMAC_CMD_CURSOR_UP];
+        ui->cursor_from_pointer = 0;
+        ui->pointer_device = -1;
+        if (ui->bar_focus) {
+            int delta = dir == SMAC_DIR_NW || dir == SMAC_DIR_SW ? -1 : 1;
+            ui->bar_index = (ui->bar_index + SMAC_UI_BAR_COUNT + delta) % SMAC_UI_BAR_COUNT;
+        } else {
+            int32_t x = ui->cursor_x, y = ui->cursor_y;
+            smac_dir fallback = dir == SMAC_DIR_NW || dir == SMAC_DIR_SW ? SMAC_DIR_W : SMAC_DIR_E;
+            if (smac_world_step(w, x, y, dir, &x, &y)) smac_world_step(w, x, y, fallback, &x, &y);
+            smac_ui_center_on(ui, w, x, y);
+        }
+        return 1;
+    }
+    case SMAC_CMD_SELECT: {
+        if (!ui->cursor_from_pointer)
+            return ui->bar_focus ? bar_action(ui, w, seats, ui->bar_index) :
+                   activate_tile(ui, w, ui->cursor_x, ui->cursor_y);
+        ui->pointer_x = (int32_t)ev->x;
+        ui->pointer_y = (int32_t)ev->y;
+        int32_t px = ui->pointer_x, py = ui->pointer_y, x, y;
+        for (unsigned i = 0; i < SMAC_UI_BAR_COUNT; ++i)
+            if (smac_ui_rect_contains(&lay.bar_buttons[i], px, py)) return bar_action(ui, w, seats, i);
+        if (py < lay.top_bar.h || py >= lay.bottom_bar.y ||
+            smac_iso_pick_tile(w, &ui->cam, ui->viewer_faction, ui->viewport_w,
+                               ui->viewport_h, px, py, &x, &y)) return 0;
+        return activate_tile(ui, w, x, y);
+    }
+    default: return 0;
+    }
+}

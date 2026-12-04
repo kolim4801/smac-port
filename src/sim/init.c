@@ -284,13 +284,15 @@ int smac_world_init_from_sav(smac_world *w, const smac_rules *r, const smac_sav 
     for (size_t i = 0; i < sav->prototype_count; ++i) {
         const smac_sav_prototype *s = &sav->prototypes[i];
         smac_sim_proto *p = &tmp.protos[i];
+        uint8_t rid = s->reactor_id > 0 ? (uint8_t)(s->reactor_id - 1u) : 0u;
         if (s->name[0] != '\0' &&
             (s->chassis_id >= r->chassis_count || s->weapon_id >= r->weapon_count ||
              s->armor_id >= r->defense_count ||
-             (r->reactor_count && s->reactor_id >= r->reactor_count))) goto fail;
+             !(!r->reactor_count || rid < r->reactor_count) ||
+             (r->reactor_count && s->reactor_id > r->reactor_count))) goto fail;
         *p = (smac_sim_proto){
             .active = s->name[0] != '\0', .chassis_id = s->chassis_id,
-            .weapon_id = s->weapon_id, .armor_id = s->armor_id, .reactor_id = s->reactor_id,
+            .weapon_id = s->weapon_id, .armor_id = s->armor_id, .reactor_id = rid,
             .carry_capacity = s->carry_capacity, .cost = s->cost, .plan = s->plan,
             .preq_tech = s->preq_tech, .ability_flags = s->ability_flags
         };

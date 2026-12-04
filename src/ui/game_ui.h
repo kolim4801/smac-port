@@ -1,0 +1,89 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#ifndef SMAC_UI_GAME_UI_H
+#define SMAC_UI_GAME_UI_H
+
+#include "input/input.h"
+#include "render/iso.h"
+#include "sim/world.h"
+
+#include <stddef.h>
+#include <stdint.h>
+
+typedef enum smac_ui_screen {
+    SMAC_UI_SCREEN_MAP = 0,
+    SMAC_UI_SCREEN_BASE,
+    SMAC_UI_SCREEN_HANDOVER,
+    SMAC_UI_SCREEN_MENU
+} smac_ui_screen;
+
+enum {
+    SMAC_UI_BAR_NEXT_UNIT = 0,
+    SMAC_UI_BAR_FOUND_BASE,
+    SMAC_UI_BAR_OPEN_BASE,
+    SMAC_UI_BAR_END_TURN,
+    SMAC_UI_BAR_MENU,
+    SMAC_UI_BAR_COUNT
+};
+
+enum {
+    SMAC_UI_MENU_RESUME = 0,
+    SMAC_UI_MENU_SAVE,
+    SMAC_UI_MENU_LOAD,
+    SMAC_UI_MENU_END_TURN,
+    SMAC_UI_MENU_QUIT,
+    SMAC_UI_MENU_COUNT
+};
+
+typedef struct smac_ui_state {
+    smac_ui_screen screen;
+    smac_iso_camera cam;
+    int32_t cursor_x;
+    int32_t cursor_y;
+    uint32_t selected_unit_id;
+    uint32_t open_base_id;
+    uint8_t viewer_faction;      /* 0 while on handover curtain */
+    uint8_t pending_faction;     /* human faction waiting behind curtain */
+    uint8_t bar_focus;           /* 0 = map cursor, 1 = bottom action bar */
+    uint8_t bar_index;           /* 0..SMAC_UI_BAR_COUNT-1 */
+    uint8_t base_focus_zone;     /* 0 = 21-slot radius, 1 = prod list, 2 = close */
+    uint8_t base_radius_slot;    /* 0..20 */
+    uint16_t base_prod_cursor;
+    uint16_t base_prod_scroll;
+    uint8_t menu_cursor;         /* 0..SMAC_UI_MENU_COUNT-1 */
+    uint8_t cursor_from_pointer; /* 1 after pointer/touch, 0 after directional step */
+    uint8_t show_minimap;
+    uint8_t quit_requested;
+    uint32_t viewport_w;
+    uint32_t viewport_h;
+    int32_t pointer_x;
+    int32_t pointer_y;
+    int pointer_device;         /* seat device owning pointer mode, -1 = none */
+    uint8_t *checkpoint_buf;
+    size_t checkpoint_len;
+    char save_path[256];        /* non-empty path persists checkpoints across sessions */
+    char status_msg[96];
+} smac_ui_state;
+
+void smac_ui_init(smac_ui_state *ui, const smac_world *w, smac_seats *seats_opt,
+                  unsigned vw, unsigned vh);
+void smac_ui_free(smac_ui_state *ui);
+void smac_ui_resize(smac_ui_state *ui, unsigned vw, unsigned vh);
+int smac_ui_set_save_path(smac_ui_state *ui, const char *path);
+
+/* Advances non-human AI factions until a human faction is active; if multi-human
+ * hotseat switched players (or initial multi-human start), engages neutral
+ * handover curtain so zero previous/next perspective leaks before confirmation. */
+int smac_ui_advance_ai_and_handover(smac_ui_state *ui, smac_world *w,
+                                   smac_seats *seats_opt);
+
+/* Processes one normalized smac_input_event through seat-authority enforcement.
+ * Returns 1 if UI/world state changed, 0 if ignored/no-op, -1 on invalid args. */
+int smac_ui_handle_event(smac_ui_state *ui, smac_world *w,
+                         smac_seats *seats_opt, const smac_input_event *ev);
+
+/* Renders active screen (or neutral redacted handover curtain) into RGBA8888 fb. */
+int smac_ui_render(smac_ui_state *ui, const smac_world *w,
+                   smac_iso_assets *assets, uint32_t *fb,
+                   unsigned vw, unsigned vh);
+
+#endif

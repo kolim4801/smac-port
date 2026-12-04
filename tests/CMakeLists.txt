@@ -214,3 +214,17 @@ add_test(NAME iso_render COMMAND test_iso_render)
 set_tests_properties(iso_render PROPERTIES
   TIMEOUT 180
   ENVIRONMENT "SDL_VIDEODRIVER=offscreen;SDL_AUDIODRIVER=dummy;ASAN_OPTIONS=detect_leaks=0")
+
+# L2-UI: interactive playable map/base/menu UI across mouse+kb, controller, and touch plus 6-human hotseat handover curtain.
+add_executable(test_game_ui test_game_ui.c)
+target_include_directories(test_game_ui PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(test_game_ui PRIVATE smac_ui smac_sim smac_render smac_rules smac_fmt smac_vfs smac_input smac_core m)
+add_test(NAME game_ui COMMAND test_game_ui)
+set_tests_properties(game_ui PROPERTIES TIMEOUT 180)
+
+# L2-PERF: VIM1S §7 software pan frame time, command latency, round time, RSS, and voxel cache ceiling gate.
+add_executable(test_perf_l2 test_perf_l2.c)
+target_include_directories(test_perf_l2 PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(test_perf_l2 PRIVATE smac_ui smac_sim smac_render smac_rules smac_fmt smac_vfs smac_input smac_core m)
+add_test(NAME perf_l2 COMMAND test_perf_l2)
+set_tests_properties(perf_l2 PROPERTIES LABELS "perf" TIMEOUT 180)
