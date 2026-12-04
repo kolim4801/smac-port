@@ -63,6 +63,14 @@ int smac_renderer_draw(struct smac_renderer *r, const struct smac_scene *s)
   return r->ops->draw(r->state, s);
 }
 
+int smac_renderer_draw_rgba(struct smac_renderer *r, const uint32_t *px,
+                            unsigned w, unsigned h)
+{
+  if (!r || !px || !r->ops || !r->ops->draw_rgba)
+    return -1;
+  return r->ops->draw_rgba(r->state, px, w, h);
+}
+
 int smac_renderer_readback(struct smac_renderer *r, uint32_t *px, size_t n)
 {
   return r->ops->readback(r->state, px, n);

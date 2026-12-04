@@ -1,0 +1,61 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#ifndef SMAC_RENDER_VOXEL_H
+#define SMAC_RENDER_VOXEL_H
+
+#include "fmt/cvr.h"
+
+#include <stddef.h>
+#include <stdint.h>
+
+enum {
+    SMAC_VOXEL_MIN_SPRITE_DIM = 8,
+    SMAC_VOXEL_MAX_SPRITE_DIM = 128,
+    SMAC_VOXEL_CACHE_CAPACITY = 64
+};
+
+typedef struct smac_voxel_sprite {
+    uint16_t width;
+    uint16_t height;
+    int16_t anchor_x;
+    int16_t anchor_y;
+    uint32_t *rgba; /* 0xRRGGBBAA pixels, with 0 for transparent. */
+} smac_voxel_sprite;
+
+/* *out must be zero-initialized ({0}) or previously initialized.
+ * On error, *out and its pixel data are unchanged. */
+int smac_voxel_rasterize(const smac_cvr *cvr, uint32_t frame_index,
+                         float yaw_deg, uint32_t faction_rgb,
+                         uint16_t sprite_w, uint16_t sprite_h,
+                         smac_voxel_sprite *out);
+void smac_voxel_sprite_free(smac_voxel_sprite *s);
+
+typedef struct smac_voxel_cache_entry {
+    uint64_t model_key;
+    uint32_t frame_index;
+    uint32_t faction_rgb;
+    uint16_t sprite_w;
+    uint16_t sprite_h;
+    uint8_t facing_octant;
+    uint8_t used;
+    uint64_t last_used;
+    smac_voxel_sprite sprite;
+} smac_voxel_cache_entry;
+
+typedef struct smac_voxel_cache {
+    smac_voxel_cache_entry entries[SMAC_VOXEL_CACHE_CAPACITY];
+    uint64_t tick;
+    size_t count;
+} smac_voxel_cache;
+
+void smac_voxel_cache_init(smac_voxel_cache *c);
+void smac_voxel_cache_free(smac_voxel_cache *c);
+const smac_voxel_sprite *smac_voxel_cache_get(smac_voxel_cache *c,
+                                             uint64_t model_key,
+                                             const smac_cvr *cvr,
+                                             uint32_t frame_index,
+                                             uint8_t facing_octant,
+                                             uint32_t faction_rgb,
+                                             uint16_t sprite_w,
+                                             uint16_t sprite_h);
+
+#endif

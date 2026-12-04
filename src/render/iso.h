@@ -1,0 +1,104 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#ifndef SMAC_RENDER_ISO_H
+#define SMAC_RENDER_ISO_H
+
+#include "fmt/cvr.h"
+#include "fmt/pcx.h"
+#include "fmt/ttf.h"
+#include "render/voxel.h"
+#include "sim/world.h"
+
+#include <stddef.h>
+#include <stdint.h>
+
+enum {
+    SMAC_ISO_DEFAULT_TILE_W = 64,
+    SMAC_ISO_DEFAULT_TILE_H = 32,
+    SMAC_ISO_DEFAULT_ELEV_PX = 8
+};
+
+enum smac_iso_biome {
+    SMAC_ISO_BIOME_DEEP_SEA = 0,
+    SMAC_ISO_BIOME_SHELF,
+    SMAC_ISO_BIOME_SOIL,
+    SMAC_ISO_BIOME_MOIST,
+    SMAC_ISO_BIOME_RAINY,
+    SMAC_ISO_BIOME_ARID,
+    SMAC_ISO_BIOME_ROCKY,
+    SMAC_ISO_BIOME_FUNGUS,
+    SMAC_ISO_BIOME_COUNT
+};
+
+enum smac_iso_model_slot {
+    SMAC_ISO_MODEL_COLONY = 0,
+    SMAC_ISO_MODEL_FORMER,
+    SMAC_ISO_MODEL_INFANTRY,
+    SMAC_ISO_MODEL_ROVER,
+    SMAC_ISO_MODEL_FOIL,
+    SMAC_ISO_MODEL_AIR,
+    SMAC_ISO_MODEL_NATIVE,
+    SMAC_ISO_MODEL_COUNT
+};
+
+typedef struct smac_iso_swatch {
+    uint16_t width;
+    uint16_t height;
+    uint32_t avg_rgba;
+    uint32_t *rgba;
+} smac_iso_swatch;
+
+typedef struct smac_iso_assets {
+    smac_iso_swatch biomes[SMAC_ISO_BIOME_COUNT];
+    uint8_t has_biome[SMAC_ISO_BIOME_COUNT];
+    smac_cvr models[SMAC_ISO_MODEL_COUNT];
+    uint8_t has_model[SMAC_ISO_MODEL_COUNT];
+    smac_voxel_cache voxel_cache;
+    smac_ttf font;
+    uint8_t has_font;
+} smac_iso_assets;
+
+typedef struct smac_iso_camera {
+    int32_t center_x;
+    int32_t center_y;
+    int32_t pan_px_x;
+    int32_t pan_px_y;
+    uint16_t tile_w;
+    uint16_t tile_h;
+    uint16_t elev_px;
+} smac_iso_camera;
+
+void smac_iso_assets_init(smac_iso_assets *a);
+void smac_iso_assets_free(smac_iso_assets *a);
+int smac_iso_assets_load_terrain_pcx(smac_iso_assets *a, const uint8_t *data,
+                                     size_t len);
+int smac_iso_assets_load_model_cvr(smac_iso_assets *a, unsigned slot,
+                                   const uint8_t *data, size_t len);
+int smac_iso_assets_load_font_ttf(smac_iso_assets *a, const uint8_t *data,
+                                  size_t len, uint16_t pixel_size);
+
+/* Returns the faction color as 0x00RRGGBB. */
+uint32_t smac_iso_faction_color(uint8_t faction_id);
+int smac_iso_tile_to_screen(const smac_world *w, const smac_iso_camera *cam,
+                            uint8_t viewer_faction, int32_t tx, int32_t ty,
+                            unsigned vw, unsigned vh, int32_t *out_sx,
+                            int32_t *out_sy);
+int smac_iso_pick_tile(const smac_world *w, const smac_iso_camera *cam,
+                       uint8_t viewer_faction, unsigned vw, unsigned vh,
+                       int32_t px, int32_t py, int32_t *out_tx,
+                       int32_t *out_ty);
+/* Renders the isometric world from viewer_faction's perspective (0 = full observer).
+ * Unexplored tiles render as flat shroud (zero elevation); explored tiles outside active sight render dimmed static natural terrain only
+ * (suppressing live units, bases, mutable improvements, and rival borders; L2 terrain is static, per-faction terraforming snapshots arrive in L3). */
+int smac_iso_render_world(const smac_world *w, smac_iso_assets *assets,
+                          const smac_iso_camera *cam, uint8_t viewer_faction,
+                          int32_t cursor_x, int32_t cursor_y, uint32_t *fb,
+                          unsigned vw, unsigned vh);
+
+void smac_iso_draw_rect(uint32_t *fb, unsigned vw, unsigned vh, int32_t x,
+                        int32_t y, int32_t w, int32_t h, uint32_t rgba);
+void smac_iso_draw_text(smac_iso_assets *assets, uint32_t *fb, unsigned vw,
+                        unsigned vh, int32_t x, int32_t y, const char *text,
+                        uint32_t rgba);
+int32_t smac_iso_measure_text(smac_iso_assets *assets, const char *text);
+
+#endif

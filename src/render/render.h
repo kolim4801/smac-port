@@ -61,6 +61,13 @@ struct smac_renderer *smac_renderer_create(enum smac_render_path path,
 void smac_renderer_destroy(struct smac_renderer *r);
 
 int smac_renderer_draw(struct smac_renderer *r, const struct smac_scene *s);
+/* Blit a caller-owned w*h 0xRRGGBBAA framebuffer 1:1 onto the render target.
+ * Treats the blitted framebuffer as opaque: both soft and gles2 normalize
+ * alpha to 0xFF so readback is identical even on window framebuffers without
+ * alpha storage.
+ * Rejects NULL r/px or mismatched dimensions identically on both paths. */
+int smac_renderer_draw_rgba(struct smac_renderer *r, const uint32_t *px,
+                            unsigned w, unsigned h);
 /* Read the current frame back as w*h 0xRRGGBBAA pixels; n must be >= w*h. */
 int smac_renderer_readback(struct smac_renderer *r, uint32_t *px, size_t n);
 int smac_renderer_present(struct smac_renderer *r);

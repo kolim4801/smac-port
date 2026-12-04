@@ -1,0 +1,298 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#include "render/iso.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+void smac_iso_assets_init(smac_iso_assets *a)
+{
+    if (!a) return;
+    memset(a, 0, sizeof(*a));
+    smac_voxel_cache_init(&a->voxel_cache);
+}
+
+void smac_iso_assets_free(smac_iso_assets *a)
+{
+    if (!a) return;
+    for (unsigned i = 0; i < SMAC_ISO_BIOME_COUNT; ++i) free(a->biomes[i].rgba);
+    for (unsigned i = 0; i < SMAC_ISO_MODEL_COUNT; ++i) smac_cvr_free(&a->models[i]);
+    smac_voxel_cache_free(&a->voxel_cache);
+    if (a->has_font) smac_ttf_close(&a->font);
+    memset(a, 0, sizeof(*a));
+}
+
+static unsigned classify(unsigned r, unsigned g, unsigned b)
+{
+    if (b > r + 24 && g > r + 16)
+        return g >= 88 ? SMAC_ISO_BIOME_SHELF : SMAC_ISO_BIOME_DEEP_SEA;
+    if (r > g + 48 && r > b + 48) return SMAC_ISO_BIOME_FUNGUS;
+    if (g >= r) return g <= 55 ? SMAC_ISO_BIOME_RAINY : SMAC_ISO_BIOME_MOIST;
+    if (r >= 96 && g >= 72) return SMAC_ISO_BIOME_ARID;
+    if (r >= 75 && g < 56) return SMAC_ISO_BIOME_ROCKY;
+    return SMAC_ISO_BIOME_SOIL;
+}
+
+static uint32_t opaque_rgb(uint32_t r, uint32_t g, uint32_t b)
+{
+    return (r << 24) | (g << 16) | (b << 8) | 255u;
+}
+
+int smac_iso_assets_load_terrain_pcx(smac_iso_assets *a, const uint8_t *data, size_t len)
+{
+    smac_pcx_image img;
+    smac_pcx_rect cells[256], winners[SMAC_ISO_BIOME_COUNT];
+    uint32_t scores[SMAC_ISO_BIOME_COUNT] = {0}, averages[SMAC_ISO_BIOME_COUNT];
+    smac_iso_swatch next[SMAC_ISO_BIOME_COUNT] = {0};
+    size_t count;
+    int result = -1;
+    if (!a || !data || smac_pcx_decode(data, len, &img) != 0) return -1;
+    if (smac_pcx_find_atlas_cells(&img, 254, 16, 16, cells, 256, &count) != 0)
+        goto done;
+    if (count == 0) cells[count++] = (smac_pcx_rect){0, 0, img.width, img.height};
+    for (size_t i = 0; i < count && i < 256; ++i) {
+        smac_pcx_rect c = cells[i];
+        uint64_t r = 0, g = 0, b = 0, opaque = 0;
+        for (unsigned y = 0; y < c.height; ++y)
+            for (unsigned x = 0; x < c.width; ++x) {
+                unsigned index = img.pixels[(size_t)(c.y + y) * img.width + c.x + x];
+                if (index == 255) continue;
+                r += img.palette[3 * index];
+                g += img.palette[3 * index + 1];
+                b += img.palette[3 * index + 2];
+                ++opaque;
+            }
+        if (!opaque) continue;
+        r /= opaque;
+        g /= opaque;
+        b /= opaque;
+        unsigned slot = classify(r, g, b);
+        if (opaque > scores[slot]) {
+            scores[slot] = opaque;
+            winners[slot] = c;
+            averages[slot] = opaque_rgb(r, g, b);
+        }
+    }
+    unsigned land = scores[SMAC_ISO_BIOME_MOIST] > scores[SMAC_ISO_BIOME_SOIL]
+                  ? SMAC_ISO_BIOME_MOIST : SMAC_ISO_BIOME_SOIL;
+    if (!scores[land])
+        for (unsigned i = SMAC_ISO_BIOME_SOIL; i < SMAC_ISO_BIOME_COUNT; ++i)
+            if (scores[i] > scores[land]) land = i;
+    for (unsigned i = 0; i < SMAC_ISO_BIOME_COUNT; ++i) {
+        unsigned source = scores[i] ? i : (i < SMAC_ISO_BIOME_SOIL ? 1u - i : land);
+        if (!scores[source]) continue;
+        smac_pcx_rect c = winners[source];
+        uint16_t sw = c.width > 256 ? 256 : c.width;
+        uint16_t sh = c.height > 256 ? 256 : c.height;
+        uint32_t *pixels = malloc((size_t)sw * sh * sizeof(*pixels));
+        if (!pixels) { result = -1; goto done; }
+        next[i] = (smac_iso_swatch){sw, sh, averages[source], pixels};
+        for (unsigned y = 0; y < sh; ++y)
+            for (unsigned x = 0; x < sw; ++x) {
+                unsigned index = img.pixels[(size_t)(c.y + y) * img.width + c.x + x];
+                const uint8_t *rgb = img.palette + 3 * index;
+                pixels[(size_t)y * sw + x] = index == 255
+                    ? averages[source] : opaque_rgb(rgb[0], rgb[1], rgb[2]);
+            }
+        result = 0;
+    }
+    if (result == 0)
+        for (unsigned i = 0; i < SMAC_ISO_BIOME_COUNT; ++i) {
+            free(a->biomes[i].rgba);
+            a->biomes[i] = next[i];
+            a->has_biome[i] = next[i].rgba != NULL;
+            next[i].rgba = NULL;
+        }
+done:
+    for (unsigned i = 0; i < SMAC_ISO_BIOME_COUNT; ++i) free(next[i].rgba);
+    smac_pcx_free(&img);
+    return result;
+}
+
+int smac_iso_assets_load_model_cvr(smac_iso_assets *a, unsigned slot,
+                                  const uint8_t *data, size_t len)
+{
+    smac_cvr tmp = {0};
+    if (!a || !data || slot >= SMAC_ISO_MODEL_COUNT ||
+        smac_cvr_parse(data, len, &tmp) != 0) return -1;
+    smac_cvr_free(&a->models[slot]);
+    a->models[slot] = tmp;
+    a->has_model[slot] = 1;
+    smac_voxel_cache_free(&a->voxel_cache);
+    smac_voxel_cache_init(&a->voxel_cache);
+    return 0;
+}
+
+int smac_iso_assets_load_font_ttf(smac_iso_assets *a, const uint8_t *data,
+                                  size_t len, uint16_t pixel_size)
+{
+    smac_ttf tmp = {0};
+    if (!a || !data) return -1;
+    int status = smac_ttf_open(data, len, pixel_size, &tmp);
+    if (status != SMAC_TTF_OK)
+        return status == SMAC_TTF_ERR_UNAVAILABLE ? status : -1;
+    if (a->has_font) smac_ttf_close(&a->font);
+    a->font = tmp;
+    a->has_font = 1;
+    return 0;
+}
+
+uint32_t smac_iso_faction_color(uint8_t f)
+{
+    static const uint32_t colors[] = {
+        0xCC2244, 0x38B860, 0xD44838, 0xF0F4F8, 0x3888E0, 0xE8B830, 0xE07828, 0x58B8C8
+    };
+    return colors[f < 8 ? f : 0];
+}
+
+static void blend(uint32_t *dst, uint32_t rgba)
+{
+    uint32_t alpha = rgba & 255u;
+    if (alpha == 255) *dst = rgba;
+    else if (alpha) {
+        uint32_t result = 255u;
+        for (unsigned shift = 8; shift <= 24; shift += 8) {
+            uint32_t src = (rgba >> shift) & 255u, old = (*dst >> shift) & 255u;
+            result |= ((src * alpha + old * (255u - alpha)) / 255u) << shift;
+        }
+        *dst = result;
+    }
+}
+
+void smac_iso_draw_rect(uint32_t *fb, unsigned vw, unsigned vh, int32_t x,
+                        int32_t y, int32_t w, int32_t h, uint32_t rgba)
+{
+    if (!fb || w <= 0 || h <= 0 || !(rgba & 255u)) return;
+    int64_t right = (int64_t)x + w, bottom = (int64_t)y + h;
+    if (right > vw) right = vw;
+    if (bottom > vh) bottom = vh;
+    if (right <= 0 || bottom <= 0 || x >= (int64_t)vw || y >= (int64_t)vh) return;
+    for (int64_t py = y < 0 ? 0 : y; py < bottom; ++py)
+        for (int64_t px = x < 0 ? 0 : x; px < right; ++px)
+            blend(&fb[(size_t)py * vw + (size_t)px], rgba);
+}
+
+/* Five columns per glyph, low bit at the top. */
+static const uint8_t *bitmap(unsigned c)
+{
+    static const char keys[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-+/:.,()!?% ";
+    static const uint8_t glyphs[][5] = {
+        {126,9,9,9,126}, {127,73,73,73,54}, {62,65,65,65,34},
+        {127,65,65,34,28}, {127,73,73,65,65}, {127,9,9,1,1},
+        {62,65,73,73,122}, {127,8,8,8,127}, {65,65,127,65,65},
+        {32,64,65,63,1}, {127,8,20,34,65}, {127,64,64,64,64},
+        {127,2,12,2,127}, {127,4,8,16,127}, {62,65,65,65,62},
+        {127,9,9,9,6}, {62,65,81,33,94}, {127,9,25,41,70},
+        {38,73,73,73,50}, {1,1,127,1,1}, {63,64,64,64,63},
+        {15,48,64,48,15}, {63,64,56,64,63}, {99,20,8,20,99},
+        {3,4,120,4,3}, {97,81,73,69,67}, {62,81,73,69,62},
+        {0,66,127,64,0}, {98,81,73,73,70}, {34,65,73,73,54},
+        {24,20,18,127,16}, {39,69,69,69,57}, {60,74,73,73,48},
+        {1,1,113,9,7}, {54,73,73,73,54}, {6,73,73,41,30},
+        {8,8,8,8,8}, {8,8,62,8,8}, {64,48,8,6,1}, {0,0,36,0,0},
+        {0,0,64,0,0}, {0,64,48,0,0}, {0,28,34,65,0}, {0,65,34,28,0},
+        {0,0,95,0,0}, {2,1,81,9,6}, {67,35,8,98,97}, {0}
+    };
+    if (!c) return glyphs[sizeof(glyphs) / sizeof(glyphs[0]) - 1];
+    if (c >= 'a' && c <= 'z') c = c - 'a' + 'A';
+    const char *key = strchr(keys, (int)c);
+    return glyphs[key ? (size_t)(key - keys) : (size_t)(strchr(keys, '?') - keys)];
+}
+
+static uint32_t next_codepoint(const char **p)
+{
+    const char *start = *p;
+    unsigned lead = (unsigned char)*start;
+    uint32_t cp, min;
+    unsigned length;
+
+    *p = start + 1;
+    if (lead < 0x80)
+        return lead < 0x20 ? '?' : lead;
+
+    if (lead >= 0xC2 && lead <= 0xDF) {
+        cp = lead & 0x1Fu;
+        min = 0x80;
+        length = 2;
+    } else if (lead >= 0xE0 && lead <= 0xEF) {
+        cp = lead & 0x0Fu;
+        min = 0x800;
+        length = 3;
+    } else if (lead >= 0xF0 && lead <= 0xF4) {
+        cp = lead & 0x07u;
+        min = 0x10000;
+        length = 4;
+    } else {
+        return '?';
+    }
+
+    for (unsigned i = 1; i < length; ++i) {
+        unsigned byte = (unsigned char)start[i];
+        if (byte < 0x80 || byte > 0xBF)
+            return '?';
+        cp = (cp << 6) | (byte & 0x3Fu);
+    }
+    if (cp < min || (cp >= 0xD800 && cp <= 0xDFFF) || cp > 0x10FFFF)
+        return '?';
+
+    *p = start + length;
+    return cp;
+}
+
+void smac_iso_draw_text(smac_iso_assets *assets, uint32_t *fb, unsigned vw,
+                        unsigned vh, int32_t x, int32_t y, const char *text,
+                        uint32_t rgba)
+{
+    if (!fb || !text || !(rgba & 255u)) return;
+    int64_t pen = x;
+    while (*text && pen < (int64_t)vw - INT16_MIN) {
+        uint32_t cp = next_codepoint(&text);
+        if (assets && assets->has_font) {
+            smac_ttf_glyph g;
+            if (smac_ttf_rasterize_glyph(&assets->font, cp, SMAC_TTF_RENDER_GRAY, &g) != 0)
+                continue;
+            int64_t left = pen + g.bearing_x;
+            int64_t top = (int64_t)y + assets->font.ascender - g.bearing_y;
+            for (unsigned row = 0; g.alpha != NULL && row < g.height; ++row)
+                for (unsigned col = 0; col < g.width; ++col) {
+                    int64_t px = left + col, py = top + row;
+                    if (px < 0 || py < 0 || px >= vw || py >= vh) continue;
+                    unsigned alpha = (rgba & 255u) * g.alpha[(size_t)row * g.width + col] / 255u;
+                    blend(&fb[(size_t)py * vw + (size_t)px], (rgba & 0xFFFFFF00u) | alpha);
+                }
+            pen += g.advance_x;
+        } else {
+            const uint8_t *glyph = cp < 0x80 ? bitmap((unsigned)cp) : bitmap('?');
+            for (unsigned row = 0; row < 7; ++row)
+                for (unsigned col = 0; col < 5; ++col) {
+                    int64_t px = pen + col, py = (int64_t)y + row;
+                    if (px >= 0 && py >= 0 && px < vw && py < vh && (glyph[col] & (1u << row)))
+                        blend(&fb[(size_t)py * vw + (size_t)px], rgba);
+                }
+            pen += 6;
+        }
+    }
+}
+
+int32_t smac_iso_measure_text(smac_iso_assets *assets, const char *text)
+{
+    if (!text) return 0;
+    if (assets && assets->has_font) {
+        int64_t width = 0;
+        while (*text) {
+            uint32_t cp = next_codepoint(&text);
+            int16_t adv;
+            if (smac_ttf_measure_glyph(&assets->font, cp, &adv, NULL) != 0)
+                continue;
+            width += adv;
+            if (width < INT32_MIN || width > INT32_MAX) return -1;
+        }
+        return (int32_t)width;
+    }
+    int32_t width = 0;
+    while (*text) {
+        next_codepoint(&text);
+        if (width > INT32_MAX - 6) return -1;
+        width += 6;
+    }
+    return width;
+}

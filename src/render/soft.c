@@ -76,6 +76,18 @@ static int soft_draw(void *v, const struct smac_scene *s)
   return 0;
 }
 
+static int soft_draw_rgba(void *v, const uint32_t *px, unsigned w, unsigned h)
+{
+  struct soft_state *st = v;
+
+  if (!px || w != st->w || h != st->h)
+    return -1;
+  st->clear = (struct smac_rgba8){0, 0, 0, 255};
+  for (size_t i = 0; i < (size_t)w * h; ++i)
+    st->fb[i] = px[i] | 0xFFu;
+  return 0;
+}
+
 static int soft_readback(void *v, uint32_t *px, size_t n)
 {
   struct soft_state *st = v;
@@ -130,7 +142,7 @@ static void soft_destroy(void *v)
 }
 
 const struct smac_backend_ops smac_soft_ops = {
-  "soft", soft_draw, soft_readback, soft_present, soft_destroy
+  "soft", soft_draw, soft_draw_rgba, soft_readback, soft_present, soft_destroy
 };
 
 void *smac_soft_create(void *sdl_window, unsigned w, unsigned h, int vsync)

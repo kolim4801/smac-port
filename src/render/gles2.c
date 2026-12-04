@@ -6,6 +6,7 @@
 #include "render/backend.h"
 
 #include <SDL.h>
+#include <limits.h>
 #include <stdlib.h>
 
 #include "core/log.h"
@@ -13,6 +14,9 @@
 struct gles2_state {
   unsigned w, h;
   SDL_Renderer *ren;
+  SDL_Texture *tex;
+  uint8_t *upload;
+  int opaque_rgba;
 };
 
 static int gles2_driver_index(void)
@@ -60,13 +64,65 @@ static int gles2_draw(void *v, const struct smac_scene *s)
       return -1;
     }
   }
+  st->opaque_rgba = 0;
+  return 0;
+}
+
+static int gles2_draw_rgba(void *v, const uint32_t *px, unsigned w, unsigned h)
+{
+  struct gles2_state *st = v;
+  if (!px || w != st->w || h != st->h || w == 0 || h == 0 ||
+      w > (unsigned)INT_MAX / 4u || h > (unsigned)INT_MAX ||
+      h > SIZE_MAX / 4u / w)
+    return -1;
+
+  size_t count = (size_t)w * h;
+  if (!st->upload) {
+    st->upload = malloc(count * 4u);
+    if (!st->upload)
+      return -1;
+  }
+
+  if (!st->tex) {
+    st->tex = SDL_CreateTexture(st->ren, SDL_PIXELFORMAT_RGBA32,
+                                SDL_TEXTUREACCESS_STREAMING, (int)w, (int)h);
+    if (!st->tex) {
+      smac_log(SMAC_LOG_ERROR, "render/gles2", "SDL_CreateTexture: %s",
+               SDL_GetError());
+      return -1;
+    }
+    if (SDL_SetTextureBlendMode(st->tex, SDL_BLENDMODE_NONE) != 0) {
+      smac_log(SMAC_LOG_ERROR, "render/gles2", "SDL_SetTextureBlendMode: %s",
+               SDL_GetError());
+      SDL_DestroyTexture(st->tex);
+      st->tex = NULL;
+      return -1;
+    }
+  }
+
+  for (size_t i = 0; i < count; i++) {
+    uint32_t p = px[i];
+    uint8_t *dst = st->upload + i * 4u;
+    dst[0] = (uint8_t)(p >> 24);
+    dst[1] = (uint8_t)(p >> 16);
+    dst[2] = (uint8_t)(p >> 8);
+    dst[3] = 0xFFu;
+  }
+
+  SDL_Rect rect = { 0, 0, (int)w, (int)h };
+  if (SDL_SetRenderDrawBlendMode(st->ren, SDL_BLENDMODE_NONE) != 0 ||
+      SDL_UpdateTexture(st->tex, NULL, st->upload, (int)(w * 4u)) != 0 ||
+      SDL_RenderCopy(st->ren, st->tex, NULL, &rect) != 0)
+    return -1;
+  st->opaque_rgba = 1;
   return 0;
 }
 
 static int gles2_readback(void *v, uint32_t *px, size_t n)
 {
   struct gles2_state *st = v;
-  if (n < (size_t)st->w * st->h)
+  size_t count = (size_t)st->w * st->h;
+  if (n < count)
     return -1;
   SDL_Rect rect = { 0, 0, (int)st->w, (int)st->h };
   if (SDL_RenderReadPixels(st->ren, &rect, SDL_PIXELFORMAT_RGBA8888, px,
@@ -74,6 +130,10 @@ static int gles2_readback(void *v, uint32_t *px, size_t n)
     smac_log(SMAC_LOG_ERROR, "render/gles2", "SDL_RenderReadPixels: %s",
              SDL_GetError());
     return -1;
+  }
+  if (st->opaque_rgba) {
+    for (size_t i = 0; i < count; i++)
+      px[i] |= 0xFFu;
   }
   return 0;
 }
@@ -89,13 +149,17 @@ static void gles2_destroy(void *v)
   struct gles2_state *st = v;
   if (!st)
     return;
+  if (st->tex)
+    SDL_DestroyTexture(st->tex);
   if (st->ren)
     SDL_DestroyRenderer(st->ren);
+  free(st->upload);
   free(st);
 }
 
 const struct smac_backend_ops smac_gles2_ops = {
-  "gles2", gles2_draw, gles2_readback, gles2_present, gles2_destroy
+  "gles2", gles2_draw, gles2_draw_rgba, gles2_readback, gles2_present,
+  gles2_destroy
 };
 
 void *smac_gles2_create(void *sdl_window, unsigned w, unsigned h, int vsync)

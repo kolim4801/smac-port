@@ -12,6 +12,7 @@
 struct smac_backend_ops {
   const char *name;
   int (*draw)(void *state, const struct smac_scene *s);
+  int (*draw_rgba)(void *state, const uint32_t *px, unsigned w, unsigned h);
   int (*readback)(void *state, uint32_t *px, size_t n);
   int (*present)(void *state);
   void (*destroy)(void *state);
