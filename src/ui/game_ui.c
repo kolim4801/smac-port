@@ -80,8 +80,12 @@ void smac_ui_resize(smac_ui_state *ui, unsigned vw, unsigned vh) {
 int smac_ui_advance_ai_and_handover(smac_ui_state *ui, smac_world *w, smac_seats *seats) {
     if (!ui || !w) return -1;
     for (unsigned i = 0; i < SMAC_SIM_MAX_FACTIONS && w->active_faction < SMAC_SIM_MAX_FACTIONS &&
-         !w->factions[w->active_faction].is_human; ++i)
+         !w->factions[w->active_faction].is_human; ++i) {
+        uint32_t prev_turn = w->turn;
+        (void)smac_world_ai_take_turn(w, NULL);
         if (smac_world_end_turn(w)) break;
+        if (w->turn != prev_turn) (void)smac_world_ai_run_native_turn(w, NULL);
+    }
     unsigned f = w->active_faction;
     if (f >= SMAC_SIM_MAX_FACTIONS || !w->factions[f].is_human) {
         curtain(ui, 0, seats);
@@ -98,6 +102,15 @@ int smac_ui_advance_ai_and_handover(smac_ui_state *ui, smac_world *w, smac_seats
     select_first(ui, w);
     return 0;
 }
+
+int smac_ui_end_turn_and_advance(smac_ui_state *ui, smac_world *w, smac_seats *seats_opt) {
+    if (!ui || !w) return -1;
+    uint32_t prev_turn = w->turn;
+    if (smac_world_end_turn(w) != 0) return -1;
+    if (w->turn != prev_turn) (void)smac_world_ai_run_native_turn(w, NULL);
+    return smac_ui_advance_ai_and_handover(ui, w, seats_opt);
+}
+
 static int open_base(smac_ui_state *ui, uint32_t id) {
     if (!id) return status(ui, "No base");
     ui->screen = SMAC_UI_SCREEN_BASE;
@@ -123,7 +136,7 @@ static int bar_action(smac_ui_state *ui, smac_world *w, smac_seats *seats, unsig
         return open_base(ui, b ? b->id : bid);
     }
     case SMAC_UI_BAR_END_TURN:
-        if (!smac_world_end_turn(w)) smac_ui_advance_ai_and_handover(ui, w, seats);
+        (void)smac_ui_end_turn_and_advance(ui, w, seats);
         break;
     case SMAC_UI_BAR_MENU: ui->screen = SMAC_UI_SCREEN_MENU; ui->menu_cursor = 0; break;
     }

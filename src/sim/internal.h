@@ -103,4 +103,10 @@ void smac_sim_recalc_commerce_group(smac_world *w, uint8_t faction_id);
 void smac_sim_evacuate_base_tile(smac_world *w, size_t base_idx, uint8_t prev_owner);
 void smac_sim_establish_contact(smac_world *w, uint8_t faction_a, uint8_t faction_b);
 
+int32_t smac_sim_ai_faction_power(const smac_world *w, uint8_t faction_id);
+int smac_sim_ai_govern_base_stats(smac_world *w, uint32_t base_id, uint32_t governor_flags,
+                                  smac_ai_turn_stats *stats);
+int smac_sim_ai_automate_unit_stats(smac_world *w, uint32_t unit_id,
+                                    smac_ai_turn_stats *stats);
+
 #endif

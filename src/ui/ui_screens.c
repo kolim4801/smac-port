@@ -322,7 +322,7 @@ int smac_ui_handle_menu_event(smac_ui_state *ui, smac_world *w, smac_seats *seat
         case SMAC_UI_MENU_LOAD: return smac_ui_do_load(ui, w, seats_opt);
         case SMAC_UI_MENU_END_TURN:
             ui->screen = SMAC_UI_SCREEN_MAP;
-            if (smac_world_end_turn(w) == 0) smac_ui_advance_ai_and_handover(ui, w, seats_opt);
+            (void)smac_ui_end_turn_and_advance(ui, w, seats_opt);
             return 1;
         case SMAC_UI_MENU_QUIT: ui->quit_requested = 1; return 1;
         default: return 1;

@@ -500,6 +500,38 @@ int smac_world_probe_action(smac_world *w, uint32_t unit_id,
                             const smac_probe_order *order,
                             smac_probe_result *result_out);
 
+typedef enum smac_governor_flags {
+    SMAC_GOV_NONE     = 0u,
+    SMAC_GOV_EXPLORE  = 1u << 0,
+    SMAC_GOV_DISCOVER = 1u << 1,
+    SMAC_GOV_BUILD    = 1u << 2,
+    SMAC_GOV_CONQUER  = 1u << 3,
+    SMAC_GOV_CITIZENS = 1u << 4,
+    SMAC_GOV_PROD     = 1u << 5,
+    SMAC_GOV_HURRY    = 1u << 6
+} smac_governor_flags;
+
+typedef struct smac_ai_turn_stats {
+    uint32_t bases_founded;
+    uint32_t units_moved;
+    uint32_t combats;
+    uint32_t probe_ops;
+    uint32_t terraforms_started;
+    uint32_t diplo_actions;
+    uint32_t council_votes;
+    uint32_t designs_created;
+    uint32_t prod_changes;
+    uint32_t hurries;
+    uint32_t socio_changes;
+    uint32_t research_picks;
+} smac_ai_turn_stats;
+
+int smac_world_ai_choose_research(smac_world *w, uint8_t faction_id, int32_t *out_tech);
+int smac_world_ai_govern_base(smac_world *w, uint32_t base_id, uint32_t governor_flags);
+int smac_world_ai_automate_unit(smac_world *w, uint32_t unit_id);
+int smac_world_ai_take_turn(smac_world *w, smac_ai_turn_stats *stats_out);
+int smac_world_ai_run_native_turn(smac_world *w, smac_ai_turn_stats *stats_out);
+
 int32_t smac_world_wrap_x(const smac_world *w, int32_t x);
 int smac_world_step(const smac_world *w, int32_t x, int32_t y, smac_dir dir,
                     int32_t *out_x, int32_t *out_y);

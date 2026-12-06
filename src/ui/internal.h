@@ -60,6 +60,7 @@ void smac_ui_center_on(smac_ui_state *ui, const smac_world *w, int32_t tx, int32
 int smac_ui_select_next_unit(smac_ui_state *ui, const smac_world *w);
 int smac_ui_do_save(smac_ui_state *ui, const smac_world *w);
 int smac_ui_do_load(smac_ui_state *ui, smac_world *w, smac_seats *seats_opt);
+int smac_ui_end_turn_and_advance(smac_ui_state *ui, smac_world *w, smac_seats *seats_opt);
 int smac_ui_handle_base_event(smac_ui_state *ui, smac_world *w,
                               const smac_ui_layout *lay, const smac_input_event *ev);
 int smac_ui_handle_menu_event(smac_ui_state *ui, smac_world *w,

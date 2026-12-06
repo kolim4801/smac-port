@@ -216,6 +216,11 @@ target_link_libraries(test_probe PRIVATE smac_sim smac_rules smac_fmt smac_vfs s
 add_test(NAME probe COMMAND test_probe)
 set_tests_properties(probe PROPERTIES TIMEOUT 180)
 
+add_executable(test_ai test_ai.c)
+target_include_directories(test_ai PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(test_ai PRIVATE smac_sim smac_rules smac_fmt smac_vfs smac_core)
+add_test(NAME ai COMMAND test_ai)
+
 # L2-ISO: isometric map + CVR voxel renderer bit-exact across soft and gles2, fog-of-war, and picking.
 add_executable(test_iso_render test_iso_render.c)
 target_include_directories(test_iso_render PRIVATE ${CMAKE_SOURCE_DIR}/src)
