@@ -367,10 +367,7 @@ int smac_sim_add_unit(smac_world *w, uint8_t faction_id, uint16_t proto_id,
     int32_t power = w->rules && p->reactor_id < w->rules->reactor_count
         ? w->rules->reactors[p->reactor_id].power : 1;
     int64_t hp = (int64_t)power * 10;
-    int32_t rate = smac_sim_rule_i32(w->rules, 0, 0, 3);
-    if (rate < 1) rate = 1;
-    int64_t moves = (int64_t)p->speed * rate;
-    if (hp <= 0 || hp > INT16_MAX || moves < 0 || moves > INT16_MAX) return -1;
+    if (hp <= 0 || hp > INT16_MAX) return -1;
     size_t slot = 0;
     while (slot < w->unit_count && w->units[slot].alive) ++slot;
     if (slot == w->unit_count) {
@@ -381,14 +378,21 @@ int smac_sim_add_unit(smac_world *w, uint8_t faction_id, uint16_t proto_id,
         ++w->unit_count;
     }
     uint32_t id = w->next_unit_id++;
-    w->units[slot] = (smac_sim_unit){
+    smac_sim_unit *u = &w->units[slot];
+    *u = (smac_sim_unit){
         .id = id, .alive = 1, .faction_id = faction_id, .proto_id = proto_id,
         .x = (int16_t)smac_world_wrap_x(w, x), .y = (int16_t)y,
-        .hp = (int16_t)hp, .max_hp = (int16_t)hp, .moves_thirds = (int16_t)moves,
-        .max_moves_thirds = (int16_t)moves, .home_base_id = home_base_id
+        .hp = (int16_t)hp, .max_hp = (int16_t)hp, .home_base_id = home_base_id,
+        .transport_id = 0, .air_turns_out = 0
     };
+    if ((p->ability_flags & SMAC_ABIL_HIGH_MORALE) && u->morale < 6) ++u->morale;
+    int32_t mv = smac_sim_unit_max_moves_thirds(w, u);
+    if (mv < 0) mv = 0;
+    if (mv > INT16_MAX) mv = INT16_MAX;
+    u->max_moves_thirds = (int16_t)mv;
+    u->moves_thirds = u->max_moves_thirds;
     t->items |= SMAC_ITEM_UNIT;
-    smac_sim_reveal_around(w, x, y, smac_sim_unit_sight_radius(w, &w->units[slot]), faction_id);
+    smac_sim_reveal_around(w, x, y, smac_sim_unit_sight_radius(w, u), faction_id);
     if (out_id) *out_id = id;
     return 0;
 }

@@ -42,9 +42,63 @@ static int64_t clamp_combat_value(int64_t value, int64_t min, int64_t max)
     return value > max ? max : value;
 }
 
-static void kill_unit(smac_world *w, smac_sim_unit *u)
+static size_t base_index_at(const smac_world *w, int32_t x, int32_t y)
 {
+    uint32_t id;
+    size_t i;
+    if (!smac_world_find_base_at(w, x, y, &id) && !smac_sim_find_base_index(w, id, &i))
+        return i;
+    return w->base_count;
+}
+
+static int friendly_landing_site(const smac_world *w, int32_t x, int32_t y, uint8_t fac)
+{
+    size_t i = base_index_at(w, x, y);
+    if (i < w->base_count) return w->bases[i].faction_id == fac;
+    const smac_sim_tile *t = smac_world_tile_at_const(w, x, y);
+    return t && (t->items & SMAC_ITEM_AIRBASE) && t->owner == (int8_t)fac;
+}
+
+static const smac_chassis *unit_chassis(const smac_world *w, const smac_sim_proto *p)
+{
+    return w->rules && w->rules->chassis && p->chassis_id < w->rules->chassis_count
+        ? &w->rules->chassis[p->chassis_id] : NULL;
+}
+
+static int transport_has_room(const smac_world *w, const smac_sim_unit *transport,
+                              const smac_sim_unit *passenger)
+{
+    return smac_sim_transport_can_carry(w, transport, passenger) &&
+           smac_sim_transport_load_count(w, transport->id) <
+           smac_sim_transport_capacity(w, transport);
+}
+
+static uint32_t transport_at(const smac_world *w, const smac_sim_unit *passenger,
+                             int32_t x, int32_t y)
+{
+    for (size_t i = 0; i < w->unit_count; ++i) {
+        const smac_sim_unit *t = &w->units[i];
+        if (t->x == x && t->y == y && transport_has_room(w, t, passenger)) return t->id;
+    }
+    return 0;
+}
+
+void smac_sim_kill_unit(smac_world *w, smac_sim_unit *u)
+{
+    if (!u->alive) return;
     u->alive = 0;
+    u->transport_id = 0;
+    const smac_sim_tile *tile = smac_world_tile_at_const(w, u->x, u->y);
+    int landing = friendly_landing_site(w, u->x, u->y, u->faction_id);
+    int open_water = tile && !(tile->items & SMAC_ITEM_BASE) &&
+                     tile->altitude_level <= SMAC_MAP_SEA_LEVEL_MAX;
+    for (size_t i = 0; i < w->unit_count; ++i) {
+        smac_sim_unit *p = &w->units[i];
+        if (!p->alive || p->transport_id != u->id) continue;
+        p->transport_id = landing ? 0 : transport_at(w, p, u->x, u->y);
+        if (p->transport_id || landing) p->air_turns_out = 0;
+        else if (open_water) smac_sim_kill_unit(w, p);
+    }
     smac_sim_refresh_unit_tile_flag(w, u->x, u->y);
     int16_t home = u->home_base_id;
     if (home >= 0 && (size_t)home < w->base_count && w->bases[home].alive)
@@ -91,6 +145,10 @@ static void compute_combat_strengths(const smac_world *w, const smac_sim_unit *a
             dfs = dfs * (100 + sb) / 100;
         }
     }
+    if (att->state_flags & SMAC_UNIT_FLAG_DROPPED) {
+        int64_t penalty = clamp_combat_value(smac_sim_rule_i32(w->rules, 28, 0, 50), 0, 100);
+        atk = atk * (100 - penalty) / 100;
+    }
     *out_atk = clamp_combat_value(with_morale(atk, att->morale), 1, 1000000000LL);
     *out_dfs = clamp_combat_value(with_morale(dfs, def->morale), 1, 1000000000LL);
 }
@@ -104,7 +162,8 @@ static size_t strongest_enemy(const smac_world *w, int32_t x, int32_t y, uint8_t
     int best_hp = 0;
     for (size_t i = 0; i < w->unit_count; ++i) {
         const smac_sim_unit *u = &w->units[i];
-        if (!u->alive || u->faction_id == fac || u->x != x || u->y != y) continue;
+        if (!u->alive || u->transport_id || u->faction_id == fac ||
+            u->x != x || u->y != y) continue;
         if (!att) return i;
         int64_t atk, dfs;
         compute_combat_strengths(w, att, u, dst, &atk, &dfs);
@@ -142,9 +201,12 @@ static int has_enemy_adjacent(const smac_world *w, int32_t x, int32_t y, uint8_t
     for (smac_dir dir = SMAC_DIR_N; dir < SMAC_DIR_COUNT; ++dir) {
         int32_t nx, ny;
         if (smac_world_step(w, x, y, dir, &nx, &ny)) continue;
+        const smac_sim_tile *tile = smac_world_tile_at_const(w, nx, ny);
+        if (!tile || tile->altitude_level <= SMAC_MAP_SEA_LEVEL_MAX) continue;
         for (size_t i = 0; i < w->unit_count; ++i) {
             const smac_sim_unit *u = &w->units[i];
-            if (u->alive && u->faction_id != my_fac && u->x == nx && u->y == ny &&
+            if (u->alive && !u->transport_id && u->faction_id != my_fac &&
+                u->x == nx && u->y == ny &&
                 u->proto_id < w->proto_count && w->protos[u->proto_id].triad == 0 &&
                 (w->protos[u->proto_id].offense > 0 ||
                  w->protos[u->proto_id].is_psi_weapon)) return 1;
@@ -172,7 +234,7 @@ static void resolve_combat(smac_world *w, size_t att_idx, size_t def_idx,
         ++rounds;
     }
     smac_sim_unit *loser = att->hp > 0 ? def : att;
-    kill_unit(w, loser);
+    smac_sim_kill_unit(w, loser);
     if (out) *out = (smac_combat_result){
         .happened = 1, .attacker_won = att->hp > 0,
         .attacker_id = att->id, .defender_id = def->id, .rounds = rounds,
@@ -181,7 +243,7 @@ static void resolve_combat(smac_world *w, size_t att_idx, size_t def_idx,
     };
 }
 
-static void set_default_production(const smac_world *w, smac_sim_base *b);
+void smac_sim_set_default_production(const smac_world *w, smac_sim_base *b);
 static void open_supply_pod(smac_world *w, uint8_t fac, int32_t x, int32_t y, uint8_t *out_pod);
 static const smac_sim_tile *worked_tile(const smac_world *w, const smac_sim_base *b,
                                         uint8_t slot);
@@ -210,6 +272,15 @@ static void recalc_base_at(smac_world *w, int32_t x, int32_t y)
         smac_sim_recalc_base(w, bi);
 }
 
+static int land_zoc_applies(const smac_world *w, const smac_sim_proto *p)
+{
+    if (p->triad != 0 || (p->ability_flags & SMAC_ABIL_CLOAKING)) return 0;
+    if (p->offense != 0) return 1;
+    if (p->plan == 11) return 0;
+    return !w->rules || !w->rules->weapons || p->weapon_id >= w->rules->weapon_count ||
+           w->rules->weapons[p->weapon_id].mode != 11;
+}
+
 int smac_world_move_unit(smac_world *w, uint32_t unit_id, smac_dir dir,
                          smac_combat_result *combat_out)
 {
@@ -226,7 +297,7 @@ int smac_world_move_unit(smac_world *w, uint32_t unit_id, smac_dir dir,
     const smac_sim_proto *ap = &w->protos[u->proto_id];
     const smac_sim_tile *src = smac_world_tile_at_const(w, ox, oy);
     smac_sim_tile *dst = smac_world_tile_at(w, nx, ny);
-    if (!src || !dst || !tile_passable_for_triad(w, nx, ny, dst, ap->triad)) return -1;
+    if (!src || !dst) return -1;
 
     uint32_t base_id, unit_at_dst;
     smac_sim_base *base = NULL;
@@ -235,6 +306,16 @@ int smac_world_move_unit(smac_world *w, uint32_t unit_id, smac_dir dir,
     int capture = base && base->faction_id != fac;
     size_t defender = strongest_enemy(w, nx, ny, fac, u);
     int attack = defender != w->unit_count;
+    int open_water = dst->altitude_level <= SMAC_MAP_SEA_LEVEL_MAX &&
+                     !(dst->items & SMAC_ITEM_BASE);
+    int passable = tile_passable_for_triad(w, nx, ny, dst, ap->triad);
+    uint32_t boarding = 0;
+    if (!attack && !capture && !(dst->items & SMAC_ITEM_BASE) && (!passable || open_water))
+        boarding = transport_at(w, u, nx, ny);
+    if (!boarding && !passable) return -1;
+    if (u->transport_id && ap->triad == 0 && (attack || capture) &&
+        (!(ap->ability_flags & SMAC_ABIL_AMPHIBIOUS) || !coords_is_coastal(w, nx, ny)))
+        return -1;
     if (capture && !attack && ap->triad == 2) return -1;
     int32_t rate = smac_sim_rule_i32(w->rules, 0, 0, 3);
     if (rate < 1) rate = 1;
@@ -242,15 +323,22 @@ int smac_world_move_unit(smac_world *w, uint32_t unit_id, smac_dir dir,
     if (attack || capture) {
         if (ap->offense <= 0 && !ap->is_psi_weapon) return -1;
     } else {
-        if (ap->triad == 0 && !(base && base->faction_id == fac) &&
+        if (!u->transport_id && !boarding && land_zoc_applies(w, ap) &&
+            !(src->items & SMAC_ITEM_BASE) && !(dst->items & SMAC_ITEM_BASE) &&
+            src->altitude_level > SMAC_MAP_SEA_LEVEL_MAX && !open_water &&
             has_enemy_adjacent(w, ox, oy, fac) && has_enemy_adjacent(w, nx, ny, fac) &&
             smac_world_find_unit_at(w, nx, ny, fac, &unit_at_dst)) return -1;
         uint32_t tube_end = SMAC_ITEM_MAGTUBE | SMAC_ITEM_BASE;
-        if (ap->triad == 0 && (src->items & tube_end) && (dst->items & tube_end) &&
+        int fungus = ap->triad < 2 && (dst->items & SMAC_ITEM_FUNGUS);
+        int rocky = ap->triad == 0 && dst->rockiness >= 2 && ap->speed < 3 &&
+                    !(ap->ability_flags & SMAC_ABIL_ANTIGRAV);
+        if (boarding) cost = rate;
+        else if (ap->triad == 0 && (src->items & tube_end) && (dst->items & tube_end) &&
             ((src->items | dst->items) & SMAC_ITEM_MAGTUBE)) cost = 0;
         else if (ap->triad == 0 && (src->items & dst->items & SMAC_ITEM_ROAD)) cost = 1;
-        else if ((ap->triad == 0 && dst->rockiness >= 2) ||
-                 (ap->triad < 2 && (dst->items & SMAC_ITEM_FUNGUS))) {
+        else if (fungus && smac_sim_faction_has_project(w, fac, "Xenoempathy Dome")) cost = 1;
+        else if (rocky || (fungus &&
+                 !smac_sim_faction_has_tech(w, fac, (int16_t)smac_sim_rule_tech_idx(w->rules, 50)))) {
             cost = 2LL * rate;
             if (u->moves_thirds < cost) {
                 if (u->moves_thirds < u->max_moves_thirds) return -1;
@@ -261,7 +349,14 @@ int smac_world_move_unit(smac_world *w, uint32_t unit_id, smac_dir dir,
     if (combat_out) *combat_out = (smac_combat_result){0};
     clear_unit_order(u);
     u->state_flags |= SMAC_UNIT_FLAG_MOVED;
-    if (attack) resolve_combat(w, i, defender, nx, ny, combat_out);
+    if (attack) {
+        resolve_combat(w, i, defender, nx, ny, combat_out);
+        const smac_chassis *ch = unit_chassis(w, ap);
+        if (ch && ch->missile) {
+            smac_sim_kill_unit(w, u);
+            if (combat_out) combat_out->attacker_hp_left = 0;
+        }
+    }
     u->moves_thirds -= (int16_t)(cost > u->moves_thirds ? u->moves_thirds : cost);
     if (attack && (!u->alive || (ap->triad == 2 && capture) ||
                    strongest_enemy(w, nx, ny, fac, NULL) != w->unit_count)) {
@@ -271,6 +366,7 @@ int smac_world_move_unit(smac_world *w, uint32_t unit_id, smac_dir dir,
     }
     u->x = (int16_t)nx;
     u->y = (int16_t)ny;
+    u->transport_id = boarding;
     if (capture) {
         uint8_t old_fac = base->faction_id;
         base->faction_id = fac;
@@ -315,21 +411,39 @@ int smac_world_move_unit(smac_world *w, uint32_t unit_id, smac_dir dir,
                 w->units[j].home_base_id = -1;
         }
         if (!smac_sim_base_can_build(w, base, base->prod_is_facility, base->prod_id))
-            set_default_production(w, base);
+            smac_sim_set_default_production(w, base);
         smac_sim_auto_assign_workers(w, bi);
         smac_sim_recalc_faction_bases(w, fac);
         smac_sim_recalc_faction_bases(w, old_fac);
         smac_sim_reveal_around(w, nx, ny, 2, fac);
         if (combat_out) combat_out->base_captured = 1;
     }
+    int landing = friendly_landing_site(w, nx, ny, fac);
+    if (ap->triad == 2 && (landing || boarding)) u->air_turns_out = 0;
+    if (smac_sim_transport_capacity(w, u)) {
+        for (size_t j = 0; j < w->unit_count; ++j) {
+            smac_sim_unit *p = &w->units[j];
+            if (!p->alive || p->transport_id != u->id) continue;
+            p->x = u->x;
+            p->y = u->y;
+            p->state_flags |= SMAC_UNIT_FLAG_MOVED;
+            if (landing && p->proto_id < w->proto_count && w->protos[p->proto_id].triad == 2)
+                p->air_turns_out = 0;
+        }
+    }
     smac_sim_refresh_unit_tile_flag(w, ox, oy);
     smac_sim_refresh_unit_tile_flag(w, nx, ny);
     smac_sim_reveal_around(w, nx, ny, smac_sim_unit_sight_radius(w, u), fac);
     wake_sentries_around(w, nx, ny, fac);
-    if (dst->items & SMAC_ITEM_MONOLITH) {
+    if (!boarding && (dst->items & SMAC_ITEM_MONOLITH)) {
         u->hp = u->max_hp;
         if (!(u->state_flags & SMAC_UNIT_FLAG_MONOLITH) && u->morale < 6) {
             ++u->morale;
+            if (u->morale == 6 && ap->speed > 0) {
+                int32_t max_mv = smac_sim_unit_max_moves_thirds(w, u);
+                if (max_mv < 0) max_mv = 0;
+                u->max_moves_thirds = (int16_t)(max_mv > INT16_MAX ? INT16_MAX : max_mv);
+            }
             u->state_flags |= SMAC_UNIT_FLAG_MONOLITH;
         }
     }
@@ -343,7 +457,7 @@ int smac_world_move_unit(smac_world *w, uint32_t unit_id, smac_dir dir,
     return 0;
 }
 
-static void set_default_production(const smac_world *w, smac_sim_base *b)
+void smac_sim_set_default_production(const smac_world *w, smac_sim_base *b)
 {
     b->prod_is_facility = 0;
     if (smac_sim_base_can_build(w, b, 0, 2)) {
@@ -417,7 +531,8 @@ int smac_world_found_base(smac_world *w, uint32_t unit_id, const char *name_opt,
     const smac_sim_tile *t = smac_world_tile_at_const(w, u->x, u->y);
     if (!t) return -1;
     int is_sea = t->altitude_level <= SMAC_MAP_SEA_LEVEL_MAX;
-    if (u->moves_thirds <= 0 || p->plan != 8 || p->triad > 1 || is_sea != p->triad)
+    if (u->transport_id || u->moves_thirds <= 0 || p->plan != 8 ||
+        p->triad > 1 || is_sea != p->triad)
         return -1;
     if (strongest_enemy(w, u->x, u->y, fac, NULL) != w->unit_count) return -1;
     for (size_t j = 0; j < w->base_count; ++j) {
@@ -435,10 +550,10 @@ int smac_world_found_base(smac_world *w, uint32_t unit_id, const char *name_opt,
     uint32_t id;
     if (smac_sim_add_base(w, fac, u->x, u->y, name_opt, 1, &id)) return -1;
     smac_sim_cancel_illegal_terraforms(w, u->x, u->y);
-    kill_unit(w, &w->units[i]);
+    smac_sim_kill_unit(w, &w->units[i]);
     ++f->bases_founded;
     smac_sim_base *b = &w->bases[w->base_count - 1];
-    set_default_production(w, b);
+    smac_sim_set_default_production(w, b);
     if (out_base_id) *out_base_id = id;
     return 0;
 }
@@ -485,7 +600,7 @@ static void grant_faction_tech(smac_world *w, uint8_t fac, int32_t t)
         }
         if (recalc) smac_sim_recalc_base(w, i);
         if (!smac_sim_base_can_build(w, b, b->prod_is_facility, b->prod_id))
-            set_default_production(w, b);
+            smac_sim_set_default_production(w, b);
     }
 }
 
@@ -519,13 +634,17 @@ static void base_set_facility(smac_sim_base *b, uint16_t id)
 int smac_sim_base_can_build(const smac_world *w, const smac_sim_base *b,
                             uint8_t is_facility, uint16_t item_id)
 {
-    if (!w || !b) return 0;
+    if (!w || !b || b->faction_id >= SMAC_SIM_MAX_FACTIONS) return 0;
     uint16_t id = item_id;
     /* SMAC/SMAX allows land and air units at any base (e.g. ocean Scout Patrol garrisons). Only sea units require a coastal or ocean base. */
-    if (!is_facility)
-        return id < w->proto_count && w->protos[id].active &&
-               faction_has_tech(w, b->faction_id, w->protos[id].preq_tech) &&
-               (w->protos[id].triad != 1 || base_is_coastal(w, b));
+    if (!is_facility) {
+        if (id >= w->proto_count) return 0;
+        const smac_sim_proto *p = &w->protos[id];
+        return p->active && (id < 64 || id / 64 == b->faction_id) &&
+               !(p->obsolete_mask & (1u << b->faction_id)) &&
+               faction_has_tech(w, b->faction_id, p->preq_tech) &&
+               (p->triad != 1 || base_is_coastal(w, b));
+    }
     if (!w->rules || !w->rules->facilities || id >= 128 ||
         id >= w->rules->facility_count) return 0;
     if (smac_sim_base_has_facility(b, id) ||
@@ -643,6 +762,151 @@ static int32_t sat_add_i32(int32_t a, int32_t b)
     if (sum < INT32_MIN) return INT32_MIN;
     if (sum > INT32_MAX) return INT32_MAX;
     return (int32_t)sum;
+}
+
+static int active_unit_index(const smac_world *w, uint32_t id, size_t *i)
+{
+    if (smac_sim_find_unit_index(w, id, i)) return -1;
+    const smac_sim_unit *u = &w->units[*i];
+    return u->faction_id > 0 && u->faction_id < SMAC_SIM_MAX_FACTIONS &&
+           u->faction_id == w->active_faction && u->proto_id < w->proto_count ? 0 : -1;
+}
+
+int smac_world_board_transport(smac_world *w, uint32_t unit_id, uint32_t transport_id)
+{
+    size_t i, ti;
+    if (active_unit_index(w, unit_id, &i) || active_unit_index(w, transport_id, &ti))
+        return -1;
+    smac_sim_unit *u = &w->units[i];
+    const smac_sim_unit *t = &w->units[ti];
+    if (u->x != t->x || u->y != t->y || u->transport_id == transport_id ||
+        u->moves_thirds <= 0 || !transport_has_room(w, t, u)) return -1;
+    u->transport_id = transport_id;
+    u->air_turns_out = 0;
+    u->state_flags |= SMAC_UNIT_FLAG_MOVED;
+    clear_unit_order(u);
+    recalc_base_at(w, u->x, u->y);
+    return 0;
+}
+
+int smac_world_unload_transport(smac_world *w, uint32_t transport_id)
+{
+    size_t i;
+    if (active_unit_index(w, transport_id, &i)) return -1;
+    const smac_sim_unit *t = &w->units[i];
+    const smac_sim_tile *tile = smac_world_tile_at_const(w, t->x, t->y);
+    if (!tile || !smac_sim_transport_capacity(w, t)) return -1;
+    int landing = friendly_landing_site(w, t->x, t->y, t->faction_id);
+    if (!landing && (tile->altitude_level <= SMAC_MAP_SEA_LEVEL_MAX ||
+        strongest_enemy(w, t->x, t->y, t->faction_id, NULL) != w->unit_count))
+        return -1;
+    int unloaded = 0;
+    for (size_t j = 0; j < w->unit_count; ++j) {
+        smac_sim_unit *p = &w->units[j];
+        if (!p->alive || p->transport_id != transport_id) continue;
+        p->transport_id = 0;
+        if (landing) p->air_turns_out = 0;
+        p->state_flags |= SMAC_UNIT_FLAG_MOVED;
+        clear_unit_order(p);
+        unloaded = 1;
+    }
+    if (!unloaded) return -1;
+    recalc_base_at(w, t->x, t->y);
+    return 0;
+}
+
+int smac_world_set_home_base(smac_world *w, uint32_t unit_id)
+{
+    size_t i;
+    if (active_unit_index(w, unit_id, &i)) return -1;
+    smac_sim_unit *u = &w->units[i];
+    size_t bi = base_index_at(w, u->x, u->y);
+    if (bi >= w->base_count || bi > INT16_MAX || w->bases[bi].faction_id != u->faction_id)
+        return -1;
+    int16_t old_home = u->home_base_id;
+    u->home_base_id = (int16_t)bi;
+    if (old_home >= 0 && (size_t)old_home < w->base_count && (size_t)old_home != bi &&
+        w->bases[old_home].alive) smac_sim_recalc_base(w, (size_t)old_home);
+    smac_sim_recalc_base(w, bi);
+    return 0;
+}
+
+int smac_world_disband_unit(smac_world *w, uint32_t unit_id)
+{
+    size_t i;
+    if (active_unit_index(w, unit_id, &i)) return -1;
+    smac_sim_unit *u = &w->units[i];
+    smac_sim_kill_unit(w, u);
+    return 0;
+}
+
+int smac_world_can_airdrop(const smac_world *w, uint32_t unit_id, int32_t dst_x, int32_t dst_y)
+{
+    size_t i;
+    if (active_unit_index(w, unit_id, &i)) return 0;
+    const smac_sim_unit *u = &w->units[i];
+    const smac_sim_proto *p = &w->protos[u->proto_id];
+    uint8_t fac = u->faction_id;
+    dst_x = smac_world_wrap_x(w, dst_x);
+    const smac_sim_tile *dst = smac_world_tile_at_const(w, dst_x, dst_y);
+    if (!dst || dst_x > INT16_MAX || dst_y > INT16_MAX ||
+        dst->altitude_level <= SMAC_MAP_SEA_LEVEL_MAX ||
+        (dst_x == u->x && dst_y == u->y) || p->triad != 0 ||
+        !(p->ability_flags & SMAC_ABIL_DROP_PODS) || u->transport_id ||
+        (u->state_flags & (SMAC_UNIT_FLAG_MOVED | SMAC_UNIT_FLAG_DROPPED)) ||
+        u->moves_thirds <= 0 || u->moves_thirds != u->max_moves_thirds ||
+        !friendly_landing_site(w, u->x, u->y, fac)) return 0;
+    size_t bi = base_index_at(w, dst_x, dst_y);
+    if (bi < w->base_count && w->bases[bi].faction_id != fac) return 0;
+    if (bi == w->base_count && p->offense == 0 && land_zoc_applies(w, p) &&
+        has_enemy_adjacent(w, dst_x, dst_y, fac)) return 0;
+    int32_t range = smac_sim_rule_i32(w->rules, 4, 0, 8);
+    if (smac_sim_distance(w, u->x, u->y, dst_x, dst_y) > range &&
+        !smac_sim_faction_has_tech(w, fac, (int16_t)smac_sim_rule_tech_idx(w->rules, 56)) &&
+        !smac_sim_faction_has_project(w, fac, "Space Elevator")) return 0;
+    for (size_t j = 0; j < w->unit_count; ++j) {
+        const smac_sim_unit *e = &w->units[j];
+        if (!e->alive || e->faction_id == fac) continue;
+        if (e->x == dst_x && e->y == dst_y) return 0;
+        if (e->transport_id || e->proto_id >= w->proto_count ||
+            w->protos[e->proto_id].triad != 2 ||
+            !(w->protos[e->proto_id].ability_flags & SMAC_ABIL_AIR_SUPERIORITY) ||
+            smac_sim_distance(w, e->x, e->y, dst_x, dst_y) > 2) continue;
+        size_t enemy_base = base_index_at(w, e->x, e->y);
+        if (enemy_base < w->base_count && w->bases[enemy_base].faction_id == e->faction_id)
+            return 0;
+    }
+    return 1;
+}
+
+int smac_world_airdrop_unit(smac_world *w, uint32_t unit_id, int32_t dst_x, int32_t dst_y)
+{
+    size_t i;
+    if (!smac_world_can_airdrop(w, unit_id, dst_x, dst_y) ||
+        smac_sim_find_unit_index(w, unit_id, &i)) return -1;
+    smac_sim_unit *u = &w->units[i];
+    int32_t ox = u->x, oy = u->y;
+    dst_x = smac_world_wrap_x(w, dst_x);
+    const smac_sim_tile *dst = smac_world_tile_at_const(w, dst_x, dst_y);
+    u->x = (int16_t)dst_x;
+    u->y = (int16_t)dst_y;
+    u->state_flags |= SMAC_UNIT_FLAG_MOVED | SMAC_UNIT_FLAG_DROPPED;
+    clear_unit_order(u);
+    if (!friendly_landing_site(w, dst_x, dst_y, u->faction_id)) {
+        uint8_t reactor = w->protos[u->proto_id].reactor_id;
+        int high_power = w->rules && w->rules->reactors && reactor < w->rules->reactor_count &&
+                         w->rules->reactors[reactor].power >= 4;
+        int enemy_land = dst->owner > 0 && dst->owner != (int8_t)u->faction_id;
+        int32_t damage = (int32_t)u->max_hp * (high_power || enemy_land ? 26 : 20) / 100;
+        u->hp = (int16_t)(u->hp > damage ? u->hp - damage : 1);
+    }
+    smac_sim_refresh_unit_tile_flag(w, ox, oy);
+    smac_sim_refresh_unit_tile_flag(w, dst_x, dst_y);
+    smac_sim_reveal_around(w, dst_x, dst_y, smac_sim_unit_sight_radius(w, u), u->faction_id);
+    wake_sentries_around(w, dst_x, dst_y, u->faction_id);
+    recalc_base_at(w, ox, oy);
+    recalc_base_at(w, dst_x, dst_y);
+    return 0;
 }
 
 static int16_t nearest_friendly_base(const smac_world *w, uint8_t fac, int32_t x, int32_t y)
@@ -769,7 +1033,7 @@ static void handle_mineral_deficit(smac_world *w, size_t base_idx, uint8_t fac,
         if (!u->alive || u->home_base_id != (int16_t)base_idx || u->faction_id != fac ||
             !smac_sim_unit_needs_support(w, u))
             continue;
-        kill_unit(w, u);
+        smac_sim_kill_unit(w, u);
         --supported;
         *minerals += 1;
     }
@@ -786,22 +1050,74 @@ static int32_t base_effective_growth(const smac_world *w, uint8_t fac, const sma
 
 static void heal_stationary_units(smac_world *w, uint8_t fac)
 {
+    int nano = smac_sim_faction_has_project(w, fac, "Nano Factory");
     for (size_t i = 0; i < w->unit_count; ++i) {
         smac_sim_unit *u = &w->units[i];
-        if (!u->alive || u->faction_id != fac || u->moves_thirds != u->max_moves_thirds ||
-            (u->state_flags & SMAC_UNIT_FLAG_MOVED) || u->hp >= u->max_hp ||
-            u->order >= SMAC_ORDER_TERRAFORM_BASE) continue;
-        const smac_sim_tile *tile = smac_world_tile_at_const(w, u->x, u->y);
-        uint32_t bid;
-        size_t bi;
-        int friendly_base = !smac_world_find_base_at(w, u->x, u->y, &bid) &&
-                            !smac_sim_find_base_index(w, bid, &bi) &&
-                            w->bases[bi].faction_id == fac;
-        int fast_heal = friendly_base ||
-                        (tile && (tile->items & (SMAC_ITEM_AIRBASE | SMAC_ITEM_MONOLITH)));
-        int32_t heal = u->max_hp / (fast_heal ? 5 : 10);
+        if (!u->alive || u->faction_id != fac || u->hp >= u->max_hp) continue;
+        if (u->transport_id != 0) {
+            size_t ti;
+            if (smac_sim_find_unit_index(w, u->transport_id, &ti)) continue;
+            const smac_sim_unit *t = &w->units[ti];
+            if (!t->alive || t->proto_id >= w->proto_count ||
+                !(w->protos[t->proto_id].ability_flags & SMAC_ABIL_REPAIR_BAY)) continue;
+        } else if (u->moves_thirds != u->max_moves_thirds ||
+                   (u->state_flags & SMAC_UNIT_FLAG_MOVED) ||
+                   u->order >= SMAC_ORDER_TERRAFORM_BASE) continue;
+        if (nano) {
+            u->hp = u->max_hp;
+            continue;
+        }
+        int32_t divisor = 5;
+        if (u->transport_id == 0) {
+            const smac_sim_tile *tile = smac_world_tile_at_const(w, u->x, u->y);
+            size_t bi = base_index_at(w, u->x, u->y);
+            int friendly_base = bi < w->base_count && w->bases[bi].faction_id == fac;
+            int fast_heal = friendly_base ||
+                            (tile && (tile->items & (SMAC_ITEM_AIRBASE | SMAC_ITEM_MONOLITH)));
+            if (!fast_heal && u->proto_id < w->proto_count && w->protos[u->proto_id].triad == 2)
+                continue;
+            divisor = fast_heal ? 5 : 10;
+        }
+        int32_t heal = u->max_hp / divisor;
         int32_t hp = (int32_t)u->hp + (heal > 0 ? heal : 1);
         u->hp = hp < u->max_hp ? (int16_t)hp : u->max_hp;
+    }
+}
+
+static void update_air_units(smac_world *w, uint8_t fac)
+{
+    for (size_t i = w->unit_count; i > 0; --i) {
+        smac_sim_unit *u = &w->units[i - 1];
+        if (!u->alive || u->faction_id != fac || u->proto_id >= w->proto_count) continue;
+        const smac_sim_proto *p = &w->protos[u->proto_id];
+        if (p->triad != 2) continue;
+        if (friendly_landing_site(w, u->x, u->y, fac) || u->transport_id != 0) {
+            u->air_turns_out = 0;
+            continue;
+        }
+        const smac_chassis *ch = unit_chassis(w, p);
+        if (ch && ch->missile) {
+            smac_sim_kill_unit(w, u);
+            continue;
+        }
+        int32_t max_range = smac_sim_air_max_range(w, u);
+        if (max_range == 0) {
+            u->air_turns_out = 0;
+            continue;
+        }
+        if (ch && ch->range == 1) {
+            if (u->air_turns_out + 1 < max_range) {
+                ++u->air_turns_out;
+            } else {
+                int32_t dmg = ((int32_t)u->max_hp * 30 + 50) / 100;
+                if (dmg < 1) dmg = 1;
+                if (u->hp <= dmg) smac_sim_kill_unit(w, u);
+                else u->hp -= (int16_t)dmg;
+            }
+        } else {
+            if (u->air_turns_out < UINT8_MAX) ++u->air_turns_out;
+            if (u->air_turns_out >= (uint8_t)max_range) smac_sim_kill_unit(w, u);
+        }
     }
 }
 
@@ -884,10 +1200,11 @@ int smac_world_end_turn(smac_world *w)
             int64_t minerals = (int64_t)b->minerals_stored + (int64_t)turn_min;
             handle_mineral_deficit(w, i, fac, &minerals);
             if (!smac_sim_base_can_build(w, b, b->prod_is_facility, b->prod_id))
-                set_default_production(w, b);
+                smac_sim_set_default_production(w, b);
             uint16_t id = b->prod_id;
             if (smac_sim_base_can_build(w, b, b->prod_is_facility, id)) {
-                int32_t raw = b->prod_is_facility ? w->rules->facilities[id].cost : w->protos[id].cost;
+                int32_t raw = b->prod_is_facility ? w->rules->facilities[id].cost :
+                              smac_sim_base_unit_raw_cost(w, b, id);
                 int64_t cost = (int64_t)(raw < 1 ? 1 : raw) * mult;
                 if (minerals >= cost) {
                     if (b->prod_is_facility) {
@@ -905,10 +1222,10 @@ int smac_world_end_turn(smac_world *w)
                                 smac_sim_base *other = &w->bases[j];
                                 if (j == i || !other->alive || !other->prod_is_facility ||
                                     other->prod_id != id) continue;
-                                set_default_production(w, other);
+                                smac_sim_set_default_production(w, other);
                             }
                         }
-                        set_default_production(w, b);
+                        smac_sim_set_default_production(w, b);
                         minerals -= cost;
                         if (id == 0 || is_project)
                             smac_sim_recalc_faction_bases(w, fac);
@@ -916,8 +1233,25 @@ int smac_world_end_turn(smac_world *w)
                             smac_sim_recalc_base(w, i);
                     } else {
                         int is_colony = w->protos[id].plan == 8;
+                        int is_proto = (id >= 64 && smac_sim_proto_needs_prototyping(w, fac, id));
+                        uint32_t uid;
                         if ((!is_colony || b->pop_size >= 2) &&
-                            !smac_sim_add_unit(w, fac, id, b->x, b->y, (int16_t)i, NULL)) {
+                            !smac_sim_add_unit(w, fac, id, b->x, b->y, (int16_t)i, &uid)) {
+                            smac_sim_mark_proto_tried(w, fac, id);
+                            size_t ui;
+                            if (!smac_sim_find_unit_index(w, uid, &ui)) {
+                                smac_sim_unit *nu = &w->units[ui];
+                                if (is_proto && nu->morale < 6) {
+                                    ++nu->morale;
+                                    if (nu->morale == 6 && w->protos[id].speed > 0) {
+                                        int32_t max_mv = smac_sim_unit_max_moves_thirds(w, nu);
+                                        if (max_mv < 0) max_mv = 0;
+                                        nu->max_moves_thirds =
+                                            (int16_t)(max_mv > INT16_MAX ? INT16_MAX : max_mv);
+                                        nu->moves_thirds = nu->max_moves_thirds;
+                                    }
+                                }
+                            }
                             b = &w->bases[i];
                             minerals -= cost;
                             if (is_colony) {
@@ -966,6 +1300,7 @@ int smac_world_end_turn(smac_world *w)
         }
     }
     heal_stationary_units(w, fac);
+    update_air_units(w, fac);
     uint8_t next = fac;
     do {
         next = next % (SMAC_SIM_MAX_FACTIONS - 1) + 1;
@@ -976,9 +1311,14 @@ int smac_world_end_turn(smac_world *w)
         if (w->turn < UINT32_MAX) ++w->turn;
         if (w->year < UINT32_MAX) ++w->year;
         for (size_t i = 0; i < w->unit_count; ++i) {
-            if (!w->units[i].alive) continue;
-            w->units[i].moves_thirds = w->units[i].max_moves_thirds;
-            w->units[i].state_flags &= (uint8_t)~SMAC_UNIT_FLAG_MOVED;
+            smac_sim_unit *u = &w->units[i];
+            if (!u->alive) continue;
+            if (u->proto_id < w->proto_count && w->protos[u->proto_id].speed > 0) {
+                int32_t max_mv = smac_sim_unit_max_moves_thirds(w, u);
+                u->max_moves_thirds = (int16_t)(max_mv > INT16_MAX ? INT16_MAX : max_mv);
+            }
+            u->moves_thirds = u->max_moves_thirds;
+            u->state_flags &= (uint8_t)~(SMAC_UNIT_FLAG_MOVED | SMAC_UNIT_FLAG_DROPPED);
         }
     }
     smac_sim_sync_active_seat(w);

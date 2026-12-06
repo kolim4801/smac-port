@@ -95,8 +95,8 @@ static int fungus_allows_order(const smac_world *w, const smac_sim_unit *u,
     if (slot == 11)
         return !(t->items & (SMAC_ITEM_FUNGUS | SMAC_ITEM_MONOLITH | SMAC_ITEM_BOREHOLE));
     if (!(t->items & SMAC_ITEM_FUNGUS) || slot == 16 || slot == 17) return 1;
-    return (slot == 5 && !sea && faction_has_rule_tech(w, u->faction_id, 50)) ||
-           faction_has_rule_tech(w, u->faction_id, 48);
+    return (slot == 5 && !sea && faction_has_rule_tech(w, u->faction_id, 51)) ||
+           faction_has_rule_tech(w, u->faction_id, 49);
 }
 
 static int slot_is_legal(const smac_world *w, const smac_sim_unit *u,
@@ -153,7 +153,7 @@ static int slot_is_legal(const smac_world *w, const smac_sim_unit *u,
 
 int smac_sim_terraform_tile_legal(const smac_world *w, const smac_sim_unit *u, uint8_t terrain_idx)
 {
-    if (!w || !u || !u->alive || u->faction_id == 0 || u->faction_id >= SMAC_SIM_MAX_FACTIONS ||
+    if (!w || !u || !u->alive || u->transport_id || u->faction_id == 0 || u->faction_id >= SMAC_SIM_MAX_FACTIONS ||
         !w->protos || u->proto_id >= w->proto_count || terrain_idx >= 19 ||
         !w->rules || !w->rules->terrain || terrain_idx >= w->rules->terrain_count)
         return 0;
@@ -251,7 +251,7 @@ static int32_t elevation_cost(const smac_world *w, const smac_sim_unit *u, uint8
 
 static int can_start_terraform(const smac_world *w, const smac_sim_unit *u, uint8_t terrain_idx)
 {
-    return u->faction_id == w->active_faction && u->moves_thirds > 0 &&
+    return !u->transport_id && u->faction_id == w->active_faction && u->moves_thirds > 0 &&
            smac_sim_terraform_tile_legal(w, u, terrain_idx) &&
            w->factions[u->faction_id].energy_credits >= elevation_cost(w, u, terrain_idx);
 }

@@ -382,20 +382,26 @@ void smac_sim_recalc_base(smac_world *w, size_t base_idx)
 
     int32_t police = smac_world_faction_social(w, b->faction_id, SMAC_SOCIO_POLICE);
     int32_t police_cap = police <= -2 ? 0 : police <= 0 ? 1 : police == 1 ? 2 : 3;
-    int32_t garrison = 0;
+    int32_t normal_police = 0, nonlethal_police = 0;
     int32_t supported = 0;
     for (size_t i = 0; i < w->unit_count; ++i) {
         const smac_sim_unit *u = &w->units[i];
         if (!u->alive) continue;
         if (u->home_base_id == (int16_t)base_idx && smac_sim_unit_needs_support(w, u))
             ++supported;
-        if (garrison < police_cap && u->faction_id == b->faction_id &&
-            u->x == b->x && u->y == b->y && u->proto_id < w->proto_count &&
-            w->protos[u->proto_id].triad == 0 &&
-            (w->protos[u->proto_id].offense > 0 || w->protos[u->proto_id].is_psi_weapon))
-            ++garrison;
+        if (u->transport_id || u->faction_id != b->faction_id ||
+            u->x != b->x || u->y != b->y || u->proto_id >= w->proto_count) continue;
+        const smac_sim_proto *p = &w->protos[u->proto_id];
+        if (p->triad == 0 && (p->offense > 0 || p->is_psi_weapon)) {
+            if (p->ability_flags & SMAC_ABIL_NON_LETHAL) ++nonlethal_police;
+            else ++normal_police;
+        }
     }
-    base_drones -= garrison * (police >= 3 ? 2 : 1);
+    int32_t use_nl = nonlethal_police < police_cap ? nonlethal_police : police_cap;
+    int32_t rem = police_cap - use_nl;
+    int32_t use_norm = normal_police < rem ? normal_police : rem;
+    int32_t police_power = use_nl * 2 + use_norm;
+    base_drones -= police_power * (police >= 3 ? 2 : 1);
     if (base_drones < 0) base_drones = 0;
 
     int mood_override = 22 < facility_count && smac_sim_base_has_facility(b, 22);
@@ -556,6 +562,7 @@ uint64_t smac_world_hash(const smac_world *w)
         MIX(f->tech_count); WIDE(f->tech_mask[0]); WIDE(f->tech_mask[1]); MIX(f->research_target);
         for (size_t j = 0; j < SMAC_RULES_SOCIO_CATEGORIES; ++j) MIX(f->socio[j]);
         MIX(f->alloc_econ); MIX(f->alloc_psych); MIX(f->alloc_labs); MIX(f->difficulty);
+        MIX(f->tried_chassis_mask); WIDE(f->tried_weapon_mask); MIX(f->tried_armor_mask);
     }
     WIDE(w->proto_count);
     for (size_t i = 0; i < w->proto_count; ++i) {
@@ -565,6 +572,7 @@ uint64_t smac_world_hash(const smac_world *w)
         MIX(p->reactor_id); MIX(p->triad); MIX(p->speed); MIX(p->carry_capacity); MIX(p->cost);
         MIX(p->plan); MIX(p->is_psi_weapon); MIX(p->is_psi_armor); MIX(p->offense);
         MIX(p->defense); MIX(p->preq_tech); MIX(p->ability_flags); TEXT(p->name);
+        MIX(p->flags); MIX(p->obsolete_mask);
     }
     WIDE(w->unit_count);
     for (size_t i = 0; i < w->unit_count; ++i) {
@@ -573,6 +581,7 @@ uint64_t smac_world_hash(const smac_world *w)
         MIX(u->state_flags); MIX(u->terraform_turns);
         MIX(u->proto_id); MIX(u->x); MIX(u->y); MIX(u->hp); MIX(u->max_hp);
         MIX(u->moves_thirds); MIX(u->max_moves_thirds); MIX(u->home_base_id);
+        MIX(u->transport_id); MIX(u->air_turns_out);
     }
     WIDE(w->base_count);
     for (size_t i = 0; i < w->base_count; ++i) {

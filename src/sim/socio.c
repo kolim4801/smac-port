@@ -239,7 +239,8 @@ static int hurry_quote(const smac_world *w, const smac_sim_base *b,
         raw_cost = facility->cost;
         if (facility->is_project) rate = 4;
     } else {
-        raw_cost = w->protos[b->prod_id].cost;
+        raw_cost = smac_sim_base_unit_raw_cost(w, b, b->prod_id);
+        if (raw_cost < 1) raw_cost = 1;
     }
     if (raw_cost <= 0) return -1;
     *total = (int64_t)raw_cost * smac_sim_prod_row_mult(w, b->faction_id);

@@ -122,7 +122,7 @@ family, screen or command batch per dispatch; run boundary and interaction probe
 | L3-03 | P-13: one facility/project effect class and its data records | Every record maps to tested semantic implementation (Slice 12 landed) |
 | L3-04 | P-14/15: research and social-model families | All prerequisites/effects handled; UI and sim use same queries (Slice 12 landed) |
 | L3-05 | P-16: one terraforming family and automation command | Completion timing, costs and resulting terrain validated (Slice 13 landed) |
-| L3-06 | P-25/26: one component/movement/order family | Workshop legality, route and transport probes pass (Slice 13 landed) |
+| L3-06 | P-25/26: one component/movement/order family | Workshop legality, route and transport probes pass (Slice 13–14 landed) |
 | L3-07 | P-27/28: one conventional/psi/native combat family | Deterministic resolution and reference observation matrix passes |
 | L3-08 | P-18–20: one diplomacy/probe/council family | Relationships, trades/votes, consequences and delayed human responses persist |
 | L3-09 | P-24: one AI decision family | Deterministic trace, original behavioral acceptance; no unofficial AI adoption |

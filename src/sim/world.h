@@ -20,7 +20,7 @@ enum {
     SMAC_SIM_BASE_RADIUS_TILES = 21,
     SMAC_SIM_NAME_BYTES = 32,
     SMAC_SIM_NATIVE_MAGIC_LEN = 8,
-    SMAC_SIM_NATIVE_VERSION = 3,
+    SMAC_SIM_NATIVE_VERSION = 4,
     SMAC_SIM_MAX_NATIVE_BYTES = 16 * 1024 * 1024
 };
 
@@ -55,6 +55,38 @@ enum {
 #define SMAC_BASE_FLAG_HURRIED    0x04u
 #define SMAC_UNIT_FLAG_MOVED      0x01u
 #define SMAC_UNIT_FLAG_MONOLITH   0x02u
+#define SMAC_UNIT_FLAG_DROPPED     0x04u
+#define SMAC_PROTO_FLAG_PROTOTYPED 0x01u
+
+#define SMAC_ABIL_SUPER_FORMER      (UINT32_C(1) << 0)
+#define SMAC_ABIL_DEEP_RADAR        (UINT32_C(1) << 1)
+#define SMAC_ABIL_CLOAKING          (UINT32_C(1) << 2)
+#define SMAC_ABIL_AMPHIBIOUS        (UINT32_C(1) << 3)
+#define SMAC_ABIL_DROP_PODS         (UINT32_C(1) << 4)
+#define SMAC_ABIL_AIR_SUPERIORITY   (UINT32_C(1) << 5)
+#define SMAC_ABIL_SUBMARINE         (UINT32_C(1) << 6)
+#define SMAC_ABIL_CARRIER_DECK      (UINT32_C(1) << 7)
+#define SMAC_ABIL_AAA               (UINT32_C(1) << 8)
+#define SMAC_ABIL_COMM_JAMMER       (UINT32_C(1) << 9)
+#define SMAC_ABIL_ANTIGRAV          (UINT32_C(1) << 10)
+#define SMAC_ABIL_EMPATH            (UINT32_C(1) << 11)
+#define SMAC_ABIL_POLYMORPHIC       (UINT32_C(1) << 12)
+#define SMAC_ABIL_FUNGICIDE_TANKS   (UINT32_C(1) << 13)
+#define SMAC_ABIL_HIGH_MORALE       (UINT32_C(1) << 14)
+#define SMAC_ABIL_HEAVY_ARTILLERY   (UINT32_C(1) << 15)
+#define SMAC_ABIL_CLEAN_REACTOR     (UINT32_C(1) << 16)
+#define SMAC_ABIL_BLINK             (UINT32_C(1) << 17)
+#define SMAC_ABIL_TRANCE            (UINT32_C(1) << 18)
+#define SMAC_ABIL_HEAVY_TRANSPORT   (UINT32_C(1) << 19)
+#define SMAC_ABIL_NERVE_GAS         (UINT32_C(1) << 20)
+#define SMAC_ABIL_REPAIR_BAY        (UINT32_C(1) << 21)
+#define SMAC_ABIL_NON_LETHAL        (UINT32_C(1) << 22)
+#define SMAC_ABIL_SLOW_UNIT         (UINT32_C(1) << 23)
+#define SMAC_ABIL_SOPORIFIC         (UINT32_C(1) << 24)
+#define SMAC_ABIL_DISSOCIATIVE      (UINT32_C(1) << 25)
+#define SMAC_ABIL_MARINE            (UINT32_C(1) << 26)
+#define SMAC_ABIL_FUEL_NANOCELLS    (UINT32_C(1) << 27)
+#define SMAC_ABIL_ALGORITHMIC       (UINT32_C(1) << 28)
 
 typedef enum smac_dir {
     SMAC_DIR_N = 0,
@@ -136,6 +168,9 @@ typedef struct smac_sim_faction {
     uint8_t alloc_psych;
     uint8_t alloc_labs;
     uint8_t difficulty;
+    uint32_t tried_chassis_mask;
+    uint64_t tried_weapon_mask;
+    uint32_t tried_armor_mask;
 } smac_sim_faction;
 
 typedef struct smac_sim_proto {
@@ -156,7 +191,18 @@ typedef struct smac_sim_proto {
     int16_t preq_tech;
     uint32_t ability_flags;
     char name[33];
+    uint8_t flags;
+    uint8_t obsolete_mask;
 } smac_sim_proto;
+
+typedef struct smac_proto_spec {
+    uint8_t chassis_id;
+    uint8_t weapon_id;
+    uint8_t armor_id;
+    uint8_t reactor_id;
+    uint32_t ability_flags;
+    char name[33];
+} smac_proto_spec;
 
 typedef struct smac_sim_unit {
     uint32_t id;
@@ -174,6 +220,8 @@ typedef struct smac_sim_unit {
     int16_t moves_thirds;
     int16_t max_moves_thirds;
     int16_t home_base_id;
+    uint32_t transport_id;
+    uint8_t air_turns_out;
 } smac_sim_unit;
 
 typedef struct smac_sim_base {
@@ -255,6 +303,23 @@ typedef struct smac_world {
  * outputs when no match is found.
  */
 uint64_t smac_rules_fingerprint(const smac_rules *rules);
+int smac_world_proto_legal(const smac_world *w, uint8_t faction_id, const smac_proto_spec *spec);
+int32_t smac_world_proto_cost(const smac_world *w, const smac_proto_spec *spec);
+int32_t smac_world_proto_build_cost(const smac_world *w, uint32_t base_id, uint16_t proto_id);
+int smac_world_design_proto(smac_world *w, uint8_t faction_id, const smac_proto_spec *spec,
+                            uint16_t *out_proto_id);
+int smac_world_set_proto_obsolete(smac_world *w, uint8_t faction_id, uint16_t proto_id, int obsolete);
+int smac_world_retire_proto(smac_world *w, uint8_t faction_id, uint16_t proto_id);
+int32_t smac_world_upgrade_cost(const smac_world *w, uint32_t unit_id, uint16_t target_proto_id);
+int smac_world_upgrade_unit(smac_world *w, uint32_t unit_id, uint16_t target_proto_id);
+int smac_world_upgrade_proto(smac_world *w, uint8_t faction_id, uint16_t old_proto_id,
+                             uint16_t target_proto_id);
+int smac_world_board_transport(smac_world *w, uint32_t unit_id, uint32_t transport_id);
+int smac_world_unload_transport(smac_world *w, uint32_t transport_id);
+int smac_world_set_home_base(smac_world *w, uint32_t unit_id);
+int smac_world_disband_unit(smac_world *w, uint32_t unit_id);
+int smac_world_can_airdrop(const smac_world *w, uint32_t unit_id, int32_t dst_x, int32_t dst_y);
+int smac_world_airdrop_unit(smac_world *w, uint32_t unit_id, int32_t dst_x, int32_t dst_y);
 void smac_world_free(smac_world *w);
 /*
  * The destination *w MUST be zero-initialized ({0}) or hold a previously

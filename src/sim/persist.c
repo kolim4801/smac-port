@@ -7,7 +7,8 @@
 
 enum {
     HEADER_BYTES = 105, CHECKSUM_BYTES = 8,
-    FACTION_BYTES = 47 + SMAC_RULES_MAX_ID + 2 * SMAC_RULES_MAX_NAME
+    FACTION_BYTES = 63 + SMAC_RULES_MAX_ID + 2 * SMAC_RULES_MAX_NAME,
+    PROTO_BYTES = 56, UNIT_BYTES = 32
 };
 static const uint8_t magic[SMAC_SIM_NATIVE_MAGIC_LEN] = "SMACSIM";
 
@@ -94,6 +95,7 @@ static void records(codec *c, smac_world *w)
         U(8, f->tech_mask[0]); U(8, f->tech_mask[1]); S(4, f->research_target);
         for (size_t j = 0; j < SMAC_RULES_SOCIO_CATEGORIES; ++j) U(1, f->socio[j]);
         U(1, f->alloc_econ); U(1, f->alloc_psych); U(1, f->alloc_labs); U(1, f->difficulty);
+        U(4, f->tried_chassis_mask); U(8, f->tried_weapon_mask); U(4, f->tried_armor_mask);
     }
     for (size_t i = 0; i < w->proto_count; ++i) {
         smac_sim_proto *p = &w->protos[i];
@@ -103,6 +105,7 @@ static void records(codec *c, smac_world *w)
         S(2, p->offense); S(2, p->defense); S(2, p->preq_tech);
         U(4, p->ability_flags);
         string_field(c, p->name, sizeof(p->name), 32);
+        U(1, p->flags); U(1, p->obsolete_mask);
     }
     for (size_t i = 0; i < w->unit_count; ++i) {
         smac_sim_unit *u = &w->units[i];
@@ -111,6 +114,7 @@ static void records(codec *c, smac_world *w)
         U(2, u->proto_id); S(2, u->x); S(2, u->y); S(2, u->hp); S(2, u->max_hp);
         S(2, u->moves_thirds); S(2, u->max_moves_thirds); S(2, u->home_base_id);
         U(1, u->state_flags);
+        U(4, u->transport_id); U(1, u->air_turns_out);
     }
     for (size_t i = 0; i < w->base_count; ++i) {
         smac_sim_base *b = &w->bases[i];
@@ -136,8 +140,8 @@ static size_t native_size(const smac_world *w)
         w->proto_count > SMAC_SIM_MAX_PROTOS || w->unit_count > SMAC_SIM_MAX_UNITS ||
         w->base_count > SMAC_SIM_MAX_BASES) return 0;
     uint64_t size = HEADER_BYTES + CHECKSUM_BYTES + SMAC_SIM_MAX_FACTIONS * FACTION_BYTES
-        + w->landmark_count * 40u + w->tile_count * UINT64_C(13) + w->proto_count * 54u
-        + w->unit_count * 27u + w->base_count * (78u + SMAC_SIM_MAX_BASE_SPECS + SMAC_SIM_NAME_BYTES);
+        + w->landmark_count * 40u + w->tile_count * UINT64_C(13) + w->proto_count * PROTO_BYTES
+        + w->unit_count * UNIT_BYTES + w->base_count * (78u + SMAC_SIM_MAX_BASE_SPECS + SMAC_SIM_NAME_BYTES);
     return size <= SMAC_SIM_MAX_NATIVE_BYTES && size <= SIZE_MAX ? (size_t)size : 0;
 }
 
@@ -259,6 +263,7 @@ static int valid_records(const smac_world *w)
 
     for (size_t i = 0; i < w->proto_count; ++i) {
         const smac_sim_proto *p = &w->protos[i];
+        if (p->flags & ~SMAC_PROTO_FLAG_PROTOTYPED) return 0;
         if (p->active &&
             (p->triad > 2 || p->is_psi_weapon > 1 || p->is_psi_armor > 1 ||
              (p->is_psi_weapon && p->offense != 0) ||
@@ -286,13 +291,29 @@ static int valid_records(const smac_world *w)
             u->hp <= 0 || u->max_hp <= 0 || u->hp > u->max_hp ||
             u->moves_thirds < 0 || u->max_moves_thirds < 0 ||
             u->moves_thirds > u->max_moves_thirds ||
-            (u->state_flags & ~(SMAC_UNIT_FLAG_MOVED | SMAC_UNIT_FLAG_MONOLITH)) != 0u ||
+            (u->state_flags & ~(SMAC_UNIT_FLAG_MOVED | SMAC_UNIT_FLAG_MONOLITH |
+                                SMAC_UNIT_FLAG_DROPPED)) != 0u ||
             u->morale > 6 ||
             !w->protos[u->proto_id].active || u->home_base_id < -1 ||
             (u->home_base_id >= 0 &&
              ((size_t)u->home_base_id >= w->base_count ||
               !w->bases[u->home_base_id].alive ||
               w->bases[u->home_base_id].faction_id != u->faction_id))) goto invalid;
+        if (u->transport_id) {
+            size_t ti;
+            if (smac_sim_find_unit_index(w, u->transport_id, &ti)) goto invalid;
+            const smac_sim_unit *trans = &w->units[ti];
+            if (trans->x != u->x || trans->y != u->y ||
+                !smac_sim_transport_can_carry(w, trans, u) ||
+                smac_sim_transport_load_count(w, trans->id) >
+                    smac_sim_transport_capacity(w, trans)) goto invalid;
+        }
+        if (u->air_turns_out) {
+            const smac_sim_proto *p = &w->protos[u->proto_id];
+            int32_t max_range = smac_sim_air_max_range(w, u);
+            if (p->triad != 2 || max_range <= 0 ||
+                u->air_turns_out >= (uint8_t)max_range) goto invalid;
+        }
         if (u->order < SMAC_ORDER_TERRAFORM_BASE) {
             if ((u->order != SMAC_ORDER_NONE && u->order != SMAC_ORDER_HOLD &&
                  u->order != SMAC_ORDER_SENTRY) || u->terraform_turns != 0) goto invalid;

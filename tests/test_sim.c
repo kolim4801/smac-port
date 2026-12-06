@@ -12,6 +12,11 @@
     fprintf(stderr, "%s:%d: %s\n", __func__, __LINE__, #e); exit(EXIT_FAILURE); \
 } } while (0)
 #define COUNT(a) (sizeof(a) / sizeof((a)[0]))
+enum {
+    HEADER_BYTES = 105, TILE_BYTES = 13, TILE_ITEMS = 9, CHECKSUM_BYTES = 8,
+    FACTION_BYTES = 63 + SMAC_RULES_MAX_ID + 2 * SMAC_RULES_MAX_NAME,
+    PROTO_BYTES = 56, UNIT_BYTES = 32, UNIT_ORDER = 7, UNIT_STATE_FLAGS = 26
+};
 #define REJECT(w, e) do { \
     unsigned char snapshot[sizeof(w)]; \
     memcpy(snapshot, &(w), sizeof(w)); \
@@ -592,19 +597,18 @@ static void test_l3_socio_economy_and_hurry(void)
     models[1].deltas[SMAC_SOCIO_POLICE] = 2;
     CHECK(!smac_world_set_alloc(&w, 1, 20, 50, 30));
     uint8_t *data = round_trip(&w, &copy, &len);
-    const uint8_t v3_header[] = {'S', 'M', 'A', 'C', 'S', 'I', 'M', 0, 3, 0, 0, 0};
-    CHECK(len >= sizeof(v3_header) && !memcmp(data, v3_header, sizeof(v3_header)));
+    const uint8_t v4_header[] = {'S', 'M', 'A', 'C', 'S', 'I', 'M', 0, 4, 0, 0, 0};
+    CHECK(SMAC_SIM_NATIVE_VERSION == 4);
+    CHECK(len >= sizeof(v4_header) && !memcmp(data, v4_header, sizeof(v4_header)));
     uint8_t *resaved = NULL;
     size_t resaved_len;
     CHECK(!smac_world_save_native(&copy, &resaved, &resaved_len));
     CHECK(len == resaved_len && !memcmp(data, resaved, len));
     free(resaved);
 
-    /* v2 puts allocation in the last four bytes of each faction record.
-       The specialist count starts the final base's v2 fields. */
-    const size_t faction_bytes = 47 + SMAC_RULES_MAX_ID + 2 * SMAC_RULES_MAX_NAME;
-    const size_t alloc_econ = 105 + 13 * w.tile_count + 2 * faction_bytes - 4;
-    const size_t specialist_count = len - (8 + 1 + SMAC_SIM_MAX_BASE_SPECS + 3 + 8);
+    /* Allocation and difficulty precede the 16 bytes of tried component masks. */
+    const size_t alloc_econ = HEADER_BYTES + TILE_BYTES * w.tile_count + 2 * FACTION_BYTES - 20;
+    const size_t specialist_count = len - (CHECKSUM_BYTES + 1 + SMAC_SIM_MAX_BASE_SPECS + 3 + 8);
     CHECK(alloc_econ < len && data[alloc_econ] == f->alloc_econ);
     CHECK(specialist_count < len && data[specialist_count] == b->specialist_count);
     data[alloc_econ] = 21;
@@ -836,6 +840,52 @@ static void check_round_trip(const smac_world *w)
     smac_world_free(&copy);
 }
 
+static void check_owner_basic_proto_costs(const smac_rules *r)
+{
+    smac_world w = {0};
+    CHECK(!smac_sim_populate_protos_from_rules(&w, r));
+    size_t basic_count = 0;
+    for (size_t i = 0; i < r->unit_count; ++i) {
+        const smac_sim_proto *p = &w.protos[i];
+        if (!p->active) continue;
+        const int32_t cost = smac_sim_calc_proto_cost(r, p->chassis_id, p->weapon_id,
+                                                      p->armor_id, p->reactor_id,
+                                                      p->ability_flags);
+        CHECK(cost > 0 && cost == p->cost);
+        if (p->triad == 0 && p->speed == 1 && p->offense == 1 && p->defense == 1 &&
+            p->ability_flags == 0) {
+            CHECK(cost == 1);
+            ++basic_count;
+        }
+    }
+    CHECK(basic_count > 0);
+    smac_world_free(&w);
+}
+
+static void check_owner_concept24_costs(const smac_rules *r)
+{
+    size_t foot = r->chassis_count, fast = foot;
+    size_t weapon = r->weapon_count, light = r->defense_count, heavy = light;
+    for (size_t i = 0; i < r->chassis_count; ++i) {
+        const smac_chassis *ch = &r->chassis[i];
+        if (ch->triad != 0 || ch->missile) continue;
+        if (ch->speed == 1 && ch->cost == 1) foot = i;
+        if (ch->speed == 2 && ch->cost == 2) fast = i;
+    }
+    for (size_t i = 0; i < r->weapon_count; ++i)
+        if (r->weapons[i].offense == 4 && r->weapons[i].cost == 4) weapon = i;
+    for (size_t i = 0; i < r->defense_count; ++i) {
+        if (r->defenses[i].defense == 1 && r->defenses[i].cost == 1) light = i;
+        if (r->defenses[i].defense == 3 && r->defenses[i].cost == 3) heavy = i;
+    }
+    CHECK(foot < r->chassis_count && fast < r->chassis_count && weapon < r->weapon_count);
+    CHECK(light < r->defense_count && heavy < r->defense_count);
+    CHECK(r->reactor_count > 0 && r->reactors[0].power == 1);
+    CHECK(smac_sim_calc_proto_cost(r, (uint8_t)fast, (uint8_t)weapon, (uint8_t)heavy, 0, 0) == 7);
+    CHECK(smac_sim_calc_proto_cost(r, (uint8_t)fast, (uint8_t)weapon, (uint8_t)light, 0, 0) == 3);
+    CHECK(smac_sim_calc_proto_cost(r, (uint8_t)foot, (uint8_t)weapon, (uint8_t)heavy, 0, 0) == 4);
+}
+
 static void test_owner_real_world(void)
 {
     const char *owner = getenv("SMAC_OWNER_DIR"), *fixture = getenv("SMAC_FIXTURE_DIR");
@@ -849,6 +899,10 @@ static void test_owner_real_world(void)
     uint8_t *data;
     size_t len;
     CHECK(!smac_rules_load(vfs, path_for_hash(vfs, UINT64_C(0xe1161c9015027a4d)), &base));
+    CHECK(!smac_rules_load(vfs, path_for_hash(vfs, UINT64_C(0x1685918632c7e40f)), &expansion));
+    check_owner_basic_proto_costs(&base);
+    check_owner_basic_proto_costs(&expansion);
+    check_owner_concept24_costs(&base);
     CHECK(!smac_vfs_read_file(vfs, path_for_hash(vfs, UINT64_C(0xbe37d52f6712c58c)),
                               SMAC_MAP_MAX_FILE_BYTES, &data, &len));
     CHECK(!smac_map_decode(data, len, &map));
@@ -891,7 +945,6 @@ static void test_owner_real_world(void)
         CHECK((smac_world_tile_at_const(&w, 27, 5)->items & SMAC_ITEM_NUTRIENT_RES) != 0);
         CHECK((smac_world_tile_at_const(&w, 25, 5)->items & SMAC_ITEM_ENERGY_RES) == 0);
 
-        CHECK(!smac_rules_load(vfs, path_for_hash(vfs, UINT64_C(0x1685918632c7e40f)), &expansion));
         CHECK(!smac_vfs_read_file(fixtures, path_for_hash(fixtures, UINT64_C(0x9fbd887fe1cb8e20)),
                                   SMAC_SAV_MAX_FILE_BYTES, &data, &len));
         CHECK(!smac_sav_decode(data, len, SMAC_SAV_VARIANT_SMAX, &sav));
@@ -965,7 +1018,7 @@ static void test_l3_former_work_rates(smac_world *w, smac_terrain_order terrain[
     uint8_t *data = NULL;
     size_t len;
     CHECK(!smac_world_save_native(w, &data, &len));
-    data[len - 8 - 27 + 7] = SMAC_ORDER_TERRAFORM_BASE + 19;
+    data[len - CHECKSUM_BYTES - UNIT_BYTES + UNIT_ORDER] = SMAC_ORDER_TERRAFORM_BASE + 19;
     rewrite_native_checksum(data, len);
     smac_world copy = {0};
     CHECK(smac_world_load_native(data, len, w->rules, &copy) != 0);
@@ -1214,13 +1267,12 @@ static void test_captured_sensor_visibility(void)
     CHECK(smac_world_tile_in_sight(&w, 4, 0, 1));
 }
 
-static void test_l3_orders_pods_ecology_and_v3(void)
+static void test_l3_orders_pods_ecology_and_v4(void)
 {
     test_imported_sensor_visibility();
     test_captured_sensor_visibility();
 
-    enum { ROAD_SLOT = 5, HEADER_BYTES = 105, TILE_BYTES = 13, TILE_ITEMS = 9,
-           UNIT_BYTES = 27, UNIT_ORDER = 7, UNIT_STATE_FLAGS = 26, CHECKSUM_BYTES = 8 };
+    enum { ROAD_SLOT = 5 };
     smac_terrain_order terrain[ROAD_SLOT + 1] = {
         [ROAD_SLOT] = {.preq_idx = SMAC_PREQ_NONE, .turns = 6}
     };
@@ -1379,6 +1431,9 @@ static void test_l3_orders_pods_ecology_and_v3(void)
     CHECK(!smac_world_save_native(&w, &data, &len));
     /* With no base records, the unit records end immediately before the checksum. */
     const size_t order = len - CHECKSUM_BYTES - w.unit_count * UNIT_BYTES + UNIT_ORDER;
+    CHECK(order == HEADER_BYTES + 40 * w.landmark_count + TILE_BYTES * w.tile_count +
+                   SMAC_SIM_MAX_FACTIONS * FACTION_BYTES + PROTO_BYTES * w.proto_count +
+                   UNIT_ORDER);
     CHECK(data[order] == SMAC_ORDER_TERRAFORM_BASE + ROAD_SLOT && data[order + 1] > 0);
     CHECK(!smac_world_load_native(data, len, &rules, &copy));
 #ifndef REJECT
@@ -1398,7 +1453,7 @@ static void test_l3_orders_pods_ecology_and_v3(void)
     data[order] = SMAC_ORDER_TERRAFORM_BASE + ROAD_SLOT;
     const size_t flags = len - CHECKSUM_BYTES - w.unit_count * UNIT_BYTES + UNIT_STATE_FLAGS;
     const uint8_t saved_flags = data[flags];
-    data[flags] = 0x04u;
+    data[flags] = 0x08u;
     rewrite_native_checksum(data, len);
     REJECT(copy, smac_world_load_native(data, len, &rules, &copy));
     data[flags] = saved_flags;
@@ -1465,6 +1520,860 @@ static void test_l3_orders_pods_ecology_and_v3(void)
     CHECK(units[1].proto_id == 1 && units[1].x == 2 && units[1].y == 0);
 }
 
+static void test_l3_workshop_prototypes_and_upgrades(void)
+{
+    enum { GRAFT, FRAME, GUN, ARMOR, RADAR, TECH_COUNT };
+    enum { JET = 4, GRAV };
+    enum { STANDARD_JET = 4, NANO_JET, GRAVSHIP };
+    static smac_tech techs[TECH_COUNT] = {
+        [GRAFT] = {.name = "Neural Grafting", .id = "Neural"},
+        [FRAME] = {.id = "Frame"}, [GUN] = {.id = "Gun"},
+        [ARMOR] = {.id = "Armor"}, [RADAR] = {.id = "Radar"}
+    };
+    static smac_rule_row workshop_rows[53] = {
+        [0] = {1, {1}, {3}}, [14] = {1, {1}, {50}},
+        [52] = {.col_count = 1, .raw = {"Neural"}}
+    };
+    static smac_chassis frames[] = {
+        {.name = "Foot", .speed = 1, .cost = 1, .preq_idx = SMAC_PREQ_NONE},
+        {.name = "Wheel", .speed = 2, .cost = 3, .preq_idx = FRAME},
+        {.name = "Hull", .speed = 2, .triad = 1, .cargo = 1, .preq_idx = SMAC_PREQ_NONE},
+        {.name = "Missile", .speed = 4, .triad = 2, .missile = 1,
+         .preq_idx = SMAC_PREQ_NONE},
+        [JET] = {.speed = 2, .triad = 2, .range = 2, .preq_idx = SMAC_PREQ_NONE},
+        [GRAV] = {.speed = 2, .triad = 2, .range = 0, .preq_idx = SMAC_PREQ_NONE}
+    };
+    static smac_weapon modules[] = {
+        {.name = "Tool", .mode = 9, .cost = 1, .preq_idx = SMAC_PREQ_NONE},
+        {.name = "Kinetic", .offense = 1, .cost = 1, .preq_idx = SMAC_PREQ_NONE},
+        {.name = "Cannon", .offense = 4, .cost = 4, .preq_idx = GUN},
+        {.name = "Laser", .offense = 6, .cost = 6, .preq_idx = GUN},
+        {.name = "Payload", .offense = 99, .cost = 8, .preq_idx = SMAC_PREQ_NONE},
+        {.name = "Transport", .mode = 7, .cost = 2, .preq_idx = SMAC_PREQ_NONE},
+        {.name = "Mental", .offense = -1, .cost = 1, .preq_idx = SMAC_PREQ_NONE}
+    };
+    static smac_defense armor[] = {
+        {.name = "Bare", .cost = 1, .preq_idx = SMAC_PREQ_NONE},
+        {.name = "Shell", .defense = 1, .cost = 1, .preq_idx = SMAC_PREQ_NONE},
+        {.name = "Plate", .defense = 2, .cost = 2, .preq_idx = ARMOR},
+        {.name = "Mesh", .defense = 4, .cost = 4, .preq_idx = ARMOR},
+        {.name = "Ward", .defense = -1, .cost = 1, .preq_idx = SMAC_PREQ_NONE}
+    };
+    static smac_reactor power[] = {
+        {.power = 1, .preq_idx = SMAC_PREQ_NONE}, {.power = 2, .preq_idx = SMAC_PREQ_NONE}
+    };
+    static smac_ability abilities[23] = {
+        [1] = {.name = "Deep Radar", .preq_idx = RADAR, .flags = 0x009},
+        [2] = {.name = "Cloaking", .preq_idx = SMAC_PREQ_NONE, .flags = 0x009},
+        [16] = {.name = "Clean Reactor", .preq_idx = SMAC_PREQ_NONE, .flags = 0x009},
+        [22] = {.name = "Non-Lethal", .preq_idx = SMAC_PREQ_NONE, .flags = 0x009}
+    };
+    static smac_facility projects[] = {
+        {.name = "Skunkworks", .preq_idx = SMAC_PREQ_NONE},
+        {.name = "Nano Factory", .preq_idx = SMAC_PREQ_NONE, .is_project = 1}
+    };
+    smac_faction workshop_factions[COUNT(factions)];
+    memcpy(workshop_factions, factions, sizeof workshop_factions);
+    smac_rules r = rules;
+    r.rules = workshop_rows; r.rule_count = COUNT(workshop_rows);
+    r.techs = techs; r.tech_count = COUNT(techs);
+    r.chassis = frames; r.chassis_count = COUNT(frames);
+    r.weapons = modules; r.weapon_count = COUNT(modules);
+    r.defenses = armor; r.defense_count = COUNT(armor);
+    r.reactors = power; r.reactor_count = COUNT(power);
+    r.abilities = abilities; r.ability_count = COUNT(abilities);
+    r.facilities = projects; r.facility_count = COUNT(projects);
+    r.factions = workshop_factions;
+
+    smac_map_tile tiles[60];
+    smac_map map = synthetic_map(tiles);
+    smac_world w = {0};
+    CHECK(!smac_world_init_from_map(&w, &r, &map, seed, 0x02));
+    w.active_faction = 1;
+    smac_sim_faction *f = &w.factions[1];
+    smac_proto_spec spec = {.chassis_id = 1, .weapon_id = 2, .armor_id = 2,
+                            .ability_flags = SMAC_ABIL_DEEP_RADAR, .name = "Cannon Rover"};
+    const uint64_t component_techs = (UINT64_C(1) << FRAME) | (UINT64_C(1) << GUN) |
+                                     (UINT64_C(1) << ARMOR) | (UINT64_C(1) << RADAR);
+    for (unsigned i = FRAME; i < TECH_COUNT; ++i) {
+        f->tech_mask[0] = component_techs & ~(UINT64_C(1) << i);
+        CHECK(!smac_world_proto_legal(&w, 1, &spec));
+    }
+    f->tech_mask[0] = component_techs;
+    CHECK(smac_world_proto_legal(&w, 1, &spec));
+    spec.ability_flags |= SMAC_ABIL_CLOAKING;
+    CHECK(!smac_world_proto_legal(&w, 1, &spec));
+    f->tech_mask[0] |= UINT64_C(1) << GRAFT;
+    f->tech_count = TECH_COUNT;
+    CHECK(smac_world_proto_legal(&w, 1, &spec));
+
+    smac_proto_spec bad = spec;
+    bad.chassis_id = 2;
+    CHECK(!smac_world_proto_legal(&w, 1, &bad));
+    bad = (smac_proto_spec){.weapon_id = 5};
+    CHECK(!smac_world_proto_legal(&w, 1, &bad));
+    bad = (smac_proto_spec){.weapon_id = 0, .ability_flags = SMAC_ABIL_DEEP_RADAR};
+    CHECK(!smac_world_proto_legal(&w, 1, &bad));
+    bad = (smac_proto_spec){.chassis_id = 3, .weapon_id = 4};
+    CHECK(smac_world_proto_legal(&w, 1, &bad));
+    bad.armor_id = 1;
+    CHECK(!smac_world_proto_legal(&w, 1, &bad));
+    bad.armor_id = 0;
+    bad.ability_flags = SMAC_ABIL_DEEP_RADAR;
+    CHECK(!smac_world_proto_legal(&w, 1, &bad));
+    bad.ability_flags = 0;
+    bad.weapon_id = 2;
+    CHECK(!smac_world_proto_legal(&w, 1, &bad));
+    bad.chassis_id = 0;
+    bad.weapon_id = 4;
+    CHECK(!smac_world_proto_legal(&w, 1, &bad));
+
+    uint16_t old, duplicate, reuse, target, sea, role, carrier, smaller;
+    CHECK(!smac_world_design_proto(&w, 1, &spec, &old) && old >= 64);
+    strcpy(spec.name, "Renamed Rover");
+    CHECK(!smac_world_design_proto(&w, 1, &spec, &duplicate) && duplicate == old);
+    CHECK(!strcmp(w.protos[old].name, spec.name));
+    spec.name[0] = '\0';
+    CHECK(!smac_world_design_proto(&w, 1, &spec, &duplicate) && duplicate == old);
+    CHECK(!strcmp(w.protos[old].name, "Renamed Rover"));
+
+    w.bases = calloc(2, sizeof *w.bases);
+    CHECK(w.bases);
+    w.base_count = 1;
+    w.base_cap = 2;
+    w.next_base_id = 3;
+    smac_sim_base *base = &w.bases[0];
+    *base = (smac_sim_base){.id = 1, .alive = 1, .faction_id = 1, .pop_size = 1,
+                            .worked_mask = 1, .prod_id = 2};
+    smac_world_tile_at(&w, 0, 0)->items |= SMAC_ITEM_BASE;
+    size_t normal_idx = w.unit_count;
+    base->minerals_stored = smac_world_proto_build_cost(&w, 1, 2);
+    CHECK(base->minerals_stored > 0 && !smac_world_end_turn(&w));
+    CHECK(w.unit_count == normal_idx + 1 && w.units[normal_idx].proto_id == 2);
+    uint8_t normal_morale = w.units[normal_idx].morale;
+
+    w.active_faction = 1;
+    CHECK(!smac_world_set_base_prod(&w, 1, 0, old));
+    int32_t rows_cost = w.protos[old].cost;
+    int32_t row_minerals = smac_world_proto_build_cost(&w, 1, 2) / w.protos[2].cost;
+    int32_t normal_cost = rows_cost * row_minerals;
+    int32_t prototype_cost = (rows_cost + (rows_cost + 1) / 2) * row_minerals;
+    CHECK(row_minerals > 0 && prototype_cost > normal_cost);
+    CHECK(smac_world_proto_build_cost(&w, 1, old) == prototype_cost);
+    base->facilities_mask[0] = UINT64_C(1);
+    CHECK(smac_world_proto_build_cost(&w, 1, old) == normal_cost);
+    base->facilities_mask[0] = 0;
+    base->minerals_stored = normal_cost;
+    size_t rover_idx = w.unit_count;
+    CHECK(!smac_world_end_turn(&w));
+    CHECK(w.unit_count == rover_idx && !(w.protos[old].flags & SMAC_PROTO_FLAG_PROTOTYPED));
+    w.active_faction = 1;
+    base->minerals_stored = prototype_cost;
+    CHECK(!smac_world_end_turn(&w));
+    CHECK(w.unit_count == rover_idx + 1 && w.units[rover_idx].proto_id == old);
+    CHECK(w.units[rover_idx].morale == (normal_morale < 6 ? normal_morale + 1 : 6));
+    CHECK(w.protos[old].flags & SMAC_PROTO_FLAG_PROTOTYPED);
+    CHECK((f->tried_chassis_mask & (UINT32_C(1) << 1)) &&
+          (f->tried_weapon_mask & (UINT64_C(1) << 2)) &&
+          (f->tried_armor_mask & (UINT32_C(1) << 2)));
+
+    w.active_faction = 1;
+    spec.ability_flags = 0;
+    CHECK(!smac_world_design_proto(&w, 1, &spec, &reuse) && reuse != old);
+    CHECK(smac_world_proto_build_cost(&w, 1, reuse) == w.protos[reuse].cost * row_minerals);
+    CHECK(!smac_world_set_proto_obsolete(&w, 1, old, 1));
+    CHECK(!smac_sim_base_can_build(&w, base, 0, old));
+    CHECK(!smac_world_set_proto_obsolete(&w, 1, old, 0));
+    CHECK(smac_sim_base_can_build(&w, base, 0, old));
+    CHECK(smac_world_retire_proto(&w, 1, old) != 0);
+    CHECK(w.protos[3].active && smac_world_retire_proto(&w, 1, 3) != 0);
+
+    spec = (smac_proto_spec){.weapon_id = 3, .armor_id = 3, .reactor_id = 1};
+    CHECK(!smac_world_design_proto(&w, 1, &spec, &target));
+    smac_sim_unit *rover = &w.units[rover_idx];
+    CHECK(smac_world_upgrade_cost(&w, rover->id, target) < 0);
+    w.bases[1] = (smac_sim_base){.id = 2, .alive = 1, .faction_id = 1, .x = 4,
+                                 .pop_size = 1, .worked_mask = 1};
+    w.base_count = 2;
+    smac_world_tile_at(&w, 4, 0)->items |= SMAC_ITEM_BASE;
+    CHECK(smac_world_proto_build_cost(&w, 1, target) > w.protos[target].cost * row_minerals);
+    CHECK(smac_world_proto_build_cost(&w, 2, target) > w.protos[target].cost * row_minerals);
+    strcpy(workshop_factions[0].mods[0].kind, "FREEPROTO");
+    workshop_factions[0].mod_count = 1;
+    CHECK(smac_world_proto_build_cost(&w, 1, target) == w.protos[target].cost * row_minerals);
+    CHECK(smac_world_proto_build_cost(&w, 2, target) == w.protos[target].cost * row_minerals);
+    CHECK(!smac_sim_proto_needs_prototyping(&w, 1, target));
+    spec.chassis_id = 2;
+    CHECK(!smac_world_design_proto(&w, 1, &spec, &sea));
+    spec = (smac_proto_spec){.weapon_id = 0};
+    CHECK(!smac_world_design_proto(&w, 1, &spec, &role));
+    spec = (smac_proto_spec){.chassis_id = 2, .weapon_id = 5, .reactor_id = 1};
+    CHECK(!smac_world_design_proto(&w, 1, &spec, &carrier));
+    spec.reactor_id = 0;
+    CHECK(!smac_world_design_proto(&w, 1, &spec, &smaller));
+    workshop_factions[0].mod_count = 0;
+    smac_sim_mark_proto_tried(&w, 1, target);
+    CHECK(smac_world_upgrade_cost(&w, rover->id, sea) < 0);
+    CHECK(smac_world_upgrade_cost(&w, rover->id, role) < 0);
+
+    int32_t full = (2 + 2 + w.protos[target].cost) * 10;
+    CHECK(full == 70 && smac_world_upgrade_cost(&w, rover->id, target) == full);
+    uint64_t saved_techs = f->tech_mask[0];
+    int16_t saved_preq = w.protos[2].preq_tech;
+    w.protos[2].preq_tech = GUN;
+    CHECK(smac_world_upgrade_cost(&w, rover->id, 2) > 0);
+    f->tech_mask[0] &= ~(UINT64_C(1) << GUN);
+    CHECK(smac_world_upgrade_cost(&w, rover->id, target) == -1);
+    CHECK(smac_world_upgrade_cost(&w, rover->id, 2) == -1);
+    f->tech_mask[0] = saved_techs;
+    w.protos[2].preq_tech = saved_preq;
+
+    f->energy_credits = full;
+    w.active_faction = 2;
+    CHECK(smac_world_upgrade_cost(&w, rover->id, target) == full);
+    REJECT(w, smac_world_set_proto_obsolete(&w, 1, old, 1));
+    REJECT(w, smac_world_retire_proto(&w, 1, reuse));
+    REJECT(w, smac_world_upgrade_unit(&w, rover->id, target));
+    REJECT(w, smac_world_upgrade_proto(&w, 1, old, target));
+    w.active_faction = 1;
+
+    f->energy_credits = full - 1;
+    REJECT(w, smac_world_upgrade_unit(&w, rover->id, target));
+    f->energy_credits = full;
+    place(&w, rover_idx, 2, 0);
+    REJECT(w, smac_world_upgrade_unit(&w, rover->id, target));
+    place(&w, rover_idx, 0, 0);
+    rover->hp = 3;
+    rover->moves_thirds = rover->max_moves_thirds - 2;
+    rover->state_flags = 0;
+    smac_sim_unit before_upgrade = *rover;
+    CHECK(!smac_world_upgrade_unit(&w, rover->id, target));
+    CHECK(!f->energy_credits && rover->proto_id == target && rover->max_hp == 20 && rover->hp == 6);
+    CHECK(rover->max_moves_thirds == before_upgrade.max_moves_thirds - 3 &&
+          rover->moves_thirds == rover->max_moves_thirds - 2 &&
+          (rover->state_flags & SMAC_UNIT_FLAG_MOVED));
+
+    base->facilities_mask[0] = UINT64_C(1) << 1;
+    place(&w, rover_idx, 2, 0);
+    CHECK(smac_world_upgrade_cost(&w, rover->id, 2) == 10);
+    rover->hp = 1;
+    f->energy_credits = 10;
+    CHECK(!smac_world_upgrade_unit(&w, rover->id, 2));
+    CHECK(!f->energy_credits && rover->proto_id == 2 && rover->max_hp == 10 && rover->hp == 1);
+    CHECK(smac_world_upgrade_cost(&w, rover->id, target) == 50);
+    *rover = before_upgrade;
+    place(&w, rover_idx, 2, 0);
+    int32_t discounted = (full / 20) * 10;
+    CHECK(smac_world_upgrade_cost(&w, rover->id, target) == discounted && discounted == 30);
+
+    if (w.unit_cap - w.unit_count < 2) {
+        size_t capacity = w.unit_count + 2;
+        smac_sim_unit *expanded = realloc(w.units, capacity * sizeof *expanded);
+        CHECK(expanded);
+        w.units = expanded;
+        w.unit_cap = capacity;
+        rover = &w.units[rover_idx];
+    }
+    size_t carrier_idx = w.unit_count++;
+    size_t passenger_idx = w.unit_count++;
+    w.units[carrier_idx] = (smac_sim_unit){
+        .id = w.next_unit_id++, .alive = 1, .faction_id = 1, .proto_id = carrier,
+        .x = 2, .hp = 20, .max_hp = 20, .moves_thirds = 6, .max_moves_thirds = 6
+    };
+    w.units[passenger_idx] = *rover;
+    w.units[passenger_idx].id = w.next_unit_id++;
+    uint32_t carrier_id = w.units[carrier_idx].id;
+    CHECK(w.protos[carrier].carry_capacity == 2 && w.protos[smaller].carry_capacity == 1);
+    int32_t transport_cost = smac_world_upgrade_cost(&w, carrier_id, smaller);
+    CHECK(transport_cost > 0);
+    f->energy_credits = transport_cost;
+    rover->transport_id = carrier_id;
+    w.units[passenger_idx].transport_id = carrier_id;
+    REJECT(w, smac_world_upgrade_unit(&w, carrier_id, smaller));
+    w.units[passenger_idx].transport_id = 0;
+    CHECK(!smac_world_upgrade_unit(&w, carrier_id, smaller) && !f->energy_credits);
+    CHECK(w.units[carrier_idx].proto_id == smaller && rover->transport_id == carrier_id);
+    rover->transport_id = 0;
+
+    f->energy_credits = discounted * 2 - 1;
+    CHECK(!smac_world_upgrade_proto(&w, 1, old, target));
+    CHECK(rover->proto_id == target && w.units[passenger_idx].proto_id == old &&
+          f->energy_credits == discounted - 1);
+    ++f->energy_credits;
+    CHECK(!smac_world_upgrade_proto(&w, 1, old, target));
+    CHECK(w.units[passenger_idx].proto_id == target && !f->energy_credits);
+    CHECK(!smac_world_set_base_prod(&w, 1, 0, old));
+    CHECK(!smac_world_retire_proto(&w, 1, old));
+    CHECK(!w.protos[old].active && (base->prod_is_facility || base->prod_id != old));
+
+    base->facilities_mask[0] |= UINT64_C(1) << 1;
+    w.protos[STANDARD_JET] = (smac_sim_proto){
+        .active = 1, .chassis_id = JET, .weapon_id = 1, .armor_id = 1,
+        .triad = 2, .speed = 2, .cost = 2, .offense = 1, .defense = 1,
+        .preq_tech = SMAC_PREQ_NONE
+    };
+    w.protos[NANO_JET] = w.protos[STANDARD_JET];
+    w.protos[NANO_JET].ability_flags = SMAC_ABIL_FUEL_NANOCELLS;
+    w.protos[GRAVSHIP] = w.protos[STANDARD_JET];
+    w.protos[GRAVSHIP].chassis_id = GRAV;
+    uint32_t air_id;
+    CHECK(!smac_sim_add_unit(&w, 1, NANO_JET, 6, 0, -1, &air_id));
+    size_t air_idx;
+    CHECK(!smac_sim_find_unit_index(&w, air_id, &air_idx));
+    smac_sim_unit *air = &w.units[air_idx];
+    air->air_turns_out = 2;
+    CHECK(air->max_hp == 10 && air->hp == 10 && air->moves_thirds == 6);
+    CHECK(smac_sim_air_max_range(&w, air) == 3);
+    smac_sim_unit air_target = *air;
+    air_target.proto_id = STANDARD_JET;
+    CHECK(smac_sim_air_max_range(&w, &air_target) == 2);
+    air_target.proto_id = GRAVSHIP;
+    CHECK(smac_sim_air_max_range(&w, &air_target) == 0);
+    int32_t jet_cost = smac_world_upgrade_cost(&w, air_id, STANDARD_JET);
+    int32_t grav_cost = smac_world_upgrade_cost(&w, air_id, GRAVSHIP);
+    CHECK(jet_cost > 0 && grav_cost > 0);
+    f->energy_credits = jet_cost + grav_cost;
+    REJECT(w, smac_world_upgrade_unit(&w, air_id, STANDARD_JET));
+    CHECK(!smac_world_upgrade_unit(&w, air_id, GRAVSHIP));
+    CHECK(air->proto_id == GRAVSHIP && air->air_turns_out == 0 && f->energy_credits == jet_cost);
+
+    uint16_t garrison_proto;
+    spec = (smac_proto_spec){.weapon_id = 3, .armor_id = 3, .reactor_id = 1,
+                            .ability_flags = SMAC_ABIL_CLEAN_REACTOR | SMAC_ABIL_NON_LETHAL};
+    CHECK(!smac_world_design_proto(&w, 1, &spec, &garrison_proto));
+    smac_sim_mark_proto_tried(&w, 1, garrison_proto);
+    rover = &w.units[rover_idx];
+    place(&w, rover_idx, 4, 0);
+    CHECK(rover->proto_id == target && rover->home_base_id == 0);
+    uint8_t saved_econ = f->alloc_econ, saved_labs = f->alloc_labs, saved_psych = f->alloc_psych;
+    uint8_t saved_difficulty = f->difficulty, saved_pop = w.bases[1].pop_size;
+    smac_faction saved_faction_rules = workshop_factions[0];
+    strcpy(workshop_factions[0].mods[0].kind, "SOCIAL");
+    strcpy(workshop_factions[0].mods[0].value, "--SUPPORT");
+    workshop_factions[0].mod_count = 1;
+    f->alloc_econ = f->alloc_labs = 50;
+    f->alloc_psych = 0;
+    f->difficulty = 5;
+    w.bases[1].pop_size = 4;
+    smac_sim_recalc_faction_bases(&w, 1);
+    int32_t home_minerals = base->minerals_net;
+    int32_t garrison_drones = w.bases[1].drones;
+    CHECK(garrison_drones == 2);
+    int32_t garrison_cost = smac_world_upgrade_cost(&w, rover->id, garrison_proto);
+    CHECK(garrison_cost > 0);
+    f->energy_credits = garrison_cost;
+    CHECK(!smac_world_upgrade_unit(&w, rover->id, garrison_proto));
+    CHECK(rover->proto_id == garrison_proto && rover->home_base_id == 0);
+    CHECK(base->minerals_net == home_minerals + 1);
+    CHECK(w.bases[1].drones == garrison_drones - 1);
+    workshop_factions[0] = saved_faction_rules;
+    f->alloc_econ = saved_econ;
+    f->alloc_labs = saved_labs;
+    f->alloc_psych = saved_psych;
+    f->difficulty = saved_difficulty;
+    w.bases[1].pop_size = saved_pop;
+
+    smac_sim_refresh_unit_tile_flag(&w, 0, 0);
+    smac_sim_refresh_unit_tile_flag(&w, 2, 0);
+    w.rules_fingerprint = smac_rules_fingerprint(&r);
+    smac_sim_recalc_faction_bases(&w, 1);
+    smac_sim_sync_active_seat(&w);
+    smac_sim_refresh_unit_tile_flag(&w, 4, 0);
+    smac_sim_refresh_unit_tile_flag(&w, 6, 0);
+    check_round_trip(&w);
+    smac_world_free(&w);
+}
+
+static void test_l3_abilities_and_v4_roundtrip(void)
+{
+    enum { SCOUT = 2, CARRIER = 4, JET, PROBE_WEAPON = 3 };
+    static smac_rule_row ability_rows[51] = {
+        [0] = {1, {1}, {3}}, [6] = {1, {1}, {100}},
+        [50] = {.col_count = 1, .raw = {"CentPsi"}}
+    };
+    static smac_tech tech[] = {{.id = "CentPsi"}};
+    static smac_facility projects[] = {
+        {.name = "Xenoempathy Dome", .is_project = 1, .preq_idx = SMAC_PREQ_NONE},
+        {.name = "Nano Factory", .is_project = 1, .preq_idx = SMAC_PREQ_NONE}
+    };
+    static smac_chassis frames[] = {{.speed = 1}, {.speed = 1, .triad = 2, .range = 2}};
+    static smac_faction faction[] = {
+        {.file_stem = "FAC1", .mods = {{"SOCIAL", "--SUPPORT"}, {"SOCIAL", "+POLICE"}},
+         .mod_count = 2}
+    };
+    smac_weapon modules[PROBE_WEAPON + 1] = {0};
+    memcpy(modules, weapons, sizeof weapons);
+    modules[PROBE_WEAPON].mode = 11;
+    smac_rules r = rules;
+    r.rules = ability_rows; r.rule_count = COUNT(ability_rows);
+    r.techs = tech; r.tech_count = COUNT(tech);
+    r.facilities = projects; r.facility_count = COUNT(projects);
+    r.chassis = frames; r.chassis_count = COUNT(frames);
+    r.weapons = modules; r.weapon_count = COUNT(modules);
+    r.factions = faction; r.faction_count = COUNT(faction);
+
+    smac_world w = {0}, copy = {0};
+    setup(&w);
+    for (uint8_t fac = 3; fac < SMAC_SIM_MAX_FACTIONS; ++fac) w.factions[fac].active = 0;
+    for (size_t i = 0; i < w.unit_count; ++i) smac_sim_kill_unit(&w, &w.units[i]);
+    w.rules = &r;
+    smac_sim_proto *p = &w.protos[SCOUT];
+    smac_sim_unit sample = {.proto_id = SCOUT, .faction_id = 1};
+    const struct { uint32_t ability; uint8_t triad, speed, morale, mp; } movement[] = {
+        {0, 0, 2, 5, 2}, {0, 0, 2, 6, 3},
+        {SMAC_ABIL_ANTIGRAV, 0, 2, 0, 3}, {SMAC_ABIL_ANTIGRAV, 1, 2, 0, 3},
+        {SMAC_ABIL_ANTIGRAV, 2, 2, 0, 4},
+        {SMAC_ABIL_SLOW_UNIT, 0, 2, 0, 1}, {SMAC_ABIL_SLOW_UNIT, 0, 1, 0, 1}
+    };
+    for (size_t i = 0; i < COUNT(movement); ++i) {
+        p->ability_flags = movement[i].ability;
+        p->triad = movement[i].triad; p->speed = movement[i].speed;
+        sample.morale = movement[i].morale;
+        CHECK(smac_sim_unit_max_moves_thirds(&w, &sample) == 3 * movement[i].mp);
+    }
+    p->ability_flags = SMAC_ABIL_HIGH_MORALE;
+    uint32_t scout, guard, carrier, passenger, jet;
+    CHECK(!smac_sim_add_unit(&w, 1, SCOUT, 0, 0, -1, &scout));
+    CHECK(!smac_sim_add_unit(&w, 2, SCOUT, 1, 1, -1, &guard));
+    smac_sim_unit *u = w.units;
+    CHECK(u[0].morale == 1);
+    for (unsigned i = 0; i < 3; ++i) {
+        p->ability_flags = i == 1 ? SMAC_ABIL_CLOAKING : 0;
+        if (i == 2) { p->offense = 0; p->weapon_id = PROBE_WEAPON; }
+        place(&w, 0, 0, 0);
+        u[0].moves_thirds = u[0].max_moves_thirds;
+        CHECK((smac_world_move_unit(&w, scout, SMAC_DIR_E, NULL) == 0) == (i != 0));
+    }
+    p->offense = 1; p->weapon_id = 1;
+    CHECK(smac_world_disband_unit(&w, guard) != 0 && u[1].alive);
+    smac_sim_kill_unit(&w, &u[1]);
+
+    CHECK(!smac_sim_add_base(&w, 1, 0, 4, "Old Home", 1, NULL));
+    CHECK(!smac_sim_add_base(&w, 1, 6, 4, "New Home", 4, NULL));
+    smac_sim_faction *f = &w.factions[1];
+    smac_sim_base *b = w.bases;
+    smac_sim_tile *dst = smac_world_tile_at(&w, 2, 0);
+    const struct { uint32_t items, ability; uint8_t rocky, tech, project, cost; } terrain[] = {
+        {0, 0, 2, 0, 0, 6}, {0, SMAC_ABIL_ANTIGRAV, 2, 0, 0, 3},
+        {SMAC_ITEM_FUNGUS, 0, 0, 0, 0, 6}, {SMAC_ITEM_FUNGUS, 0, 0, 1, 0, 3},
+        {SMAC_ITEM_FUNGUS, 0, 0, 0, 1, 1}
+    };
+    for (size_t i = 0; i < COUNT(terrain); ++i) {
+        place(&w, 0, 0, 0);
+        dst->items |= terrain[i].items; dst->rockiness = terrain[i].rocky;
+        p->ability_flags = terrain[i].ability;
+        f->tech_mask[0] = f->tech_count = terrain[i].tech;
+        b[0].facilities_mask[0] = terrain[i].project;
+        u[0].moves_thirds = u[0].max_moves_thirds = 6;
+        CHECK(!smac_world_move_unit(&w, scout, SMAC_DIR_E, NULL));
+        CHECK(u[0].moves_thirds == 6 - terrain[i].cost);
+    }
+
+    place(&w, 0, 6, 4);
+    u[0].home_base_id = 0;
+    f->difficulty = 5; f->alloc_psych = 0; f->alloc_econ = f->alloc_labs = 50;
+    smac_sim_recalc_faction_bases(&w, 1);
+    CHECK(b[1].drones == 2);
+    p->ability_flags = SMAC_ABIL_NON_LETHAL;
+    int32_t old_min = b[0].minerals_net, new_min = b[1].minerals_net;
+    CHECK(!smac_world_set_home_base(&w, scout) && u[0].home_base_id == 1);
+    CHECK(b[0].minerals_net == old_min + 1 && b[1].minerals_net == new_min - 1);
+    CHECK(b[1].drones == 1);
+    w.protos[CARRIER] = (smac_sim_proto){.active = 1, .triad = 1, .speed = 1,
+        .plan = 7, .carry_capacity = 2, .ability_flags = SMAC_ABIL_REPAIR_BAY};
+    CHECK(!smac_sim_add_unit(&w, 1, CARRIER, 6, 4, -1, &carrier));
+    u = w.units;
+    CHECK(!smac_world_board_transport(&w, scout, carrier));
+    CHECK(b[1].drones == 3);
+    CHECK(!smac_world_unload_transport(&w, carrier));
+    CHECK(u[0].transport_id == 0 && b[1].drones == 1);
+    smac_sim_proto saved_jet = w.protos[JET];
+    w.protos[JET] = *p;
+    w.protos[JET].ability_flags = 0;
+    uint32_t normal_id;
+    CHECK(!smac_sim_add_unit(&w, 1, JET, 6, 4, -1, &normal_id));
+    u = w.units;
+    size_t normal_idx;
+    CHECK(!smac_sim_find_unit_index(&w, normal_id, &normal_idx));
+    b[1].pop_size = 6;
+
+    faction[0].mod_count = 1;
+    CHECK(smac_world_faction_social(&w, 1, SMAC_SOCIO_POLICE) == 0);
+    smac_sim_recalc_base(&w, 1);
+    CHECK(b[1].drones == 3);
+    u[0].proto_id = JET;
+    u[normal_idx].proto_id = SCOUT;
+    smac_sim_recalc_base(&w, 1);
+    CHECK(b[1].drones == 3);
+
+    faction[0].mod_count = 2;
+    CHECK(smac_world_faction_social(&w, 1, SMAC_SOCIO_POLICE) == 1);
+    u[0].proto_id = SCOUT;
+    smac_sim_recalc_base(&w, 1);
+    CHECK(b[1].drones == 1);
+    CHECK(!smac_world_board_transport(&w, scout, carrier));
+    CHECK(b[1].drones == 3);
+    CHECK(!smac_world_unload_transport(&w, carrier));
+    CHECK(b[1].drones == 1);
+
+    smac_sim_kill_unit(&w, &w.units[normal_idx]);
+    w.protos[JET] = saved_jet;
+    b[1].pop_size = 4;
+    CHECK(!smac_world_board_transport(&w, scout, carrier));
+    CHECK(b[1].drones == 3);
+    CHECK(!smac_sim_add_unit(&w, 1, SCOUT, 6, 4, -1, &passenger));
+    u = w.units;
+    CHECK(normal_idx == 2 && u[2].id == passenger);
+    CHECK(!smac_world_board_transport(&w, passenger, carrier));
+    smac_world_tile_at(&w, 8, 4)->altitude_level = 0;
+    CHECK(!smac_world_move_unit(&w, carrier, SMAC_DIR_E, NULL));
+    u[0].hp = 3; u[2].hp = 1; u[2].max_hp = 4;
+    CHECK((u[0].state_flags & u[2].state_flags & SMAC_UNIT_FLAG_MOVED) != 0);
+    b[1].pop_size = 1;
+    smac_sim_auto_assign_workers(&w, 1);
+    advance(&w, 2);
+    CHECK(u[0].hp == 5 && u[2].hp == 2);
+    CHECK(!smac_world_move_unit(&w, scout, SMAC_DIR_N, NULL));
+    new_min = b[1].minerals_net;
+    CHECK(!smac_world_disband_unit(&w, scout) && !u[0].alive);
+    CHECK(b[1].minerals_net == new_min + 1);
+    CHECK(!(smac_world_tile_at(&w, 8, 2)->items & SMAC_ITEM_UNIT));
+
+    w.protos[JET] = (smac_sim_proto){.active = 1, .chassis_id = 1, .triad = 2, .speed = 1};
+    CHECK(!smac_sim_add_unit(&w, 1, JET, 4, 8, -1, &jet) && u[0].id == jet);
+    CHECK(smac_world_tile_at(&w, 4, 8)->owner != 1);
+    b[0].facilities_mask[0] |= UINT64_C(2);
+    u[0].hp = 1;
+    advance(&w, 2);
+    CHECK(u[0].alive && u[0].hp == u[0].max_hp && u[0].air_turns_out == 1);
+    u[0].state_flags |= SMAC_UNIT_FLAG_DROPPED;
+    smac_sim_mark_proto_tried(&w, 1, SCOUT);
+    p->flags = SMAC_PROTO_FLAG_PROTOTYPED; p->obsolete_mask = 1u << 1;
+    w.rules_fingerprint = smac_rules_fingerprint(&r);
+    check_round_trip(&w);
+    size_t len;
+    uint8_t *data = round_trip(&w, &copy, &len);
+    size_t proto = HEADER_BYTES + 40 * w.landmark_count + TILE_BYTES * w.tile_count +
+                   SMAC_SIM_MAX_FACTIONS * FACTION_BYTES;
+    size_t unit = proto + PROTO_BYTES * w.proto_count;
+    const struct { size_t offset; uint8_t bytes[4]; size_t count; } invalid[] = {
+        {proto + SCOUT * PROTO_BYTES + 54, {0x02}, 1},
+        {unit + UNIT_STATE_FLAGS, {0x08}, 1},
+        {unit + 2 * UNIT_BYTES + 27, {0xad, 0xde, 0, 0}, 4},
+        {unit + 31, {2}, 1}
+    };
+    for (size_t i = 0; i < COUNT(invalid); ++i) {
+        uint8_t saved[4], *field = data + invalid[i].offset;
+        memcpy(saved, field, invalid[i].count);
+        memcpy(field, invalid[i].bytes, invalid[i].count);
+        rewrite_native_checksum(data, len);
+        REJECT(copy, smac_world_load_native(data, len, &r, &copy));
+        memcpy(field, saved, invalid[i].count);
+    }
+    free(data);
+    smac_world_free(&copy);
+    smac_world_free(&w);
+}
+
+static void test_l3_transport_air_drop_and_movement(void)
+{
+    enum { FOOT, HULL, JET, COPTER, GRAVSHIP, MISSILE, FRAME_COUNT };
+    enum { INFANTRY, SHIP, CARRIER, NEEDLEJET, HELICOPTER, GRAV, ROCKET, GUARD, NANO };
+    enum { PASSENGER, TRANSPORT, RESCUE, AIRCRAFT, ENEMY, BASE_JET, AIRBASE_JET,
+           CARRIER_JET, EXTENDED_JET, ROTOR, GRAV_UNIT, PAYLOAD, STRANDED_MISSILE };
+    static smac_rule_row rows[57] = {
+        [0] = {1, {1}, {3}}, [4] = {1, {1}, {8}}, [28] = {1, {1}, {50}},
+        [50] = {.col_count = 1, .raw = {"CentPsi"}},
+        [56] = {.col_count = 1, .raw = {"Gravity"}}
+    };
+    static smac_tech techs[] = {{.id = "CentPsi"}, {.id = "Gravity"}};
+    static smac_facility projects[] = {
+        {.name = "Space Elevator", .is_project = 1, .preq_idx = SMAC_PREQ_NONE}
+    };
+    static smac_chassis frames[FRAME_COUNT] = {
+        [FOOT] = {.speed = 4}, [HULL] = {.speed = 4, .triad = 1, .cargo = 2},
+        [JET] = {.speed = 8, .triad = 2, .range = 2},
+        [COPTER] = {.speed = 8, .triad = 2, .range = 1},
+        [GRAVSHIP] = {.speed = 8, .triad = 2},
+        [MISSILE] = {.speed = 8, .triad = 2, .missile = 1}
+    };
+    static smac_weapon modules[] = {{.offense = 99}, {.mode = 7}};
+    static smac_reactor reactors[] = {{.power = 1}, {.power = 4}};
+    const smac_sim_proto prototypes[] = {
+        [INFANTRY] = {.active = 1, .speed = 4, .offense = 99, .defense = 1},
+        [SHIP] = {.active = 1, .chassis_id = HULL, .weapon_id = 1, .triad = 1,
+                  .speed = 4, .plan = 7, .carry_capacity = 2},
+        [CARRIER] = {.active = 1, .chassis_id = HULL, .weapon_id = 1, .triad = 1,
+                     .speed = 4, .plan = 7, .carry_capacity = 3,
+                     .ability_flags = SMAC_ABIL_CARRIER_DECK | SMAC_ABIL_HEAVY_TRANSPORT},
+        [NEEDLEJET] = {.active = 1, .chassis_id = JET, .triad = 2,
+                       .speed = 8, .offense = 99, .defense = 1},
+        [HELICOPTER] = {.active = 1, .chassis_id = COPTER, .triad = 2, .speed = 8},
+        [GRAV] = {.active = 1, .chassis_id = GRAVSHIP, .triad = 2, .speed = 8},
+        [ROCKET] = {.active = 1, .chassis_id = MISSILE, .triad = 2, .speed = 8, .offense = 99},
+        [GUARD] = {.active = 1, .speed = 1, .offense = 1, .defense = 1},
+        [NANO] = {.active = 1, .chassis_id = JET, .triad = 2, .speed = 8,
+                  .ability_flags = SMAC_ABIL_FUEL_NANOCELLS}
+    };
+    smac_rules r = rules;
+    r.rules = rows; r.rule_count = COUNT(rows);
+    r.techs = techs; r.tech_count = COUNT(techs);
+    r.facilities = projects; r.facility_count = COUNT(projects);
+    r.chassis = frames; r.chassis_count = COUNT(frames);
+    r.weapons = modules; r.weapon_count = COUNT(modules);
+    r.reactors = reactors; r.reactor_count = COUNT(reactors);
+    r.defense_count = 1;
+
+    smac_world w = {0};
+    setup(&w);
+    for (uint8_t fac = 3; fac < SMAC_SIM_MAX_FACTIONS; ++fac)
+        w.factions[fac].active = 0;
+    w.rules = &r;
+    w.active_faction = 1;
+    /* Keep (20, 0) ten steps from (0, 0) even across the map seam. */
+    w.axis_x = 48;
+    w.axis_y = 10;
+    w.tile_count = w.axis_x * w.axis_y / 2;
+    smac_sim_tile *tiles = realloc(w.tiles, w.tile_count * sizeof *tiles);
+    CHECK(tiles);
+    w.tiles = tiles;
+    for (size_t i = 0; i < w.tile_count; ++i)
+        tiles[i] = (smac_sim_tile){.altitude_level = 3, .owner = -1};
+    for (int16_t x = 2; x <= 10; x += 2)
+        smac_world_tile_at(&w, x, 2)->altitude_level = 0;
+    CHECK(w.proto_count >= COUNT(prototypes));
+    memcpy(w.protos, prototypes, sizeof prototypes);
+    w.bases = calloc(2, sizeof *w.bases);
+    CHECK(w.bases);
+    w.base_count = w.base_cap = 2;
+    w.next_base_id = 3;
+    w.bases[0] = (smac_sim_base){.id = 1, .alive = 1, .faction_id = 1,
+                                 .pop_size = 1, .worked_mask = 1, .prod_id = INFANTRY};
+    w.bases[1] = (smac_sim_base){.id = 2, .alive = 1, .faction_id = 2, .x = 16, .y = 4,
+                                 .pop_size = 1, .worked_mask = 1, .prod_id = GUARD};
+    smac_world_tile_at(&w, 0, 0)->items = SMAC_ITEM_BASE;
+    smac_world_tile_at(&w, 0, 0)->owner = 1;
+    smac_world_tile_at(&w, 16, 4)->items = SMAC_ITEM_BASE;
+    smac_world_tile_at(&w, 16, 4)->owner = 2;
+    smac_world_tile_at(&w, 0, 4)->items = SMAC_ITEM_AIRBASE;
+    smac_world_tile_at(&w, 0, 4)->owner = 1;
+    for (size_t i = 0; i < w.unit_count; ++i) {
+        w.units[i] = (smac_sim_unit){.id = (uint32_t)i + 1, .faction_id = 1,
+                                     .hp = 10, .max_hp = 10, .morale = 2,
+                                     .moves_thirds = 12, .max_moves_thirds = 12,
+                                     .home_base_id = -1};
+    }
+    smac_sim_unit *u = w.units;
+    smac_sim_unit *passenger = &u[PASSENGER], *ship = &u[TRANSPORT];
+    smac_sim_unit *carrier = &u[RESCUE], *air = &u[AIRCRAFT], *enemy = &u[ENEMY];
+    passenger->alive = ship->alive = carrier->alive = air->alive = 1;
+    ship->proto_id = SHIP;
+    carrier->proto_id = CARRIER;
+    air->proto_id = NEEDLEJET;
+    place(&w, PASSENGER, 2, 0);
+    place(&w, TRANSPORT, 2, 2);
+    place(&w, RESCUE, 8, 2);
+    place(&w, AIRCRAFT, 8, 2);
+    CHECK(smac_sim_calc_proto_carry(&r, HULL, 1, 0, SMAC_ABIL_HEAVY_TRANSPORT) == 3);
+    CHECK(smac_sim_transport_capacity(&w, ship) == 2);
+    CHECK(smac_sim_transport_capacity(&w, carrier) == 3);
+    CHECK(!smac_sim_transport_can_carry(&w, ship, air));
+    CHECK(smac_sim_transport_can_carry(&w, carrier, air));
+    CHECK(!smac_world_move_unit(&w, passenger->id, SMAC_DIR_S, NULL));
+    CHECK(passenger->transport_id == ship->id && passenger->x == 2 && passenger->y == 2);
+    CHECK(!smac_world_move_unit(&w, ship->id, SMAC_DIR_E, NULL));
+    CHECK(ship->x == 4 && passenger->x == ship->x && passenger->y == ship->y);
+    passenger->moves_thirds = passenger->max_moves_thirds;
+    CHECK(!smac_world_move_unit(&w, passenger->id, SMAC_DIR_N, NULL));
+    CHECK(!passenger->transport_id && passenger->x == 4 && passenger->y == 0);
+
+    place(&w, PASSENGER, 4, 2);
+    CHECK(!smac_world_board_transport(&w, passenger->id, ship->id));
+    enemy->alive = 1;
+    enemy->faction_id = 2;
+    enemy->proto_id = GUARD;
+    enemy->hp = 1;
+    place(&w, ENEMY, 4, 0);
+    passenger->moves_thirds = passenger->max_moves_thirds;
+    CHECK(smac_world_move_unit(&w, passenger->id, SMAC_DIR_N, NULL) != 0);
+    CHECK(passenger->transport_id == ship->id && enemy->alive);
+    w.protos[INFANTRY].ability_flags = SMAC_ABIL_AMPHIBIOUS;
+    smac_combat_result combat = {0};
+    CHECK(!smac_world_move_unit(&w, passenger->id, SMAC_DIR_N, &combat));
+    CHECK(combat.happened && combat.attacker_won && !enemy->alive);
+    CHECK(!passenger->transport_id && passenger->y == 0);
+
+    /* Launch once into empty ocean and again directly into combat. */
+    CHECK(!smac_world_board_transport(&w, air->id, carrier->id));
+    air->moves_thirds = air->max_moves_thirds;
+    CHECK(!smac_world_move_unit(&w, air->id, SMAC_DIR_E, NULL));
+    CHECK(air->x == 10 && air->y == 2 && !air->transport_id);
+    place(&w, AIRCRAFT, 8, 2);
+    CHECK(!smac_world_board_transport(&w, air->id, carrier->id));
+    air->moves_thirds = air->max_moves_thirds;
+    enemy->alive = 1;
+    enemy->hp = 1;
+    enemy->proto_id = SHIP;
+    place(&w, ENEMY, 10, 2);
+    CHECK(!smac_world_move_unit(&w, air->id, SMAC_DIR_E, &combat));
+    CHECK(combat.happened && combat.attacker_won && !air->transport_id);
+    smac_sim_kill_unit(&w, air);
+
+    /* Unload at a port, then exercise each outcome when a transport is lost. */
+    place(&w, TRANSPORT, 0, 0);
+    place(&w, PASSENGER, 0, 0);
+    passenger->moves_thirds = passenger->max_moves_thirds;
+    CHECK(!smac_world_board_transport(&w, passenger->id, ship->id));
+    CHECK(!smac_world_unload_transport(&w, ship->id));
+    CHECK(passenger->alive && !passenger->transport_id && passenger->x == 0 && passenger->y == 0);
+    const int16_t loss_sites[][2] = {{4, 2}, {0, 0}, {0, 4}, {8, 2}};
+    for (size_t i = 0; i < COUNT(loss_sites); ++i) {
+        ship->alive = passenger->alive = 1;
+        passenger->moves_thirds = passenger->max_moves_thirds;
+        place(&w, TRANSPORT, loss_sites[i][0], loss_sites[i][1]);
+        place(&w, PASSENGER, ship->x, ship->y);
+        CHECK(!smac_world_board_transport(&w, passenger->id, ship->id));
+        smac_sim_kill_unit(&w, ship);
+        CHECK(!ship->alive && passenger->alive == (i != 0));
+        if (passenger->alive)
+            CHECK(passenger->transport_id == (i == 3 ? carrier->id : 0));
+    }
+    smac_sim_kill_unit(&w, passenger);
+
+    /* Run the endurance cases in parallel over the same faction turns. */
+    const uint16_t flight_protos[] = {
+        NEEDLEJET, NEEDLEJET, NEEDLEJET, NANO, HELICOPTER, GRAV, ROCKET, ROCKET
+    };
+    const int16_t flight_sites[][2] = {
+        {0, 0}, {0, 4}, {8, 2}, {4, 2}, {6, 2}, {10, 2}, {12, 0}, {2, 2}
+    };
+    for (size_t i = 0; i < COUNT(flight_protos); ++i) {
+        size_t index = BASE_JET + i;
+        u[index].alive = 1;
+        u[index].proto_id = flight_protos[i];
+        place(&w, index, flight_sites[i][0], flight_sites[i][1]);
+    }
+    u[BASE_JET].air_turns_out = u[AIRBASE_JET].air_turns_out = u[CARRIER_JET].air_turns_out = 1;
+    CHECK(!smac_world_board_transport(&w, u[CARRIER_JET].id, carrier->id));
+    CHECK(smac_sim_air_max_range(&w, &u[BASE_JET]) == 2);
+    CHECK(smac_sim_air_max_range(&w, &u[EXTENDED_JET]) == 3);
+    enemy->proto_id = GUARD;
+    enemy->alive = 1;
+    enemy->hp = 1;
+    place(&w, ENEMY, 14, 0);
+    CHECK(!smac_world_move_unit(&w, u[PAYLOAD].id, SMAC_DIR_E, &combat));
+    CHECK(combat.happened && combat.attacker_won && !u[PAYLOAD].alive);
+    advance(&w, 2);
+    for (size_t i = BASE_JET; i <= CARRIER_JET; ++i)
+        CHECK(u[i].alive && u[i].air_turns_out == 0);
+    CHECK(u[EXTENDED_JET].alive && u[EXTENDED_JET].air_turns_out == 1);
+    CHECK(u[ROTOR].alive && u[ROTOR].hp == 7 && !u[STRANDED_MISSILE].alive);
+    CHECK(u[GRAV_UNIT].alive && u[GRAV_UNIT].air_turns_out == 0);
+    CHECK(!smac_world_move_unit(&w, u[BASE_JET].id, SMAC_DIR_E, NULL));
+    advance(&w, 2);
+    CHECK(u[BASE_JET].alive && u[BASE_JET].air_turns_out == 1);
+    CHECK(u[EXTENDED_JET].alive && u[EXTENDED_JET].air_turns_out == 2);
+    CHECK(u[ROTOR].alive && u[ROTOR].hp == 4);
+    CHECK(u[GRAV_UNIT].alive && u[GRAV_UNIT].air_turns_out == 0);
+    advance(&w, 2);
+    CHECK(!u[BASE_JET].alive && !u[EXTENDED_JET].alive);
+    CHECK(u[ROTOR].alive && u[ROTOR].hp == 1);
+    CHECK(u[GRAV_UNIT].alive && u[GRAV_UNIT].air_turns_out == 0);
+    advance(&w, 2);
+    CHECK(!u[ROTOR].alive && u[GRAV_UNIT].alive && u[GRAV_UNIT].air_turns_out == 0);
+
+    passenger->alive = 1;
+    passenger->transport_id = 0;
+    passenger->state_flags = 0;
+    passenger->moves_thirds = passenger->max_moves_thirds;
+    place(&w, PASSENGER, 0, 0);
+    CHECK(!smac_world_can_airdrop(&w, passenger->id, 4, 0));
+    w.protos[INFANTRY].ability_flags = SMAC_ABIL_DROP_PODS;
+    CHECK(smac_world_can_airdrop(&w, passenger->id, 4, 0));
+    passenger->state_flags = SMAC_UNIT_FLAG_MOVED;
+    CHECK(!smac_world_can_airdrop(&w, passenger->id, 4, 0));
+    passenger->state_flags = SMAC_UNIT_FLAG_DROPPED;
+    CHECK(!smac_world_can_airdrop(&w, passenger->id, 4, 0));
+    passenger->state_flags = 0;
+    --passenger->moves_thirds;
+    CHECK(!smac_world_can_airdrop(&w, passenger->id, 4, 0));
+    ++passenger->moves_thirds;
+    place(&w, PASSENGER, 2, 0);
+    CHECK(!smac_world_can_airdrop(&w, passenger->id, 4, 0));
+    place(&w, PASSENGER, 0, 4);
+    CHECK(smac_world_can_airdrop(&w, passenger->id, 4, 0));
+    smac_world_tile_at(&w, 0, 4)->owner = 2;
+    CHECK(!smac_world_can_airdrop(&w, passenger->id, 4, 0));
+    smac_world_tile_at(&w, 0, 4)->owner = 1;
+    place(&w, PASSENGER, 0, 0);
+
+    CHECK(smac_sim_distance(&w, 0, 0, 20, 0) == 10);
+    CHECK(!smac_world_can_airdrop(&w, passenger->id, 20, 0));
+    w.factions[1].tech_mask[0] |= UINT64_C(1) << 1;
+    CHECK(smac_world_can_airdrop(&w, passenger->id, 20, 0));
+    w.factions[1].tech_mask[0] &= ~(UINT64_C(1) << 1);
+    CHECK(!smac_world_can_airdrop(&w, passenger->id, 20, 0));
+    w.bases[0].facilities_mask[0] |= UINT64_C(1);
+    CHECK(smac_world_can_airdrop(&w, passenger->id, 20, 0));
+
+    enemy->alive = 1;
+    enemy->proto_id = NEEDLEJET;
+    place(&w, ENEMY, 16, 4);
+    CHECK(smac_world_can_airdrop(&w, passenger->id, 12, 4));
+    w.protos[NEEDLEJET].ability_flags = SMAC_ABIL_AIR_SUPERIORITY;
+    CHECK(!smac_world_can_airdrop(&w, passenger->id, 12, 4));
+    CHECK(smac_world_can_airdrop(&w, passenger->id, 10, 4));
+    smac_sim_kill_unit(&w, enemy);
+
+    const struct {
+        int16_t x, y, max_hp, damage;
+        uint8_t reactor_id;
+        int8_t owner;
+    } landings[] = {
+        {4, 0, 10, 2, 0, -1}, {4, 0, 40, 10, 1, -1},
+        {4, 0, 10, 2, 0, 2}, {0, 0, 10, 0, 0, 1}, {0, 4, 10, 0, 0, 1}
+    };
+    for (size_t i = 0; i < COUNT(landings); ++i) {
+        place(&w, PASSENGER, 0, landings[i].y == 0 && landings[i].x == 0 ? 4 : 0);
+        passenger->state_flags = 0;
+        passenger->moves_thirds = passenger->max_moves_thirds;
+        passenger->max_hp = passenger->hp = landings[i].max_hp;
+        w.protos[INFANTRY].reactor_id = landings[i].reactor_id;
+        smac_world_tile_at(&w, landings[i].x, landings[i].y)->owner = landings[i].owner;
+        CHECK(!smac_world_airdrop_unit(&w, passenger->id, landings[i].x, landings[i].y));
+        CHECK(passenger->hp == passenger->max_hp - landings[i].damage);
+        CHECK(passenger->x == landings[i].x && passenger->y == landings[i].y);
+        CHECK(passenger->moves_thirds == passenger->max_moves_thirds);
+        CHECK(passenger->state_flags & SMAC_UNIT_FLAG_DROPPED);
+    }
+    CHECK(!smac_world_can_airdrop(&w, passenger->id, 4, 0));
+    CHECK(smac_world_airdrop_unit(&w, passenger->id, 4, 0) != 0);
+    CHECK(!smac_world_move_unit(&w, passenger->id, SMAC_DIR_E, NULL));
+    enemy->alive = 1;
+    enemy->proto_id = GUARD;
+    enemy->hp = 1;
+    place(&w, ENEMY, 4, 4);
+    passenger->morale = 4;
+    smac_sim_unit dropped = *passenger, defender = *enemy;
+    smac_rng before_attack = w.rng;
+    CHECK(!smac_world_move_unit(&w, passenger->id, SMAC_DIR_E, &combat));
+    CHECK(combat.happened);
+    uint32_t penalized_strength = combat.attacker_strength;
+    *passenger = dropped;
+    *enemy = defender;
+    w.rng = before_attack;
+    passenger->state_flags &= (uint8_t)~SMAC_UNIT_FLAG_DROPPED;
+    smac_sim_refresh_unit_tile_flag(&w, passenger->x, passenger->y);
+    smac_sim_refresh_unit_tile_flag(&w, enemy->x, enemy->y);
+    CHECK(!smac_world_move_unit(&w, passenger->id, SMAC_DIR_E, &combat));
+    /* Open ground gives 12375 before the drop penalty and morale multiplier. */
+    CHECK(combat.happened && combat.attacker_strength == 12375 * 1250 / 1000);
+    CHECK(penalized_strength == (12375 * 50 / 100) * 1250 / 1000);
+
+    smac_world_free(&w);
+    test_l3_abilities_and_v4_roundtrip();
+}
+
 int main(void)
 {
     test_hotseat_and_topology();
@@ -1472,7 +2381,9 @@ int main(void)
     test_faction_calibration();
     test_l3_socio_economy_and_hurry();
     test_l3_terraforming_and_rates();
-    test_l3_orders_pods_ecology_and_v3();
+    test_l3_orders_pods_ecology_and_v4();
+    test_l3_workshop_prototypes_and_upgrades();
+    test_l3_transport_air_drop_and_movement();
     test_native_save_reload_and_corruption();
     test_owner_real_world();
     return EXIT_SUCCESS;

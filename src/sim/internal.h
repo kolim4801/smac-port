@@ -4,10 +4,23 @@
 
 #include "sim/world.h"
 
-#define SMAC_ABIL_SUPER_FORMER    0x00000001u
-#define SMAC_ABIL_DEEP_RADAR      0x00000002u
-#define SMAC_ABIL_FUNGICIDE_TANKS 0x00002000u
-#define SMAC_ABIL_CLEAN_REACTOR   0x00010000u
+int32_t smac_sim_calc_proto_cost(const smac_rules *r, uint8_t chassis_id, uint8_t weapon_id,
+                                 uint8_t armor_id, uint8_t reactor_id, uint32_t ability_flags);
+uint8_t smac_sim_calc_proto_carry(const smac_rules *r, uint8_t chassis_id, uint8_t weapon_id,
+                                 uint8_t reactor_id, uint32_t ability_flags);
+int smac_sim_faction_has_freeproto(const smac_world *w, uint8_t faction_id);
+int smac_sim_proto_needs_prototyping(const smac_world *w, uint8_t faction_id, uint16_t proto_id);
+int32_t smac_sim_base_unit_raw_cost(const smac_world *w, const smac_sim_base *b, uint16_t proto_id);
+void smac_sim_mark_proto_tried(smac_world *w, uint8_t faction_id, uint16_t proto_id);
+int32_t smac_sim_unit_max_moves_thirds(const smac_world *w, const smac_sim_unit *u);
+int32_t smac_sim_air_max_range(const smac_world *w, const smac_sim_unit *u);
+uint8_t smac_sim_transport_capacity(const smac_world *w, const smac_sim_unit *transport);
+int smac_sim_transport_can_carry(const smac_world *w, const smac_sim_unit *transport,
+                                 const smac_sim_unit *passenger);
+size_t smac_sim_transport_load_count(const smac_world *w, uint32_t transport_id);
+void smac_sim_kill_unit(smac_world *w, smac_sim_unit *u);
+void smac_sim_set_default_production(const smac_world *w, smac_sim_base *b);
+int32_t smac_sim_rule_tech_idx(const smac_rules *r, size_t row_idx);
 
 int smac_sim_valid_rules_ptrs(const smac_rules *r);
 int smac_sim_rules_has_hq(const smac_rules *r);

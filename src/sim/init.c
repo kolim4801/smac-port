@@ -81,7 +81,10 @@ int smac_sim_populate_protos_from_rules(smac_world *w, const smac_rules *r)
         if (r->defense_count && (j == r->defense_count || j > UINT8_MAX)) return -1;
         p->armor_id = (uint8_t)j;
         resolve_stats(p, r);
-        int64_t cost = u->cost;
+        p->ability_flags = u->ability_bits;
+        int64_t cost = smac_sim_calc_proto_cost(r, p->chassis_id, p->weapon_id,
+                                               p->armor_id, p->reactor_id, p->ability_flags);
+        if (cost < 1) cost = u->cost;
         if (cost <= 0) {
             int64_t wc = p->weapon_id < r->weapon_count ? r->weapons[p->weapon_id].cost : 1;
             int64_t ac = p->armor_id < r->defense_count ? r->defenses[p->armor_id].cost : 1;
@@ -94,11 +97,12 @@ int smac_sim_populate_protos_from_rules(smac_world *w, const smac_rules *r)
             if (cost < 1) cost = 1;
         }
         snprintf(p->name, sizeof(p->name), "%.32s", u->name);
-        p->carry_capacity = clamp_u8(u->carry);
+        p->carry_capacity = smac_sim_calc_proto_carry(r, p->chassis_id, p->weapon_id,
+                                                     p->reactor_id, p->ability_flags);
         p->cost = (uint8_t)(cost > 255 ? 255 : cost);
         p->plan = clamp_u8(u->plan);
         p->preq_tech = u->preq_idx < INT16_MIN ? INT16_MIN : u->preq_idx > INT16_MAX ? INT16_MAX : (int16_t)u->preq_idx;
-        p->ability_flags = u->ability_bits;
+        if (i < 64) p->flags = SMAC_PROTO_FLAG_PROTOTYPED;
     }
     return 0;
 }
@@ -268,6 +272,24 @@ static int spawn_start(smac_world *w, uint8_t f)
         ? smac_sim_add_unit(w, f, (uint16_t)combat, x, y, -1, NULL) : 0;
 }
 
+static void seed_faction_tried_masks(smac_world *w)
+{
+    for (uint8_t fac = 1; fac < SMAC_SIM_MAX_FACTIONS; ++fac) {
+        if (!w->factions[fac].active) continue;
+        for (size_t i = 0; i < w->proto_count; ++i) {
+            const smac_sim_proto *p = &w->protos[i];
+            if (p->active && (i < 64 ? p->preq_tech == SMAC_PREQ_NONE :
+                i / 64 == fac && (p->flags & SMAC_PROTO_FLAG_PROTOTYPED)))
+                smac_sim_mark_proto_tried(w, fac, (uint16_t)i);
+        }
+        for (size_t i = 0; i < w->unit_count; ++i) {
+            const smac_sim_unit *u = &w->units[i];
+            if (u->alive && u->faction_id == fac)
+                smac_sim_mark_proto_tried(w, fac, u->proto_id);
+        }
+    }
+}
+
 int smac_world_init_from_map(smac_world *w, const smac_rules *r, const smac_map *map,
                              uint64_t seed, uint8_t mask)
 {
@@ -293,6 +315,7 @@ int smac_world_init_from_map(smac_world *w, const smac_rules *r, const smac_map 
     smac_sim_reveal_owned_sensors(&tmp);
     tmp.active_faction = 1;
     smac_sim_sync_active_seat(&tmp);
+    seed_faction_tried_masks(&tmp);
     smac_world_free(w);
     *w = tmp;
     return 0;
@@ -356,10 +379,16 @@ int smac_world_init_from_sav(smac_world *w, const smac_rules *r, const smac_sav 
             .active = s->name[0] != '\0', .chassis_id = s->chassis_id,
             .weapon_id = s->weapon_id, .armor_id = s->armor_id, .reactor_id = rid,
             .carry_capacity = s->carry_capacity, .cost = s->cost, .plan = s->plan,
-            .preq_tech = s->preq_tech, .ability_flags = s->ability_flags
+            .preq_tech = s->preq_tech, .ability_flags = s->ability_flags,
+            .flags = (i < 64 || (s->raw[48] & 0x04u)) ? SMAC_PROTO_FLAG_PROTOTYPED : 0
         };
         snprintf(p->name, sizeof(p->name), "%.32s", s->name);
         resolve_stats(p, r);
+        if (p->active) {
+            uint8_t carry = smac_sim_calc_proto_carry(r, p->chassis_id, p->weapon_id,
+                                                     p->reactor_id, p->ability_flags);
+            if (carry) p->carry_capacity = carry;
+        }
     }
     for (uint8_t f = 1; f < SMAC_SIM_MAX_FACTIONS; ++f) {
         const smac_sav_faction_meta *p = &sav->factions[f - 1];
@@ -491,6 +520,7 @@ int smac_world_init_from_sav(smac_world *w, const smac_rules *r, const smac_sav 
         smac_sim_recalc_base(&tmp, i);
     }
     smac_sim_sync_active_seat(&tmp);
+    seed_faction_tried_masks(&tmp);
     smac_world_free(w);
     *w = tmp;
     return 0;
