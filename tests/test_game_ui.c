@@ -399,6 +399,11 @@ static void test_ending_and_retire_ui_modes(void)
         PRESS(MENU);
         if (pad) pad_menu_wrap_select(&f, SMAC_UI_MENU_RETIRE);
         else click(&f, lay.menu_items[SMAC_UI_MENU_RETIRE]);
+        CHECK(f.ui.screen == SMAC_UI_SCREEN_MENU && f.ui.menu_confirm_retire == 1 &&
+              !f.world.victory_type && !strcmp(f.ui.status_msg, "Press Retire again to confirm"));
+        render(&f, SMAC_UI_SCREEN_MENU);
+        if (pad) { PRESS(SELECT); }
+        else click(&f, lay.menu_items[SMAC_UI_MENU_RETIRE]);
         CHECK(f.world.victory_type == SMAC_VICTORY_RETIREMENT && !smac_world_can_continue(&f.world));
         render(&f, SMAC_UI_SCREEN_ENDING);
         PRESS(CANCEL);
@@ -485,6 +490,9 @@ static void test_ending_and_retire_ui_modes(void)
     PRESS(SELECT);
     CHECK(f.ui.screen == SMAC_UI_SCREEN_MAP && f.ui.viewer_faction == 1);
     PRESS(MENU);
+    click(&f, lay.menu_items[SMAC_UI_MENU_RETIRE]);
+    CHECK(f.ui.menu_confirm_retire == 1 && f.world.active_faction == 1 &&
+          f.ui.screen == SMAC_UI_SCREEN_MENU);
     click(&f, lay.menu_items[SMAC_UI_MENU_RETIRE]);
     CHECK(f.world.factions[1].is_human == 0 && f.world.factions[1].hotseat_seat == 0 &&
           !f.world.factions[1].eliminated);
@@ -1141,6 +1149,404 @@ static void test_l3_screens_diplo_council_orders_probe(void)
     }
 }
 
+static void test_l3_screens_research_datalinks_reports_prefs_text_files(void)
+{
+    const char *tmpdir = getenv("TMPDIR");
+    const char *tmp = tmpdir && *tmpdir ? tmpdir : "/tmp";
+    uint64_t final_hash = 0;
+    for (smac_device_kind kind = SMAC_DEV_MOUSE_KB; kind <= SMAC_DEV_TOUCH; ++kind) {
+        fixture f = {0};
+        int pad = kind == SMAC_DEV_CONTROLLER;
+        smac_map_tile tiles[60];
+        for (size_t i = 0; i < COUNT(tiles); ++i)
+            tiles[i] = (smac_map_tile){{4u << 5, 0, 0, 1, 0, 0, 0x80, 0xff}};
+        smac_map map = {.axis_x = 12, .axis_y = 10, .tiles = tiles, .tile_count = COUNT(tiles)};
+        CHECK(!smac_world_init_from_map(&f.world, &l3b_rules, &map, 909, 0x02));
+        CHECK(f.world.unit_count >= 6);
+        for (size_t i = 0; i < 6; ++i)
+            place(&f.world, i, 2 * (int16_t)i, 0);
+
+        uint32_t b1, b2;
+        CHECK(!smac_sim_add_base(&f.world, 1, 4, 4, "Original", 3, &b1));
+        CHECK(!smac_sim_add_base(&f.world, 2, 8, 4, "AiBase", 2, &b2));
+        smac_sim_establish_contact(&f.world, 1, 2);
+        f.world.factions[1].energy_credits = 500;
+
+        char dir_tmpl[192];
+        int dlen = snprintf(dir_tmpl, sizeof dir_tmpl, "%s/smac_files_XXXXXX", tmp);
+        CHECK(dlen > 0 && (size_t)dlen < sizeof dir_tmpl && mkdtemp(dir_tmpl) != NULL);
+        char notes_path[sizeof dir_tmpl + sizeof "/notes.txt"];
+        int notes_len = snprintf(notes_path, sizeof notes_path, "%s/notes.txt", dir_tmpl);
+        CHECK(notes_len > 0 && (size_t)notes_len < sizeof notes_path);
+        FILE *notes = fopen(notes_path, "w");
+        CHECK(notes != NULL && fputs("note\n", notes) >= 0 && fclose(notes) == 0);
+        smac_seats_init(&f.seats);
+        f.device = smac_seats_register(&f.seats, kind, "Input", 1);
+        int other = smac_seats_register(&f.seats, SMAC_DEV_CONTROLLER, "Seat 2", 2);
+        CHECK(!smac_seats_adopt(&f.seats, f.device, 1) && !smac_seats_adopt(&f.seats, other, 2));
+        smac_ui_init(&f.ui, &f.world, &f.seats, 800, 600);
+        CHECK(!smac_ui_set_save_dir(&f.ui, dir_tmpl));
+        smac_ui_layout lay;
+        smac_ui_compute_layout(800, 600, &lay);
+
+#define OPEN_MENU(item) do { \
+    PRESS(MENU); \
+    if (pad) pad_menu_wrap_select(&f, SMAC_UI_MENU_##item); \
+    else click(&f, lay.menu_items[SMAC_UI_MENU_##item]); \
+} while (0)
+
+        OPEN_MENU(RESEARCH);
+        render(&f, SMAC_UI_SCREEN_RESEARCH);
+        CHECK(event(&f, other, SMAC_CMD_SELECT, 0, 0) == 0);
+        if (kind == SMAC_DEV_MOUSE_KB) {
+            CHECK(event(&f, f.device, SMAC_CMD_CURSOR, 0, 0) == 0 && f.ui.cursor_from_pointer);
+            PRESS(CONTEXT);
+            CHECK(!f.ui.cursor_from_pointer && f.ui.research_focus_zone == 1);
+            PRESS(CONTEXT);
+            CHECK(f.ui.research_focus_zone == 0);
+        }
+        if (pad) { PRESS(CURSOR_DOWN); PRESS(SELECT); }
+        else click(&f, lay.research_rows[1]);
+        CHECK(f.ui.screen == SMAC_UI_SCREEN_MAP && f.world.factions[1].research_target == 1 &&
+              !strcmp(f.ui.status_msg, "Research target updated"));
+
+        OPEN_MENU(DATALINKS);
+        render(&f, SMAC_UI_SCREEN_DATALINKS);
+        CHECK(event(&f, other, SMAC_CMD_SELECT, 0, 0) == 0);
+        if (kind == SMAC_DEV_MOUSE_KB) {
+            CHECK(event(&f, f.device, SMAC_CMD_CURSOR, 0, 0) == 0 && f.ui.cursor_from_pointer);
+            PRESS(CONTEXT);
+            CHECK(!f.ui.cursor_from_pointer && f.ui.dl_focus_zone == 1);
+            PRESS(CONTEXT);
+            CHECK(f.ui.dl_focus_zone == 0);
+        }
+        if (pad) { PRESS(CURSOR_RIGHT); }
+        else click(&f, lay.dl_btns[3]);
+        CHECK(f.ui.dl_category == 1);
+        render(&f, SMAC_UI_SCREEN_DATALINKS);
+        if (pad) { PRESS(CONTEXT); PRESS(CURSOR_LEFT); PRESS(SELECT); }
+        else click(&f, lay.dl_btns[4]);
+        CHECK(f.ui.screen == SMAC_UI_SCREEN_MAP);
+
+        OPEN_MENU(REPORTS);
+        render(&f, SMAC_UI_SCREEN_REPORTS);
+        CHECK(event(&f, other, SMAC_CMD_SELECT, 0, 0) == 0);
+        for (int t = 1; t <= SMAC_UI_REP_TAB_COUNT; ++t) {
+            int tab = t % SMAC_UI_REP_TAB_COUNT;
+            if (pad) { PRESS(CURSOR_RIGHT); }
+            else click(&f, lay.rep_tabs[tab]);
+            CHECK(f.ui.rep_tab == tab);
+            render(&f, SMAC_UI_SCREEN_REPORTS);
+        }
+        CHECK(event(&f, other, SMAC_CMD_SELECT, 0, 0) == 0);
+        if (pad) { PRESS(CONTEXT); PRESS(CURSOR_LEFT); PRESS(CURSOR_LEFT); PRESS(SELECT); }
+        else click(&f, lay.rep_btns[4]);
+        render(&f, SMAC_UI_SCREEN_TEXT_ENTRY);
+        CHECK(event(&f, other, SMAC_CMD_SELECT, 0, 0) == 0);
+        CHECK(!strcmp(f.ui.text_buf, "Original"));
+        if (pad) {
+            PRESS(CONTEXT); PRESS(CURSOR_RIGHT); PRESS(SELECT); PRESS(CONTEXT);
+            PRESS(CONTEXT); PRESS(CURSOR_RIGHT); PRESS(SELECT);
+        } else {
+            click(&f, lay.text_btns[1]);
+            click(&f, lay.text_btns[2]);
+        }
+        CHECK(f.ui.screen == SMAC_UI_SCREEN_TEXT_ENTRY && !strcmp(f.ui.status_msg, "Invalid base name"));
+        if (pad) {
+            PRESS(CONTEXT);
+            PRESS(SELECT);
+            PRESS(CURSOR_DOWN); PRESS(CURSOR_RIGHT); PRESS(SELECT);
+            for (int i = 0; i < 4; ++i) { PRESS(CURSOR_RIGHT); }
+            PRESS(SELECT);
+            PRESS(CURSOR_UP); PRESS(CURSOR_RIGHT); PRESS(CURSOR_RIGHT); PRESS(SELECT);
+            PRESS(CURSOR_RIGHT); PRESS(CURSOR_RIGHT); PRESS(CURSOR_RIGHT); PRESS(SELECT);
+            PRESS(CONTEXT); PRESS(SELECT);
+        } else {
+            click(&f, lay.text_keys[0][0]);
+            click(&f, lay.text_keys[1][1]);
+            click(&f, lay.text_keys[1][5]);
+            click(&f, lay.text_keys[0][7]);
+            click(&f, lay.text_keys[0][0]);
+            click(&f, lay.text_btns[2]);
+        }
+        CHECK(f.ui.screen == SMAC_UI_SCREEN_REPORTS && !strcmp(f.world.bases[0].name, "ALPHA"));
+        if (pad) {
+            CHECK(f.ui.rep_focus_zone == 1 && f.ui.rep_btn_idx == 4);
+            PRESS(CURSOR_LEFT); PRESS(SELECT);
+        } else {
+            click(&f, lay.rep_btns[3]);
+        }
+        CHECK(f.ui.screen == SMAC_UI_SCREEN_BASE && f.ui.open_base_id == b1);
+        PRESS(CANCEL);
+
+        CHECK(!f.ui.show_minimap && f.ui.prefs.show_grid && f.ui.prefs.confirm_actions &&
+              !f.ui.prefs.autosave_turn && !f.ui.prefs.pause_end_turn);
+        OPEN_MENU(PREFS);
+        render(&f, SMAC_UI_SCREEN_PREFS);
+        CHECK(event(&f, other, SMAC_CMD_SELECT, 0, 0) == 0);
+        if (pad) {
+            PRESS(SELECT);
+            PRESS(CURSOR_DOWN); PRESS(SELECT);
+            PRESS(CURSOR_DOWN); PRESS(CURSOR_DOWN); PRESS(SELECT);
+        } else {
+            click(&f, lay.prefs_next[0]);
+            click(&f, lay.prefs_next[1]);
+            click(&f, lay.prefs_next[3]);
+        }
+        CHECK(f.ui.show_minimap && !f.ui.prefs.show_grid && f.ui.prefs.autosave_turn);
+        if (pad) { PRESS(CONTEXT); PRESS(CURSOR_RIGHT); PRESS(SELECT); }
+        else click(&f, lay.prefs_btns[1]);
+        CHECK(f.ui.screen == SMAC_UI_SCREEN_MAP);
+
+        smac_iso_assets assets = {0};
+        const size_t fb_bytes = 800u * 600u * sizeof(uint32_t);
+        uint32_t *prev_fb = malloc(fb_bytes);
+        CHECK(prev_fb != NULL);
+        CHECK(!smac_ui_render(&f.ui, &f.world, &assets, fb, 800, 600));
+        memcpy(prev_fb, fb, fb_bytes);
+        OPEN_MENU(PREFS);
+        if (pad) {
+            PRESS(CURSOR_DOWN); PRESS(SELECT);
+            PRESS(CONTEXT); PRESS(CURSOR_RIGHT); PRESS(SELECT);
+        } else {
+            click(&f, lay.prefs_next[1]);
+            click(&f, lay.prefs_btns[1]);
+        }
+        CHECK(f.ui.screen == SMAC_UI_SCREEN_MAP && f.ui.prefs.show_grid);
+        CHECK(!smac_ui_render(&f.ui, &f.world, &assets, fb, 800, 600));
+        CHECK(memcmp(fb, prev_fb, fb_bytes) != 0);
+        free(prev_fb);
+
+        OPEN_MENU(FILES);
+        render(&f, SMAC_UI_SCREEN_FILES);
+        CHECK(event(&f, other, SMAC_CMD_SELECT, 0, 0) == 0);
+        uint64_t saved = smac_world_hash(&f.world);
+        if (pad) { PRESS(CONTEXT); PRESS(CURSOR_RIGHT); PRESS(CURSOR_RIGHT); PRESS(SELECT); }
+        else click(&f, lay.files_btns[2]);
+        CHECK(f.ui.screen == SMAC_UI_SCREEN_TEXT_ENTRY && f.ui.text_purpose == SMAC_UI_TEXT_SAVE_SLOT);
+        if (pad) {
+            PRESS(CONTEXT); PRESS(CURSOR_RIGHT); PRESS(SELECT); PRESS(CONTEXT);
+            PRESS(CURSOR_UP); PRESS(CURSOR_LEFT); PRESS(SELECT); PRESS(SELECT);
+            PRESS(CONTEXT); PRESS(CURSOR_RIGHT); PRESS(SELECT);
+        } else {
+            click(&f, lay.text_btns[1]);
+            click(&f, lay.text_keys[3][9]);
+            click(&f, lay.text_keys[3][9]);
+            click(&f, lay.text_btns[2]);
+        }
+        CHECK(f.ui.screen == SMAC_UI_SCREEN_TEXT_ENTRY && !strcmp(f.ui.status_msg, "Invalid save name"));
+        if (pad) {
+            PRESS(CURSOR_LEFT); PRESS(SELECT); PRESS(CONTEXT);
+            PRESS(CURSOR_DOWN); PRESS(CURSOR_LEFT); PRESS(CURSOR_LEFT); PRESS(CURSOR_LEFT); PRESS(SELECT);
+            for (int i = 0; i < 4; ++i) { PRESS(CURSOR_RIGHT); }
+            PRESS(SELECT);
+            PRESS(CURSOR_DOWN); PRESS(CURSOR_RIGHT); PRESS(CURSOR_RIGHT); PRESS(SELECT);
+            PRESS(CURSOR_UP); PRESS(CURSOR_RIGHT); PRESS(CURSOR_RIGHT); PRESS(SELECT);
+            PRESS(CURSOR_DOWN); PRESS(CURSOR_DOWN);
+            for (int i = 0; i < 3; ++i) { PRESS(CURSOR_RIGHT); }
+            PRESS(SELECT);
+            PRESS(CONTEXT); PRESS(CURSOR_RIGHT); PRESS(SELECT);
+        } else {
+            click(&f, lay.text_btns[1]);
+            click(&f, lay.text_keys[0][6]);
+            click(&f, lay.text_keys[0][0]);
+            click(&f, lay.text_keys[1][2]);
+            click(&f, lay.text_keys[0][4]);
+            click(&f, lay.text_keys[2][7]);
+            click(&f, lay.text_btns[2]);
+        }
+        CHECK(f.ui.screen == SMAC_UI_SCREEN_FILES && !strcmp(f.ui.status_msg, "File saved"));
+        char path[sizeof dir_tmpl + sizeof "/GAME1.smac"];
+        int len = snprintf(path, sizeof path, "%s/GAME1.smac", dir_tmpl);
+        CHECK(len > 0 && (size_t)len < sizeof path && access(path, F_OK) == 0);
+        render(&f, SMAC_UI_SCREEN_FILES);
+        if (pad) { PRESS(CURSOR_LEFT); PRESS(CURSOR_LEFT); PRESS(CURSOR_LEFT); PRESS(SELECT); }
+        else click(&f, lay.files_btns[5]);
+        CHECK(f.ui.screen == SMAC_UI_SCREEN_MAP);
+
+        char auto_path[sizeof dir_tmpl + sizeof "/AUTO.smac"];
+        len = snprintf(auto_path, sizeof auto_path, "%s/AUTO.smac", dir_tmpl);
+        CHECK(len > 0 && (size_t)len < sizeof auto_path && f.ui.prefs.autosave_turn);
+        CHECK(!smac_ui_set_save_path(&f.ui, auto_path));
+        if (pad) {
+            PRESS(CONTEXT); PRESS(CURSOR_LEFT); PRESS(CURSOR_LEFT);
+            CHECK(f.ui.bar_index == SMAC_UI_BAR_END_TURN);
+            PRESS(SELECT);
+        } else {
+            click(&f, lay.bar_buttons[SMAC_UI_BAR_END_TURN]);
+        }
+        CHECK(smac_world_hash(&f.world) != saved && access(auto_path, F_OK) == 0);
+        CHECK(unlink(auto_path) == 0);
+        CHECK(!smac_ui_set_save_path(&f.ui, NULL));
+
+        OPEN_MENU(FILES);
+        if (pad) { PRESS(SELECT); PRESS(SELECT); }
+        else { click(&f, lay.files_rows[0]); click(&f, lay.files_btns[3]); }
+        CHECK(f.ui.screen == SMAC_UI_SCREEN_MAP && smac_world_hash(&f.world) == saved);
+
+        OPEN_MENU(FILES);
+        PRESS(CURSOR_DOWN);
+        CHECK(f.ui.files_cursor == 0);
+        if (pad) {
+            PRESS(SELECT); PRESS(CURSOR_RIGHT); PRESS(SELECT);
+        } else {
+            click(&f, lay.files_btns[4]);
+        }
+        CHECK(access(path, F_OK) == 0 && access(notes_path, F_OK) == 0 &&
+              !strcmp(f.ui.files_confirm_name, "GAME1.smac") &&
+              !strcmp(f.ui.status_msg, "Press Delete again to confirm"));
+        render(&f, SMAC_UI_SCREEN_FILES);
+        if (pad) { PRESS(SELECT); }
+        else click(&f, lay.files_btns[4]);
+        CHECK(!f.ui.files_confirm_name[0] && !strcmp(f.ui.status_msg, "File deleted") &&
+              access(path, F_OK) != 0 && access(notes_path, F_OK) == 0);
+        if (pad) { PRESS(CURSOR_RIGHT); PRESS(SELECT); }
+        else click(&f, lay.files_btns[5]);
+        CHECK(f.ui.screen == SMAC_UI_SCREEN_MAP);
+        CHECK(unlink(notes_path) == 0 && rmdir(dir_tmpl) == 0);
+
+        OPEN_MENU(PREFS);
+        CHECK(f.ui.prefs.show_grid && f.ui.prefs.autosave_turn && f.ui.show_minimap);
+        if (pad) { PRESS(CONTEXT); PRESS(SELECT); }
+        else click(&f, lay.prefs_btns[0]);
+        CHECK(!f.ui.show_minimap && f.ui.prefs.show_grid && f.ui.prefs.confirm_actions &&
+              !f.ui.prefs.autosave_turn && !f.ui.prefs.pause_end_turn);
+        if (pad) { PRESS(CURSOR_RIGHT); PRESS(SELECT); }
+        else click(&f, lay.prefs_btns[1]);
+        CHECK(f.ui.screen == SMAC_UI_SCREEN_MAP);
+#undef OPEN_MENU
+
+        if (kind == SMAC_DEV_MOUSE_KB) final_hash = smac_world_hash(&f.world);
+        CHECK(smac_world_hash(&f.world) == final_hash);
+        smac_ui_free(&f.ui);
+        smac_world_free(&f.world);
+    }
+
+    fixture f = {0};
+    setup_world(&f.world, 0x06);
+    smac_seats_init(&f.seats);
+    f.device = smac_seats_register(&f.seats, SMAC_DEV_CONTROLLER, "Seat 1", 1);
+    smac_ui_init(&f.ui, &f.world, &f.seats, 800, 600);
+    check_curtain(&f, 1);
+    CHECK(f.ui.prefs.show_grid && f.ui.prefs.confirm_actions && !f.ui.prefs.pause_end_turn);
+    PRESS(SELECT);
+    f.ui.prefs.pause_end_turn = 1;
+    strcpy(f.ui.text_buf, "Private draft");
+    strcpy(f.ui.files_confirm_name, "Private.smac");
+    f.ui.menu_confirm_retire = f.ui.orders_confirm_disband = f.ui.confirm_end_turn = 1;
+    f.ui.research_cursor = f.ui.dl_cursor = f.ui.rep_cursor = f.ui.files_cursor = 1;
+    CHECK(!smac_ui_end_turn_and_advance(&f.ui, &f.world, &f.seats));
+    check_curtain(&f, 2);
+    CHECK(f.ui.prefs.show_grid && f.ui.prefs.confirm_actions && f.ui.prefs.pause_end_turn);
+    CHECK(!f.ui.text_buf[0] && !f.ui.research_cursor && !f.ui.dl_cursor &&
+          !f.ui.rep_cursor && !f.ui.files_cursor && !f.ui.files_confirm_name[0] &&
+          !f.ui.menu_confirm_retire && !f.ui.orders_confirm_disband && !f.ui.confirm_end_turn);
+    smac_ui_free(&f.ui);
+    smac_world_free(&f.world);
+
+    smac_ui_layout lay;
+    smac_ui_compute_layout(800, 600, &lay);
+    smac_seats_init(&f.seats);
+    f.device = smac_seats_register(&f.seats, SMAC_DEV_MOUSE_KB, "Input", SMAC_SEAT_MOUSE_INSTANCE);
+    CHECK(!smac_seats_adopt(&f.seats, f.device, 1));
+
+    setup_world(&f.world, 0x02);
+    smac_ui_init(&f.ui, &f.world, &f.seats, 800, 600);
+    PRESS(MENU);
+    click(&f, lay.menu_items[SMAC_UI_MENU_PREFS]);
+    click(&f, lay.prefs_next[4]);
+    CHECK(f.ui.prefs.pause_end_turn);
+    click(&f, lay.prefs_btns[1]);
+    CHECK(f.world.units[1].alive && f.world.units[1].moves_thirds > 0);
+    uint32_t turn = f.world.turn;
+    click(&f, lay.bar_buttons[SMAC_UI_BAR_END_TURN]);
+    CHECK(f.ui.confirm_end_turn == 1 && f.world.turn == turn &&
+          !strcmp(f.ui.status_msg, "Units have moves - press End Turn again"));
+    PRESS(CANCEL);
+    CHECK(!f.ui.confirm_end_turn && f.world.turn == turn);
+    click(&f, lay.bar_buttons[SMAC_UI_BAR_END_TURN]);
+    CHECK(f.ui.confirm_end_turn == 1 && f.world.turn == turn);
+    click(&f, lay.bar_buttons[SMAC_UI_BAR_END_TURN]);
+    CHECK(!f.ui.confirm_end_turn && f.world.turn == turn + 1);
+    smac_ui_free(&f.ui);
+    smac_world_free(&f.world);
+
+    setup_world(&f.world, 0x02);
+    smac_ui_init(&f.ui, &f.world, &f.seats, 800, 600);
+    CHECK(f.ui.prefs.confirm_actions);
+    f.ui.selected_unit_id = f.world.units[1].id;
+    PRESS(MENU);
+    click(&f, lay.menu_items[SMAC_UI_MENU_ORDERS]);
+    click(&f, lay.orders_rows[3]);
+    CHECK(f.world.units[1].alive && f.ui.orders_confirm_disband == 1 &&
+          !strcmp(f.ui.status_msg, "Press Disband again to confirm"));
+    render(&f, SMAC_UI_SCREEN_ORDERS);
+    PRESS(CURSOR_UP);
+    CHECK(!f.ui.orders_confirm_disband);
+    PRESS(CURSOR_DOWN);
+    PRESS(SELECT);
+    CHECK(f.world.units[1].alive && f.ui.orders_confirm_disband == 1);
+    PRESS(SELECT);
+    CHECK(!f.world.units[1].alive);
+    PRESS(MENU);
+    click(&f, lay.menu_items[SMAC_UI_MENU_PREFS]);
+    click(&f, lay.prefs_next[2]);
+    CHECK(!f.ui.prefs.confirm_actions);
+    click(&f, lay.prefs_btns[1]);
+    PRESS(MENU);
+    click(&f, lay.menu_items[SMAC_UI_MENU_RETIRE]);
+    CHECK(f.world.victory_type == SMAC_VICTORY_RETIREMENT);
+    smac_ui_free(&f.ui);
+    smac_world_free(&f.world);
+
+    char bulk_dir[192];
+    int dlen = snprintf(bulk_dir, sizeof bulk_dir, "%s/smac_bulk_XXXXXX", tmp);
+    CHECK(dlen > 0 && (size_t)dlen < sizeof bulk_dir && mkdtemp(bulk_dir) != NULL);
+    char save_path[sizeof bulk_dir + sizeof "/save_35.smac"];
+    for (int i = 35; i >= 1; --i) {
+        int len = snprintf(save_path, sizeof save_path, "%s/save_%02d.smac", bulk_dir, i);
+        CHECK(len > 0 && (size_t)len < sizeof save_path);
+        FILE *save_file = fopen(save_path, "w");
+        CHECK(save_file != NULL && fclose(save_file) == 0);
+    }
+    char unrelated_path[sizeof bulk_dir + sizeof "/unrelated.txt"];
+    int len = snprintf(unrelated_path, sizeof unrelated_path, "%s/unrelated.txt", bulk_dir);
+    CHECK(len > 0 && (size_t)len < sizeof unrelated_path);
+    FILE *unrelated = fopen(unrelated_path, "w");
+    CHECK(unrelated != NULL && fclose(unrelated) == 0);
+
+    setup_world(&f.world, 0x02);
+    smac_ui_init(&f.ui, &f.world, &f.seats, 800, 600);
+    CHECK(!smac_ui_set_save_dir(&f.ui, bulk_dir));
+    PRESS(MENU);
+    click(&f, lay.menu_items[SMAC_UI_MENU_FILES]);
+    for (int i = 0; i < 34; ++i) { PRESS(CURSOR_DOWN); }
+    CHECK(f.ui.files_cursor == 34 && f.ui.files_scroll == 27);
+    PRESS(CURSOR_DOWN);
+    CHECK(f.ui.files_cursor == 34 && f.ui.files_scroll == 27);
+    PRESS(SELECT);
+    CHECK(f.ui.files_focus_zone == 1);
+    PRESS(CURSOR_RIGHT);
+    CHECK(f.ui.files_btn_idx == 4);
+    PRESS(SELECT);
+    len = snprintf(save_path, sizeof save_path, "%s/save_35.smac", bulk_dir);
+    CHECK(len > 0 && (size_t)len < sizeof save_path && access(save_path, F_OK) == 0);
+    CHECK(!strcmp(f.ui.files_confirm_name, "save_35.smac"));
+    PRESS(SELECT);
+    CHECK(access(save_path, F_OK) != 0 && access(unrelated_path, F_OK) == 0);
+    PRESS(CURSOR_RIGHT);
+    PRESS(SELECT);
+    CHECK(f.ui.screen == SMAC_UI_SCREEN_MAP);
+    for (int i = 1; i <= 34; ++i) {
+        len = snprintf(save_path, sizeof save_path, "%s/save_%02d.smac", bulk_dir, i);
+        CHECK(len > 0 && (size_t)len < sizeof save_path && unlink(save_path) == 0);
+    }
+    CHECK(unlink(unrelated_path) == 0);
+    CHECK(rmdir(bulk_dir) == 0);
+    smac_ui_free(&f.ui);
+    smac_world_free(&f.world);
+}
+
 static void test_owner_session_optional(void)
 {
     const char *dir = getenv("SMAC_OWNER_DIR"), *ppm = getenv("SMAC_DUMP_UI_PPM");
@@ -1190,6 +1596,23 @@ static void test_owner_session_optional(void)
         CHECK(s.ui.screen == SMAC_UI_SCREEN_ORDERS && !smac_session_render(&s));
         OWNER(SMAC_CMD_CANCEL);
     }
+    const struct {
+        unsigned menu;
+        smac_ui_screen screen;
+    } screens[] = {
+        {SMAC_UI_MENU_RESEARCH, SMAC_UI_SCREEN_RESEARCH},
+        {SMAC_UI_MENU_DATALINKS, SMAC_UI_SCREEN_DATALINKS},
+        {SMAC_UI_MENU_REPORTS, SMAC_UI_SCREEN_REPORTS},
+        {SMAC_UI_MENU_PREFS, SMAC_UI_SCREEN_PREFS},
+    };
+    for (size_t i = 0; i < COUNT(screens); ++i) {
+        CHECK(s.ui.screen == SMAC_UI_SCREEN_MAP);
+        OWNER(SMAC_CMD_MENU);
+        for (unsigned j = 0; j < screens[i].menu; ++j) { OWNER(SMAC_CMD_CURSOR_DOWN); }
+        OWNER(SMAC_CMD_SELECT);
+        CHECK(s.ui.screen == screens[i].screen && !smac_session_render(&s));
+        OWNER(SMAC_CMD_CANCEL);
+    }
     CHECK(s.ui.screen == SMAC_UI_SCREEN_MAP);
     smac_session_close(&s);
     #undef OWNER
@@ -1203,6 +1626,7 @@ int main(void)
     test_disk_save_and_device_switch();
     test_l3_screens_base_socio_workshop();
     test_l3_screens_diplo_council_orders_probe();
+    test_l3_screens_research_datalinks_reports_prefs_text_files();
     test_owner_session_optional();
     return EXIT_SUCCESS;
 }

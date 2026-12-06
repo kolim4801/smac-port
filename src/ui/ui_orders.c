@@ -158,6 +158,7 @@ int smac_ui_open_orders(smac_ui_state *ui, const smac_world *w)
     if (!u) return 0;
     ui->selected_unit_id = u->id;
     ui->screen = SMAC_UI_SCREEN_ORDERS;
+    ui->orders_confirm_disband = 0;
     ui->orders_focus_zone = ui->orders_cursor = ui->orders_scroll = ui->orders_btn_idx = 0;
     return 1;
 }
@@ -171,6 +172,7 @@ static int orders_status(smac_ui_state *ui, const char *message)
 static int close_orders(smac_ui_state *ui)
 {
     ui->screen = SMAC_UI_SCREEN_MAP;
+    ui->orders_confirm_disband = 0;
     return 1;
 }
 
@@ -181,6 +183,7 @@ static int execute_order(smac_ui_state *ui, smac_world *w, smac_seats *seats_opt
     const char *failure = "Order failed";
     int result;
 
+    if (item->kind != ORDER_DISBAND) ui->orders_confirm_disband = 0;
     switch (item->kind) {
     case ORDER_CLEAR:
         result = smac_world_set_unit_order(w, uid, SMAC_ORDER_NONE);
@@ -240,6 +243,11 @@ static int execute_order(smac_ui_state *ui, smac_world *w, smac_seats *seats_opt
         failure = "Cannot terraform";
         break;
     case ORDER_DISBAND:
+        if (ui->prefs.confirm_actions && !ui->orders_confirm_disband) {
+            ui->orders_confirm_disband = 1;
+            return orders_status(ui, "Press Disband again to confirm");
+        }
+        ui->orders_confirm_disband = 0;
         result = smac_world_disband_unit(w, uid);
         success = "Unit disbanded";
         failure = "Cannot disband";
@@ -279,6 +287,7 @@ static void clamp_orders_list(uint8_t *cursor, uint8_t *scroll, int count)
 
 static int scroll_orders(smac_ui_state *ui, int count, int dir)
 {
+    ui->orders_confirm_disband = 0;
     int scroll = clamp_index(ui->orders_scroll + dir, 0, max_orders_scroll(count));
     int last_visible = clamp_index(scroll + SMAC_UI_ORDERS_VISIBLE_ROWS - 1, scroll, count - 1);
     ui->orders_scroll = (uint8_t)scroll;
@@ -331,6 +340,7 @@ int smac_ui_handle_orders_event(smac_ui_state *ui, smac_world *w, smac_seats *se
         ui->cursor_from_pointer = 0;
         ui->pointer_device = -1;
         if (ui->orders_focus_zone == 0) {
+            ui->orders_confirm_disband = 0;
             int dir = ev->cmd == SMAC_CMD_CURSOR_UP ? -1 : 1;
             ui->orders_cursor = (uint8_t)clamp_index(ui->orders_cursor + dir, 0, count - 1);
             clamp_orders_list(&ui->orders_cursor, &ui->orders_scroll, count);
@@ -404,7 +414,9 @@ void smac_ui_render_orders(const smac_ui_state *ui, const smac_world *w,
         smac_ui_rect rect = lay->orders_rows[row];
         smac_ui_draw_panel(fb, vw, vh, rect, selected ? 0x263F56FFu : 0x182634FFu,
                            selected && ui->orders_focus_zone == 0 ? 0x80BDDFFFu : 0x3A5872FFu);
-        smac_ui_draw_label(assets, fb, vw, vh, rect, items[index].label, 0);
+        const char *row_label = items[index].kind == ORDER_DISBAND && ui->orders_confirm_disband
+            ? "Confirm Disband?" : items[index].label;
+        smac_ui_draw_label(assets, fb, vw, vh, rect, row_label, 0);
     }
     for (int btn = 0; btn < SMAC_UI_ORDERS_BTN_COUNT; ++btn) {
         smac_ui_draw_button(assets, fb, vw, vh, lay->orders_btns[btn], buttons[btn],

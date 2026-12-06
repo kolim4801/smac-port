@@ -545,6 +545,21 @@ static int research_target_available(const smac_world *w, uint8_t fac, int32_t t
            faction_has_tech(w, fac, w->rules->techs[t].preq2_idx);
 }
 
+int smac_world_can_research(const smac_world *w, uint8_t faction_id, int32_t tech_idx)
+{
+    return w && w->rules && w->rules->techs && faction_id > 0 &&
+           faction_id < SMAC_SIM_MAX_FACTIONS && w->factions[faction_id].active &&
+           research_target_available(w, faction_id, tech_idx);
+}
+
+int smac_world_set_research(smac_world *w, uint8_t faction_id, int32_t tech_idx)
+{
+    if (!w || faction_id != w->active_faction ||
+        !smac_world_can_research(w, faction_id, tech_idx)) return -1;
+    w->factions[faction_id].research_target = tech_idx;
+    return 0;
+}
+
 static int32_t pick_research_target(const smac_world *w, uint8_t fac)
 {
     if (!w->rules || !w->rules->techs) return -1;
@@ -737,6 +752,31 @@ static const smac_sim_tile *worked_tile(const smac_world *w, const smac_sim_base
     int32_t dx, dy;
     smac_sim_base_radius_offset(slot, &dx, &dy);
     return smac_world_tile_at_const(w, b->x + dx, b->y + dy);
+}
+
+int smac_world_rename_base(smac_world *w, uint32_t base_id, const char *name)
+{
+    if (!w || !name || !w->active_faction ||
+        w->active_faction >= SMAC_SIM_MAX_FACTIONS) return -1;
+
+    size_t bi;
+    if (smac_sim_find_base_index(w, base_id, &bi) || !w->bases[bi].alive ||
+        w->bases[bi].faction_id != w->active_faction) return -1;
+
+    while (*name == ' ') ++name;
+    size_t len = strlen(name);
+    while (len && name[len - 1] == ' ') --len;
+    if (!len) return -1;
+
+    for (size_t i = 0; i < len; ++i) {
+        unsigned char ch = (unsigned char)name[i];
+        if (ch < 0x20 || ch >= 0x7F) return -1;
+    }
+
+    if (len >= SMAC_SIM_NAME_BYTES) len = SMAC_SIM_NAME_BYTES - 1;
+    memmove(w->bases[bi].name, name, len);
+    w->bases[bi].name[len] = '\0';
+    return 0;
 }
 
 int smac_world_toggle_worked(smac_world *w, uint32_t base_id, uint8_t radius_slot)

@@ -20,7 +20,13 @@ typedef enum smac_ui_screen {
     SMAC_UI_SCREEN_DIPLO,
     SMAC_UI_SCREEN_COUNCIL,
     SMAC_UI_SCREEN_ORDERS,
-    SMAC_UI_SCREEN_PROBE
+    SMAC_UI_SCREEN_PROBE,
+    SMAC_UI_SCREEN_RESEARCH,
+    SMAC_UI_SCREEN_DATALINKS,
+    SMAC_UI_SCREEN_REPORTS,
+    SMAC_UI_SCREEN_PREFS,
+    SMAC_UI_SCREEN_TEXT_ENTRY,
+    SMAC_UI_SCREEN_FILES
 } smac_ui_screen;
 
 enum {
@@ -42,6 +48,11 @@ enum {
     SMAC_UI_MENU_DIPLO,
     SMAC_UI_MENU_COUNCIL,
     SMAC_UI_MENU_ORDERS,
+    SMAC_UI_MENU_RESEARCH,
+    SMAC_UI_MENU_DATALINKS,
+    SMAC_UI_MENU_REPORTS,
+    SMAC_UI_MENU_PREFS,
+    SMAC_UI_MENU_FILES,
     SMAC_UI_MENU_CORNER_MARKET,
     SMAC_UI_MENU_RETIRE,
     SMAC_UI_MENU_QUIT,
@@ -58,6 +69,19 @@ enum {
     SMAC_UI_BASE_ACT_NEXT_BASE,
     SMAC_UI_BASE_ACT_COUNT
 };
+
+typedef struct smac_ui_prefs {
+    uint8_t show_grid;
+    uint8_t confirm_actions;
+    uint8_t autosave_turn;
+    uint8_t pause_end_turn;
+} smac_ui_prefs;
+
+typedef enum smac_ui_text_purpose {
+    SMAC_UI_TEXT_NONE = 0,
+    SMAC_UI_TEXT_RENAME_BASE,
+    SMAC_UI_TEXT_SAVE_SLOT
+} smac_ui_text_purpose;
 
 typedef struct smac_ui_state {
     smac_ui_screen screen;
@@ -92,7 +116,23 @@ typedef struct smac_ui_state {
     uint8_t probe_focus_zone, probe_mission_cursor, probe_opt_row, probe_btn_idx;
     uint8_t probe_frame_faction, probe_high_security;
     int16_t probe_target_tech, probe_target_facility;
+    uint8_t research_focus_zone, research_cursor, research_scroll, research_btn_idx;
+    uint8_t dl_focus_zone, dl_category, dl_btn_idx;
+    uint16_t dl_cursor, dl_scroll;
+    uint8_t rep_focus_zone, rep_tab, rep_btn_idx;
+    uint16_t rep_cursor, rep_scroll;
+    smac_ui_prefs prefs;
+    uint8_t prefs_focus_zone, prefs_row, prefs_btn_idx;
+    uint8_t files_focus_zone, files_btn_idx;
+    uint16_t files_cursor, files_scroll;
+    char files_confirm_name[48];
+    uint8_t text_purpose, text_return_screen, text_focus_zone, text_key_row, text_key_col, text_btn_idx;
+    uint32_t text_target_id;
+    char text_buf[64];
     uint8_t menu_cursor;         /* 0..SMAC_UI_MENU_COUNT-1 */
+    uint8_t menu_confirm_retire;
+    uint8_t orders_confirm_disband;
+    uint8_t confirm_end_turn;
     uint8_t ending_cursor;       /* 0 = Continue, 1 = Quit */
     uint8_t cursor_from_pointer; /* 1 after pointer/touch, 0 after directional step */
     uint8_t show_minimap;
@@ -107,6 +147,7 @@ typedef struct smac_ui_state {
     uint8_t *checkpoint_buf;
     size_t checkpoint_len;
     char save_path[256];        /* non-empty path persists checkpoints across sessions */
+    char save_dir[256];
     char status_msg[96];
 } smac_ui_state;
 
@@ -115,6 +156,7 @@ void smac_ui_init(smac_ui_state *ui, const smac_world *w, smac_seats *seats_opt,
 void smac_ui_free(smac_ui_state *ui);
 void smac_ui_resize(smac_ui_state *ui, unsigned vw, unsigned vh);
 int smac_ui_set_save_path(smac_ui_state *ui, const char *path);
+int smac_ui_set_save_dir(smac_ui_state *ui, const char *dir);
 
 /* Advances non-human AI factions until a human faction is active; if multi-human
  * hotseat switched players (or initial multi-human start), engages neutral

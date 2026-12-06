@@ -116,6 +116,7 @@ typedef struct smac_iso_camera {
     uint16_t tile_w;
     uint16_t tile_h;
     uint16_t elev_px;
+    uint8_t hide_grid; /* 0 draws tile grid outlines, 1 suppresses them. */
 } smac_iso_camera;
 
 void smac_iso_assets_init(smac_iso_assets *a);

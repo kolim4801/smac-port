@@ -486,7 +486,7 @@ int smac_iso_render_world(const smac_world *w, smac_iso_assets *assets, const sm
                 const smac_iso_swatch *s = explored && assets && assets->has_biome[b] ? &assets->biomes[b] : NULL;
                 if (s && (!s->rgba || !s->width || !s->height)) s = NULL;
                 uint32_t fill = explored ? shade_rgb(fallback[b], light, 100) : SHROUD;
-                uint32_t grid = explored ? shade_rgb(0x101822FFu, light, 100) : SHROUD_GRID;
+                uint32_t grid = cam->hide_grid ? 0u : (explored ? shade_rgb(0x101822FFu, light, 100) : SHROUD_GRID);
                 uint32_t edges[4] = {grid, grid, grid, grid};
                 if (tx == cursor_x && ty == cursor_y) {
                     for (int i = 0; i < 4; ++i) edges[i] = 0xFFD848FFu;

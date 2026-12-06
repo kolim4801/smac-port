@@ -607,6 +607,9 @@ int smac_world_set_base_prod(smac_world *w, uint32_t base_id,
                              uint8_t is_facility, uint16_t item_id);
 int smac_world_toggle_worked(smac_world *w, uint32_t base_id,
                              uint8_t radius_slot);
+int smac_world_can_research(const smac_world *w, uint8_t faction_id, int32_t tech_idx);
+int smac_world_set_research(smac_world *w, uint8_t faction_id, int32_t tech_idx);
+int smac_world_rename_base(smac_world *w, uint32_t base_id, const char *name);
 int smac_world_end_turn(smac_world *w);
 int smac_world_faction_has_tech(const smac_world *w, uint8_t faction_id, int16_t preq);
 int32_t smac_world_faction_social(const smac_world *w, uint8_t faction_id,

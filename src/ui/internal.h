@@ -21,6 +21,21 @@ enum {
     SMAC_UI_PROBE_VISIBLE_MISSIONS = 8,
     SMAC_UI_PROBE_OPT_COUNT = 3,
     SMAC_UI_PROBE_BTN_COUNT = 2,
+    SMAC_UI_RESEARCH_VISIBLE_ROWS = 8,
+    SMAC_UI_RESEARCH_BTN_COUNT = 5,
+    SMAC_UI_DL_CAT_COUNT = 8,
+    SMAC_UI_DL_VISIBLE_ROWS = 8,
+    SMAC_UI_DL_BTN_COUNT = 5,
+    SMAC_UI_REP_TAB_COUNT = 4,
+    SMAC_UI_REP_VISIBLE_ROWS = 8,
+    SMAC_UI_REP_BTN_COUNT = 6,
+    SMAC_UI_PREFS_ROW_COUNT = 5,
+    SMAC_UI_PREFS_BTN_COUNT = 2,
+    SMAC_UI_FILES_VISIBLE_ROWS = 8,
+    SMAC_UI_FILES_BTN_COUNT = 6,
+    SMAC_UI_TEXT_KEY_ROWS = 4,
+    SMAC_UI_TEXT_KEY_COLS = 10,
+    SMAC_UI_TEXT_BTN_COUNT = 4,
     SMAC_UI_CONSOLE_REF_W = 1024,
     SMAC_UI_CONSOLE_REF_H = 257,
 };
@@ -64,6 +79,17 @@ typedef struct smac_ui_layout {
     smac_ui_rect probe_panel, probe_mission_rows[SMAC_UI_PROBE_VISIBLE_MISSIONS];
     smac_ui_rect probe_opt_prev[SMAC_UI_PROBE_OPT_COUNT], probe_opt_next[SMAC_UI_PROBE_OPT_COUNT];
     smac_ui_rect probe_btns[SMAC_UI_PROBE_BTN_COUNT];
+    smac_ui_rect research_panel, research_rows[SMAC_UI_RESEARCH_VISIBLE_ROWS];
+    smac_ui_rect research_btns[SMAC_UI_RESEARCH_BTN_COUNT];
+    smac_ui_rect dl_panel, dl_rows[SMAC_UI_DL_VISIBLE_ROWS], dl_detail_box;
+    smac_ui_rect dl_btns[SMAC_UI_DL_BTN_COUNT];
+    smac_ui_rect rep_panel, rep_tabs[SMAC_UI_REP_TAB_COUNT];
+    smac_ui_rect rep_rows[SMAC_UI_REP_VISIBLE_ROWS], rep_btns[SMAC_UI_REP_BTN_COUNT];
+    smac_ui_rect prefs_panel, prefs_prev[SMAC_UI_PREFS_ROW_COUNT], prefs_next[SMAC_UI_PREFS_ROW_COUNT];
+    smac_ui_rect prefs_btns[SMAC_UI_PREFS_BTN_COUNT];
+    smac_ui_rect files_panel, files_rows[SMAC_UI_FILES_VISIBLE_ROWS], files_btns[SMAC_UI_FILES_BTN_COUNT];
+    smac_ui_rect text_panel, text_input_box, text_keys[SMAC_UI_TEXT_KEY_ROWS][SMAC_UI_TEXT_KEY_COLS];
+    smac_ui_rect text_btns[SMAC_UI_TEXT_BTN_COUNT];
     smac_ui_rect handover_panel;
     smac_ui_rect handover_ready_btn;
     smac_ui_rect ending_panel, ending_continue_btn, ending_quit_btn;
@@ -90,6 +116,7 @@ int smac_ui_do_save(smac_ui_state *ui, const smac_world *w);
 void smac_ui_scrub_drafts(smac_ui_state *ui);
 int smac_ui_do_load(smac_ui_state *ui, smac_world *w, smac_seats *seats_opt);
 int smac_ui_end_turn_and_advance(smac_ui_state *ui, smac_world *w, smac_seats *seats_opt);
+int smac_ui_request_end_turn(smac_ui_state *ui, smac_world *w, smac_seats *seats_opt);
 int smac_ui_handle_base_event(smac_ui_state *ui, smac_world *w,
                               const smac_ui_layout *lay, const smac_input_event *ev);
 int smac_ui_handle_menu_event(smac_ui_state *ui, smac_world *w,
@@ -145,5 +172,42 @@ int smac_ui_handle_probe_event(smac_ui_state *ui, smac_world *w, smac_seats *sea
 void smac_ui_render_probe(const smac_ui_state *ui, const smac_world *w,
                           const smac_ui_layout *lay, smac_iso_assets *assets,
                           uint32_t *fb, unsigned vw, unsigned vh);
+
+void smac_ui_open_base_screen(smac_ui_state *ui, uint32_t base_id);
+void smac_ui_open_research(smac_ui_state *ui, const smac_world *w);
+int smac_ui_handle_research_event(smac_ui_state *ui, smac_world *w,
+                                 const smac_ui_layout *lay, const smac_input_event *ev);
+void smac_ui_render_research(const smac_ui_state *ui, const smac_world *w,
+                             const smac_ui_layout *lay, smac_iso_assets *assets,
+                             uint32_t *fb, unsigned vw, unsigned vh);
+void smac_ui_open_datalinks(smac_ui_state *ui, const smac_world *w, uint8_t cat,
+                            uint16_t cursor);
+int smac_ui_handle_datalinks_event(smac_ui_state *ui, const smac_world *w,
+                                  const smac_ui_layout *lay, const smac_input_event *ev);
+void smac_ui_render_datalinks(const smac_ui_state *ui, const smac_world *w,
+                              const smac_ui_layout *lay, smac_iso_assets *assets,
+                              uint32_t *fb, unsigned vw, unsigned vh);
+void smac_ui_open_reports(smac_ui_state *ui, const smac_world *w, uint8_t tab);
+int smac_ui_handle_reports_event(smac_ui_state *ui, smac_world *w,
+                                const smac_ui_layout *lay, const smac_input_event *ev);
+void smac_ui_render_reports(const smac_ui_state *ui, const smac_world *w,
+                            const smac_ui_layout *lay, smac_iso_assets *assets,
+                            uint32_t *fb, unsigned vw, unsigned vh);
+void smac_ui_open_prefs(smac_ui_state *ui);
+int smac_ui_handle_prefs_event(smac_ui_state *ui, const smac_ui_layout *lay,
+                              const smac_input_event *ev);
+void smac_ui_render_prefs(const smac_ui_state *ui, const smac_ui_layout *lay,
+                          smac_iso_assets *assets, uint32_t *fb, unsigned vw, unsigned vh);
+void smac_ui_open_files(smac_ui_state *ui);
+int smac_ui_handle_files_event(smac_ui_state *ui, smac_world *w, smac_seats *seats_opt,
+                              const smac_ui_layout *lay, const smac_input_event *ev);
+void smac_ui_render_files(const smac_ui_state *ui, const smac_ui_layout *lay,
+                          smac_iso_assets *assets, uint32_t *fb, unsigned vw, unsigned vh);
+void smac_ui_open_text_entry(smac_ui_state *ui, uint8_t purpose, uint8_t return_screen,
+                             uint32_t target_id, const char *initial);
+int smac_ui_handle_text_entry_event(smac_ui_state *ui, smac_world *w, smac_seats *seats_opt,
+                                   const smac_ui_layout *lay, const smac_input_event *ev);
+void smac_ui_render_text_entry(const smac_ui_state *ui, const smac_ui_layout *lay,
+                               smac_iso_assets *assets, uint32_t *fb, unsigned vw, unsigned vh);
 
 #endif

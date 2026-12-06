@@ -420,9 +420,11 @@ int smac_ui_handle_menu_event(smac_ui_state *ui, smac_world *w, smac_seats *seat
 {
     switch (ev->cmd) {
     case SMAC_CMD_CANCEL: case SMAC_CMD_NAV_BACK: case SMAC_CMD_MENU:
+        ui->menu_confirm_retire = 0;
         break;
     case SMAC_CMD_CURSOR_UP: case SMAC_CMD_CURSOR_DOWN: {
         unsigned step = ev->cmd == SMAC_CMD_CURSOR_UP ? SMAC_UI_MENU_COUNT - 1 : 1;
+        ui->menu_confirm_retire = 0;
         ui->cursor_from_pointer = 0;
         ui->menu_cursor = (ui->menu_cursor + step) % SMAC_UI_MENU_COUNT;
         return 1;
@@ -435,18 +437,23 @@ int smac_ui_handle_menu_event(smac_ui_state *ui, smac_world *w, smac_seats *seat
             if (i == SMAC_UI_MENU_COUNT) return 0;
             ui->menu_cursor = i;
         }
+        if (ui->menu_cursor != SMAC_UI_MENU_RETIRE) ui->menu_confirm_retire = 0;
+        if (ui->menu_cursor != SMAC_UI_MENU_END_TURN) ui->confirm_end_turn = 0;
         switch (ui->menu_cursor) {
         case SMAC_UI_MENU_RESUME: break;
         case SMAC_UI_MENU_SAVE: smac_ui_do_save(ui, w); break;
         case SMAC_UI_MENU_LOAD: return smac_ui_do_load(ui, w, seats_opt);
         case SMAC_UI_MENU_END_TURN:
-            ui->screen = SMAC_UI_SCREEN_MAP;
-            (void)smac_ui_end_turn_and_advance(ui, w, seats_opt);
-            return 1;
+            return smac_ui_request_end_turn(ui, w, seats_opt);
         case SMAC_UI_MENU_SOCIO: smac_ui_open_socio(ui, w); return 1;
         case SMAC_UI_MENU_WORKSHOP: smac_ui_open_workshop(ui, w); return 1;
         case SMAC_UI_MENU_DIPLO: smac_ui_open_diplo(ui, w); return 1;
         case SMAC_UI_MENU_COUNCIL: smac_ui_open_council(ui, w); return 1;
+        case SMAC_UI_MENU_RESEARCH: smac_ui_open_research(ui, w); return 1;
+        case SMAC_UI_MENU_DATALINKS: smac_ui_open_datalinks(ui, w, 0, 0); return 1;
+        case SMAC_UI_MENU_REPORTS: smac_ui_open_reports(ui, w, 0); return 1;
+        case SMAC_UI_MENU_PREFS: smac_ui_open_prefs(ui); return 1;
+        case SMAC_UI_MENU_FILES: smac_ui_open_files(ui); return 1;
         case SMAC_UI_MENU_ORDERS:
             if (!smac_ui_open_orders(ui, w)) {
                 ui->screen = SMAC_UI_SCREEN_MAP;
@@ -461,6 +468,11 @@ int smac_ui_handle_menu_event(smac_ui_state *ui, smac_world *w, smac_seats *seat
                                       : "Cannot corner market");
             return set_status(ui, "Cornering Global Energy Market");
         case SMAC_UI_MENU_RETIRE:
+            if (ui->prefs.confirm_actions && !ui->menu_confirm_retire) {
+                ui->menu_confirm_retire = 1;
+                return set_status(ui, "Press Retire again to confirm");
+            }
+            ui->menu_confirm_retire = 0;
             if (smac_world_retire(w, w->active_faction) != 0)
                 return set_status(ui, "Cannot retire");
             if (w->victory_type && !w->game_continued) {

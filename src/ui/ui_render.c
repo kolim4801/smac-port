@@ -144,8 +144,11 @@ static void draw_bars(canvas c, const smac_ui_layout *lay, const smac_ui_state *
     }
     label(c, (smac_ui_rect){bottom.x + 6, bottom.y + 1,
                           lay->bar_buttons[0].x - bottom.x - 12, bottom.h - 2}, s, 0);
-    for (unsigned i = 0; i < SMAC_UI_BAR_COUNT; ++i)
-        button(c, lay->bar_buttons[i], smac_ui_bar_label(i), ui->bar_focus && ui->bar_index == i);
+    for (unsigned i = 0; i < SMAC_UI_BAR_COUNT; ++i) {
+        const char *bar_label = i == SMAC_UI_BAR_END_TURN && ui->confirm_end_turn
+            ? "End Turn?" : smac_ui_bar_label(i);
+        button(c, lay->bar_buttons[i], bar_label, ui->bar_focus && ui->bar_index == i);
+    }
 }
 
 typedef struct {
@@ -312,8 +315,11 @@ static void draw_console(canvas c, const smac_ui_layout *lay, const smac_ui_stat
                             console_x(scale, 1010) - summary_x, 18};
     label(c, summary, s, 0);
 
-    for (unsigned i = 0; i < SMAC_UI_BAR_COUNT; ++i)
-        button(c, lay->bar_buttons[i], smac_ui_bar_label(i), ui->bar_focus && ui->bar_index == i);
+    for (unsigned i = 0; i < SMAC_UI_BAR_COUNT; ++i) {
+        const char *bar_label = i == SMAC_UI_BAR_END_TURN && ui->confirm_end_turn
+            ? "End Turn?" : smac_ui_bar_label(i);
+        button(c, lay->bar_buttons[i], bar_label, ui->bar_focus && ui->bar_index == i);
+    }
 }
 
 static void prod_row(canvas c, smac_ui_rect r, const char *s, int selected)
@@ -519,7 +525,9 @@ int smac_ui_render(smac_ui_state *ui, const smac_world *w, smac_iso_assets *asse
         button(c, lay.handover_ready_btn, "READY", 0);
         return 0;
     }
-    if (smac_iso_render_world(w, assets, &ui->cam, id, ui->cursor_x, ui->cursor_y, fb, vw, vh))
+    smac_iso_camera cam = ui->cam;
+    cam.hide_grid = !ui->prefs.show_grid;
+    if (smac_iso_render_world(w, assets, &cam, id, ui->cursor_x, ui->cursor_y, fb, vw, vh))
         return -1;
     if (lay.has_console && assets->console_bezel.rgba) {
         draw_console(c, &lay, ui, w, f, id);
@@ -542,6 +550,18 @@ int smac_ui_render(smac_ui_state *ui, const smac_world *w, smac_iso_assets *asse
         smac_ui_render_orders(ui, w, &lay, assets, fb, vw, vh);
     } else if (ui->screen == SMAC_UI_SCREEN_PROBE) {
         smac_ui_render_probe(ui, w, &lay, assets, fb, vw, vh);
+    } else if (ui->screen == SMAC_UI_SCREEN_RESEARCH) {
+        smac_ui_render_research(ui, w, &lay, assets, fb, vw, vh);
+    } else if (ui->screen == SMAC_UI_SCREEN_DATALINKS) {
+        smac_ui_render_datalinks(ui, w, &lay, assets, fb, vw, vh);
+    } else if (ui->screen == SMAC_UI_SCREEN_REPORTS) {
+        smac_ui_render_reports(ui, w, &lay, assets, fb, vw, vh);
+    } else if (ui->screen == SMAC_UI_SCREEN_PREFS) {
+        smac_ui_render_prefs(ui, &lay, assets, fb, vw, vh);
+    } else if (ui->screen == SMAC_UI_SCREEN_TEXT_ENTRY) {
+        smac_ui_render_text_entry(ui, &lay, assets, fb, vw, vh);
+    } else if (ui->screen == SMAC_UI_SCREEN_FILES) {
+        smac_ui_render_files(ui, &lay, assets, fb, vw, vh);
     } else if (ui->screen == SMAC_UI_SCREEN_MENU) {
         smac_ui_rect p = lay.menu_panel;
         panel(c, p, steel, edge);
@@ -549,7 +569,11 @@ int smac_ui_render(smac_ui_state *ui, const smac_world *w, smac_iso_assets *asse
         for (unsigned i = 0; i < SMAC_UI_MENU_COUNT; ++i) {
             const char *menu_label = smac_ui_menu_label(i);
             char buf[48];
-            if (i == SMAC_UI_MENU_CORNER_MARKET && smac_world_can_corner_market(w, id)) {
+            if (i == SMAC_UI_MENU_RETIRE && ui->menu_confirm_retire) {
+                menu_label = "Confirm Retire?";
+            } else if (i == SMAC_UI_MENU_END_TURN && ui->confirm_end_turn) {
+                menu_label = "Confirm End Turn";
+            } else if (i == SMAC_UI_MENU_CORNER_MARKET && smac_world_can_corner_market(w, id)) {
                 snprintf(buf, sizeof buf, "Corner Market (%" PRId32 ")", smac_world_corner_market_cost(w, id));
                 menu_label = buf;
             }

@@ -75,6 +75,21 @@ void smac_ui_scrub_drafts(smac_ui_state *ui) {
     ui->probe_focus_zone = ui->probe_mission_cursor = ui->probe_opt_row = ui->probe_btn_idx = 0;
     ui->probe_frame_faction = ui->probe_high_security = 0;
     ui->probe_target_tech = ui->probe_target_facility = -1;
+    ui->research_focus_zone = ui->research_cursor = ui->research_scroll = ui->research_btn_idx = 0;
+    ui->dl_focus_zone = ui->dl_category = ui->dl_btn_idx = 0;
+    ui->dl_cursor = ui->dl_scroll = 0;
+    ui->rep_focus_zone = ui->rep_tab = ui->rep_btn_idx = 0;
+    ui->rep_cursor = ui->rep_scroll = 0;
+    ui->prefs_focus_zone = ui->prefs_row = ui->prefs_btn_idx = 0;
+    ui->files_focus_zone = ui->files_cursor = ui->files_scroll = ui->files_btn_idx = 0;
+    ui->files_confirm_name[0] = '\0';
+    ui->menu_confirm_retire = 0;
+    ui->orders_confirm_disband = 0;
+    ui->confirm_end_turn = 0;
+    ui->text_purpose = ui->text_return_screen = ui->text_focus_zone = 0;
+    ui->text_key_row = ui->text_key_col = ui->text_btn_idx = 0;
+    ui->text_target_id = 0;
+    memset(ui->text_buf, 0, sizeof ui->text_buf);
 }
 static void curtain(smac_ui_state *ui, unsigned pending, smac_seats *seats) {
     ui->screen = SMAC_UI_SCREEN_HANDOVER;
@@ -141,6 +156,9 @@ void smac_ui_init(smac_ui_state *ui, const smac_world *w, smac_seats *seats,
         .pointer_device = -1,
         .cam = {.tile_w = SMAC_ISO_DEFAULT_TILE_W, .tile_h = SMAC_ISO_DEFAULT_TILE_H,
                 .elev_px = SMAC_ISO_DEFAULT_ELEV_PX}};
+    ui->prefs = (smac_ui_prefs){.show_grid = 1, .confirm_actions = 1, .autosave_turn = 0,
+                              .pause_end_turn = 0};
+    ui->cam.hide_grid = 0;
     if (!w) return;
     if (w->victory_type && !w->game_continued) {
         smac_ui_enter_ending(ui, w, seats);
@@ -166,6 +184,29 @@ int smac_ui_set_save_path(smac_ui_state *ui, const char *path) {
     size_t n = strlen(path);
     if (n >= sizeof ui->save_path) return -1;
     memcpy(ui->save_path, path, n + 1);
+    if (ui->save_dir[0] == '\0') {
+        const char *slash = strrchr(path, '/');
+        if (slash) {
+            size_t parent_len = slash == path ? 1 : (size_t)(slash - path);
+            if (parent_len < sizeof ui->save_dir) {
+                memcpy(ui->save_dir, path, parent_len);
+                ui->save_dir[parent_len] = '\0';
+            }
+        }
+    }
+    return 0;
+}
+int smac_ui_set_save_dir(smac_ui_state *ui, const char *dir) {
+    if (!ui) return -1;
+    if (!dir || !*dir) {
+        ui->save_dir[0] = '\0';
+        return 0;
+    }
+    size_t n = strlen(dir);
+    while (n > 1 && dir[n - 1] == '/') --n;
+    if (n >= sizeof ui->save_dir) return -1;
+    memcpy(ui->save_dir, dir, n);
+    ui->save_dir[n] = '\0';
     return 0;
 }
 void smac_ui_free(smac_ui_state *ui) {
@@ -220,12 +261,38 @@ int smac_ui_advance_ai_and_handover(smac_ui_state *ui, smac_world *w, smac_seats
 }
 
 int smac_ui_end_turn_and_advance(smac_ui_state *ui, smac_world *w, smac_seats *seats_opt) {
-    if (!ui || !w) return -1;
+    if (!ui) return -1;
+    ui->confirm_end_turn = 0;
+    if (!w) return -1;
     uint32_t prev_turn = w->turn;
     if (smac_world_end_turn(w) != 0) return -1;
+    if (ui->prefs.autosave_turn && ui->save_path[0] != '\0')
+        (void)smac_ui_do_save(ui, w);
     if (w->turn != prev_turn && (!w->victory_type || w->game_continued))
         (void)smac_world_ai_run_native_turn(w, NULL);
     return smac_ui_advance_ai_and_handover(ui, w, seats_opt);
+}
+
+int smac_ui_request_end_turn(smac_ui_state *ui, smac_world *w, smac_seats *seats_opt) {
+    if (!ui || !w) return 0;
+    if (ui->prefs.pause_end_turn && !ui->confirm_end_turn) {
+        int has_moves = 0;
+        for (size_t i = 0; i < w->unit_count; ++i) {
+            const smac_sim_unit *u = &w->units[i];
+            if (u->alive && u->faction_id == w->active_faction && u->moves_thirds > 0) {
+                has_moves = 1;
+                break;
+            }
+        }
+        ui->confirm_end_turn = 1;
+        ui->screen = SMAC_UI_SCREEN_MAP;
+        return status(ui, has_moves ? "Units have moves - press End Turn again"
+                                    : "End turn paused - press End Turn again");
+    }
+    ui->confirm_end_turn = 0;
+    ui->screen = SMAC_UI_SCREEN_MAP;
+    (void)smac_ui_end_turn_and_advance(ui, w, seats_opt);
+    return 1;
 }
 
 static int open_base(smac_ui_state *ui, uint32_t id) {
@@ -238,30 +305,42 @@ static int open_base(smac_ui_state *ui, uint32_t id) {
     ui->base_radius_slot = 1;
     return 1;
 }
+void smac_ui_open_base_screen(smac_ui_state *ui, uint32_t base_id) {
+    (void)open_base(ui, base_id);
+}
 static int bar_action(smac_ui_state *ui, smac_world *w, smac_seats *seats, unsigned idx) {
     uint32_t uid = ui->selected_unit_id, bid;
     const smac_sim_unit *u = smac_ui_find_unit(w, uid);
     switch (idx) {
-    case SMAC_UI_BAR_NEXT_UNIT: smac_ui_select_next_unit(ui, w); break;
+    case SMAC_UI_BAR_NEXT_UNIT:
+        ui->confirm_end_turn = 0;
+        smac_ui_select_next_unit(ui, w);
+        break;
     case SMAC_UI_BAR_FOUND_BASE:
+        ui->confirm_end_turn = 0;
         if (!uid) smac_world_find_unit_at(w, ui->cursor_x, ui->cursor_y, w->active_faction, &uid);
         if (smac_world_found_base(w, uid, NULL, &bid)) return status(ui, "Cannot found base");
         ui->selected_unit_id = 0;
         return status(ui, "Base founded");
     case SMAC_UI_BAR_OPEN_BASE: {
+        ui->confirm_end_turn = 0;
         bid = friendly_base(w, ui->cursor_x, ui->cursor_y);
         if (!bid && u) bid = friendly_base(w, u->x, u->y);
         const smac_sim_base *b = bid ? NULL : first_base(w);
         return open_base(ui, b ? b->id : bid);
     }
     case SMAC_UI_BAR_END_TURN:
-        (void)smac_ui_end_turn_and_advance(ui, w, seats);
+        return smac_ui_request_end_turn(ui, w, seats);
+    case SMAC_UI_BAR_MENU:
+        ui->screen = SMAC_UI_SCREEN_MENU;
+        ui->menu_cursor = 0;
+        ui->menu_confirm_retire = 0;
         break;
-    case SMAC_UI_BAR_MENU: ui->screen = SMAC_UI_SCREEN_MENU; ui->menu_cursor = 0; break;
     }
     return 1;
 }
 static int activate_tile(smac_ui_state *ui, smac_world *w, int32_t x, int32_t y) {
+    ui->confirm_end_turn = 0;
     uint32_t id;
     const smac_sim_unit *u = smac_ui_find_unit(w, ui->selected_unit_id);
     for (smac_dir dir = SMAC_DIR_N; u && u->faction_id == w->active_faction && dir < SMAC_DIR_COUNT; ++dir) {
@@ -375,10 +454,26 @@ int smac_ui_handle_event(smac_ui_state *ui, smac_world *w, smac_seats *seats, co
         return smac_ui_handle_orders_event(ui, w, seats, &lay, ev);
     if (ui->screen == SMAC_UI_SCREEN_PROBE)
         return smac_ui_handle_probe_event(ui, w, seats, &lay, ev);
+    if (ui->screen == SMAC_UI_SCREEN_RESEARCH)
+        return smac_ui_handle_research_event(ui, w, &lay, ev);
+    if (ui->screen == SMAC_UI_SCREEN_DATALINKS)
+        return smac_ui_handle_datalinks_event(ui, w, &lay, ev);
+    if (ui->screen == SMAC_UI_SCREEN_REPORTS)
+        return smac_ui_handle_reports_event(ui, w, &lay, ev);
+    if (ui->screen == SMAC_UI_SCREEN_PREFS)
+        return smac_ui_handle_prefs_event(ui, &lay, ev);
+    if (ui->screen == SMAC_UI_SCREEN_TEXT_ENTRY)
+        return smac_ui_handle_text_entry_event(ui, w, seats, &lay, ev);
+    if (ui->screen == SMAC_UI_SCREEN_FILES)
+        return smac_ui_handle_files_event(ui, w, seats, &lay, ev);
     switch (ev->cmd) {
     case SMAC_CMD_MENU: return bar_action(ui, w, seats, SMAC_UI_BAR_MENU);
     case SMAC_CMD_MAP_TOGGLE: ui->show_minimap = !ui->show_minimap; return 1;
     case SMAC_CMD_CANCEL: case SMAC_CMD_NAV_BACK:
+        if (ui->confirm_end_turn) {
+            ui->confirm_end_turn = 0;
+            return status(ui, "End turn cancelled");
+        }
         if (ui->bar_focus) { ui->bar_focus = 0; return 1; }
         if (ui->selected_unit_id) { ui->selected_unit_id = 0; return 1; }
         return 0;
