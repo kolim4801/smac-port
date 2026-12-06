@@ -265,6 +265,12 @@ typedef struct smac_combat_result {
     uint32_t defender_strength;
     int16_t attacker_hp_left;
     int16_t defender_hp_left;
+    uint8_t withdrew;
+    uint8_t captured_unit;
+    uint8_t promoted;
+    uint8_t collateral_hits;
+    uint8_t artillery_duel;
+    int32_t energy_loot;
 } smac_combat_result;
 
 /* The world owns its dynamic arrays and borrows rules for its lifetime. */
@@ -369,6 +375,20 @@ int smac_world_base_can_build(const smac_world *w, uint32_t base_id,
 
 int smac_world_move_unit(smac_world *w, uint32_t unit_id, smac_dir dir,
                          smac_combat_result *combat_out);
+int smac_world_combat_odds(const smac_world *w, uint32_t attacker_id,
+                           int32_t dst_x, int32_t dst_y, int use_nerve_gas,
+                           smac_combat_result *out);
+int smac_world_attack_unit(smac_world *w, uint32_t unit_id, smac_dir dir,
+                           int use_nerve_gas, smac_combat_result *combat_out);
+int smac_world_can_bombard(const smac_world *w, uint32_t unit_id,
+                           int32_t dst_x, int32_t dst_y);
+int smac_world_bombard(smac_world *w, uint32_t unit_id, int32_t dst_x, int32_t dst_y,
+                       smac_combat_result *combat_out);
+int smac_world_can_launch_planet_buster(const smac_world *w, uint32_t unit_id,
+                                        int32_t dst_x, int32_t dst_y);
+int smac_world_launch_planet_buster(smac_world *w, uint32_t unit_id,
+                                    int32_t dst_x, int32_t dst_y,
+                                    smac_combat_result *combat_out);
 int smac_world_can_terraform(const smac_world *w, uint32_t unit_id, uint8_t terrain_idx);
 int32_t smac_world_terraform_turns(const smac_world *w, uint32_t unit_id, uint8_t terrain_idx);
 int32_t smac_world_terraform_cost(const smac_world *w, uint32_t unit_id, uint8_t terrain_idx);

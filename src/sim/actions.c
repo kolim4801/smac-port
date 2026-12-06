@@ -29,19 +29,6 @@ static int tile_passable_for_triad(const smac_world *w, int32_t x, int32_t y,
     return 0;
 }
 
-static int64_t with_morale(int64_t strength, uint8_t morale)
-{
-    int32_t mul = 1000 + ((int32_t)morale - 2) * 125;
-    strength = strength * (mul < 500 ? 500 : mul) / 1000;
-    return strength < 1 ? 1 : strength;
-}
-
-static int64_t clamp_combat_value(int64_t value, int64_t min, int64_t max)
-{
-    if (value < min) return min;
-    return value > max ? max : value;
-}
-
 static size_t base_index_at(const smac_world *w, int32_t x, int32_t y)
 {
     uint32_t id;
@@ -111,91 +98,6 @@ void smac_sim_kill_unit(smac_world *w, smac_sim_unit *u)
         smac_sim_recalc_base(w, bi);
 }
 
-static void compute_combat_strengths(const smac_world *w, const smac_sim_unit *att,
-                                     const smac_sim_unit *def, const smac_sim_tile *dst,
-                                     int64_t *out_atk, int64_t *out_dfs)
-{
-    const smac_sim_proto *ap = &w->protos[att->proto_id], *dp = &w->protos[def->proto_id];
-    int64_t atk, dfs;
-    if (ap->is_psi_weapon || dp->is_psi_armor) {
-        uint8_t dt = dp->triad <= 2u ? dp->triad : 0u;
-        atk = 100LL * clamp_combat_value(smac_sim_rule_i32(w->rules, 17 + dt, 0, dt ? 1 : 3), 1, 1000);
-        dfs = 100LL * clamp_combat_value(smac_sim_rule_i32(w->rules, 17 + dt, 1, dt ? 1 : 2), 1, 1000);
-    } else {
-        atk = (ap->offense > 0 ? ap->offense : 1) * 100LL;
-        dfs = (dp->defense > 0 ? dp->defense : 1) * 100LL;
-        if (dst->items & SMAC_ITEM_BASE) {
-            int64_t base_def = clamp_combat_value(smac_sim_rule_i32(w->rules, 21, 0, 25), 0, 1000);
-            dfs = dfs * (100 + base_def) / 100;
-            if (ap->speed == 1 && ap->triad == 0) {
-                int64_t inf_vs_base = clamp_combat_value(smac_sim_rule_i32(w->rules, 27, 0, 25), 0, 1000);
-                atk = atk * (100 + inf_vs_base) / 100;
-            }
-        } else if (dst->rockiness >= 2 || (dst->items & SMAC_ITEM_FUNGUS)) {
-            dfs = dfs * 150 / 100;
-        } else if (ap->speed >= 2 && ap->triad == 0) {
-            int64_t mobile_open = clamp_combat_value(smac_sim_rule_i32(w->rules, 25, 0, 25), 0, 1000);
-            atk = atk * (100 + mobile_open) / 100;
-        }
-        if (!(dst->items & SMAC_ITEM_BASE) && (dst->items & SMAC_ITEM_BUNKER) && dp->triad == 0)
-            dfs = dfs * 150 / 100;
-        if (dp->triad == 0 && dst->altitude_level > SMAC_MAP_SEA_LEVEL_MAX &&
-            smac_sim_tile_has_friendly_sensor(w, def->x, def->y, def->faction_id)) {
-            int64_t sb = clamp_combat_value(smac_sim_rule_i32(w->rules, 40, 0, 25), 0, 1000);
-            dfs = dfs * (100 + sb) / 100;
-        }
-    }
-    if (att->state_flags & SMAC_UNIT_FLAG_DROPPED) {
-        int64_t penalty = clamp_combat_value(smac_sim_rule_i32(w->rules, 28, 0, 50), 0, 100);
-        atk = atk * (100 - penalty) / 100;
-    }
-    *out_atk = clamp_combat_value(with_morale(atk, att->morale), 1, 1000000000LL);
-    *out_dfs = clamp_combat_value(with_morale(dfs, def->morale), 1, 1000000000LL);
-}
-
-static size_t strongest_enemy(const smac_world *w, int32_t x, int32_t y, uint8_t fac,
-                              const smac_sim_unit *att)
-{
-    const smac_sim_tile *dst = att ? smac_world_tile_at_const(w, x, y) : NULL;
-    size_t best = w->unit_count;
-    uint64_t best_num = 0, best_den = 1;
-    int best_hp = 0;
-    for (size_t i = 0; i < w->unit_count; ++i) {
-        const smac_sim_unit *u = &w->units[i];
-        if (!u->alive || u->transport_id || u->faction_id == fac ||
-            u->x != x || u->y != y) continue;
-        if (!att) return i;
-        int64_t atk, dfs;
-        compute_combat_strengths(w, att, u, dst, &atk, &dfs);
-        int is_psi = w->protos[att->proto_id].is_psi_weapon ||
-                     w->protos[u->proto_id].is_psi_armor;
-        uint64_t rounds;
-        if (is_psi && u->max_hp >= 10) {
-            int64_t step = u->max_hp / 10;
-            rounds = (uint64_t)((u->hp + step - 1) / step);
-            if (rounds > 10u) rounds = 10u;
-        } else {
-            rounds = (uint64_t)(u->hp > 0 ? u->hp : 1);
-        }
-        uint64_t num = (uint64_t)dfs * rounds;
-        uint64_t den = (uint64_t)atk;
-        uint64_t q = num / den, r = num % den;
-        uint64_t bq = best_num / best_den, br = best_num % best_den;
-        /* Both remainder products are below 10^18. */
-        uint64_t lhs = r * best_den, rhs = br * den;
-        int better = q != bq ? q > bq :
-                     lhs != rhs ? lhs > rhs :
-                     num != best_num ? num > best_num : u->hp > best_hp;
-        if (best == w->unit_count || better) {
-            best = i;
-            best_num = num;
-            best_den = den;
-            best_hp = u->hp;
-        }
-    }
-    return best;
-}
-
 static int has_enemy_adjacent(const smac_world *w, int32_t x, int32_t y, uint8_t my_fac)
 {
     for (smac_dir dir = SMAC_DIR_N; dir < SMAC_DIR_COUNT; ++dir) {
@@ -215,38 +117,11 @@ static int has_enemy_adjacent(const smac_world *w, int32_t x, int32_t y, uint8_t
     return 0;
 }
 
-static void resolve_combat(smac_world *w, size_t att_idx, size_t def_idx,
-                           int32_t dx, int32_t dy, smac_combat_result *out)
-{
-    smac_sim_unit *att = &w->units[att_idx], *def = &w->units[def_idx];
-    const smac_sim_proto *ap = &w->protos[att->proto_id], *dp = &w->protos[def->proto_id];
-    int is_psi = ap->is_psi_weapon || dp->is_psi_armor;
-    int16_t att_step = is_psi && att->max_hp >= 10 ? (int16_t)(att->max_hp / 10) : 1;
-    int16_t def_step = is_psi && def->max_hp >= 10 ? (int16_t)(def->max_hp / 10) : 1;
-    const smac_sim_tile *dst = smac_world_tile_at_const(w, dx, dy);
-    int64_t atk, dfs;
-    compute_combat_strengths(w, att, def, dst, &atk, &dfs);
-    uint32_t rounds = 0;
-    while (att->hp > 0 && def->hp > 0) {
-        uint32_t roll = smac_rng_below(&w->rng, (uint32_t)(atk + dfs));
-        if (roll < (uint32_t)atk) def->hp = def->hp > def_step ? def->hp - def_step : 0;
-        else att->hp = att->hp > att_step ? att->hp - att_step : 0;
-        ++rounds;
-    }
-    smac_sim_unit *loser = att->hp > 0 ? def : att;
-    smac_sim_kill_unit(w, loser);
-    if (out) *out = (smac_combat_result){
-        .happened = 1, .attacker_won = att->hp > 0,
-        .attacker_id = att->id, .defender_id = def->id, .rounds = rounds,
-        .attacker_strength = (uint32_t)atk, .defender_strength = (uint32_t)dfs,
-        .attacker_hp_left = att->hp, .defender_hp_left = def->hp
-    };
-}
-
 void smac_sim_set_default_production(const smac_world *w, smac_sim_base *b);
 static void open_supply_pod(smac_world *w, uint8_t fac, int32_t x, int32_t y, uint8_t *out_pod);
 static const smac_sim_tile *worked_tile(const smac_world *w, const smac_sim_base *b,
                                         uint8_t slot);
+static int32_t sat_add_i32(int32_t a, int32_t b);
 
 static void clear_unit_order(smac_sim_unit *u)
 {
@@ -281,8 +156,8 @@ static int land_zoc_applies(const smac_world *w, const smac_sim_proto *p)
            w->rules->weapons[p->weapon_id].mode != 11;
 }
 
-int smac_world_move_unit(smac_world *w, uint32_t unit_id, smac_dir dir,
-                         smac_combat_result *combat_out)
+int smac_world_attack_unit(smac_world *w, uint32_t unit_id, smac_dir dir,
+                           int use_nerve_gas, smac_combat_result *combat_out)
 {
     size_t i, bi;
     if (smac_sim_find_unit_index(w, unit_id, &i)) return -1;
@@ -299,13 +174,29 @@ int smac_world_move_unit(smac_world *w, uint32_t unit_id, smac_dir dir,
     smac_sim_tile *dst = smac_world_tile_at(w, nx, ny);
     if (!src || !dst) return -1;
 
+    int has_any_enemy = 0;
+    for (size_t j = 0; j < w->unit_count; ++j) {
+        const smac_sim_unit *e = &w->units[j];
+        if (e->alive && !e->transport_id && e->faction_id != fac && e->x == nx && e->y == ny) {
+            has_any_enemy = 1;
+            break;
+        }
+    }
+    size_t defender = smac_sim_strongest_enemy(w, nx, ny, fac, u, use_nerve_gas);
+    if (has_any_enemy && defender == w->unit_count) return -1;
+    int attack = defender != w->unit_count;
+    if (use_nerve_gas &&
+        (!attack || !smac_sim_nerve_gas_allowed(ap, &w->units[defender], use_nerve_gas)))
+        return -1;
+
     uint32_t base_id, unit_at_dst;
     smac_sim_base *base = NULL;
     if (!smac_world_find_base_at(w, nx, ny, &base_id) &&
         !smac_sim_find_base_index(w, base_id, &bi)) base = &w->bases[bi];
     int capture = base && base->faction_id != fac;
-    size_t defender = strongest_enemy(w, nx, ny, fac, u);
-    int attack = defender != w->unit_count;
+    if ((attack || capture) && ap->triad == 0 &&
+        (ap->ability_flags & SMAC_ABIL_HEAVY_ARTILLERY)) return -1;
+    if ((attack || capture) && smac_sim_is_planet_buster(w, ap)) return -1;
     int open_water = dst->altitude_level <= SMAC_MAP_SEA_LEVEL_MAX &&
                      !(dst->items & SMAC_ITEM_BASE);
     int passable = tile_passable_for_triad(w, nx, ny, dst, ap->triad);
@@ -350,7 +241,7 @@ int smac_world_move_unit(smac_world *w, uint32_t unit_id, smac_dir dir,
     clear_unit_order(u);
     u->state_flags |= SMAC_UNIT_FLAG_MOVED;
     if (attack) {
-        resolve_combat(w, i, defender, nx, ny, combat_out);
+        smac_sim_resolve_combat(w, i, defender, nx, ny, use_nerve_gas, combat_out);
         const smac_chassis *ch = unit_chassis(w, ap);
         if (ch && ch->missile) {
             smac_sim_kill_unit(w, u);
@@ -359,7 +250,7 @@ int smac_world_move_unit(smac_world *w, uint32_t unit_id, smac_dir dir,
     }
     u->moves_thirds -= (int16_t)(cost > u->moves_thirds ? u->moves_thirds : cost);
     if (attack && (!u->alive || (ap->triad == 2 && capture) ||
-                   strongest_enemy(w, nx, ny, fac, NULL) != w->unit_count)) {
+                   smac_sim_strongest_enemy(w, nx, ny, fac, NULL, 0) != w->unit_count)) {
         recalc_base_at(w, ox, oy);
         recalc_base_at(w, nx, ny);
         return 0;
@@ -369,6 +260,25 @@ int smac_world_move_unit(smac_world *w, uint32_t unit_id, smac_dir dir,
     u->transport_id = boarding;
     if (capture) {
         uint8_t old_fac = base->faction_id;
+        size_t old_bases = 1;
+        for (size_t j = 0; j < w->base_count; ++j) {
+            if (j != bi && w->bases[j].alive && w->bases[j].faction_id == old_fac)
+                ++old_bases;
+        }
+        int32_t old_ec = w->factions[old_fac].energy_credits;
+        int32_t loot = old_ec > 0 ? (int32_t)((int64_t)old_ec / (int64_t)old_bases) : 0;
+        if (base->pop_size > 1) {
+            if (use_nerve_gas)
+                base->pop_size = (uint8_t)(base->pop_size / 2 > 1 ? base->pop_size / 2 : 1);
+            else
+                --base->pop_size;
+        }
+        if (loot > 0) {
+            w->factions[old_fac].energy_credits -= loot;
+            w->factions[fac].energy_credits = sat_add_i32(w->factions[fac].energy_credits, loot);
+            if (combat_out)
+                combat_out->energy_loot = sat_add_i32(combat_out->energy_loot, loot);
+        }
         base->faction_id = fac;
         for (uint8_t slot = 0; slot < SMAC_SIM_BASE_RADIUS_TILES; ++slot) {
             int32_t dx, dy;
@@ -457,6 +367,12 @@ int smac_world_move_unit(smac_world *w, uint32_t unit_id, smac_dir dir,
     return 0;
 }
 
+int smac_world_move_unit(smac_world *w, uint32_t unit_id, smac_dir dir,
+                         smac_combat_result *combat_out)
+{
+    return smac_world_attack_unit(w, unit_id, dir, 0, combat_out);
+}
+
 void smac_sim_set_default_production(const smac_world *w, smac_sim_base *b)
 {
     b->prod_is_facility = 0;
@@ -534,7 +450,7 @@ int smac_world_found_base(smac_world *w, uint32_t unit_id, const char *name_opt,
     if (u->transport_id || u->moves_thirds <= 0 || p->plan != 8 ||
         p->triad > 1 || is_sea != p->triad)
         return -1;
-    if (strongest_enemy(w, u->x, u->y, fac, NULL) != w->unit_count) return -1;
+    if (smac_sim_strongest_enemy(w, u->x, u->y, fac, NULL, 0) != w->unit_count) return -1;
     for (size_t j = 0; j < w->base_count; ++j) {
         const smac_sim_base *b = &w->bases[j];
         if (b->alive && smac_sim_distance(w, u->x, u->y, b->x, b->y) <= 1) return -1;
@@ -798,7 +714,7 @@ int smac_world_unload_transport(smac_world *w, uint32_t transport_id)
     if (!tile || !smac_sim_transport_capacity(w, t)) return -1;
     int landing = friendly_landing_site(w, t->x, t->y, t->faction_id);
     if (!landing && (tile->altitude_level <= SMAC_MAP_SEA_LEVEL_MAX ||
-        strongest_enemy(w, t->x, t->y, t->faction_id, NULL) != w->unit_count))
+        smac_sim_strongest_enemy(w, t->x, t->y, t->faction_id, NULL, 0) != w->unit_count))
         return -1;
     int unloaded = 0;
     for (size_t j = 0; j < w->unit_count; ++j) {
@@ -944,7 +860,7 @@ static int spawn_pod_worms(smac_world *w, int32_t x, int32_t y)
         if (smac_world_step(w, x, y, dir, &wx, &wy) || (wx == x && wy == y)) continue;
         const smac_sim_tile *tile = smac_world_tile_at_const(w, wx, wy);
         if (!tile || (tile->items & SMAC_ITEM_BASE) ||
-            strongest_enemy(w, wx, wy, 0, NULL) != w->unit_count) continue;
+            smac_sim_strongest_enemy(w, wx, wy, 0, NULL, 0) != w->unit_count) continue;
         uint8_t triad = tile->altitude_level <= SMAC_MAP_SEA_LEVEL_MAX;
         for (size_t i = 0; i < w->proto_count; ++i) {
             const smac_sim_proto *p = &w->protos[i];
@@ -1241,6 +1157,7 @@ int smac_world_end_turn(smac_world *w)
                             size_t ui;
                             if (!smac_sim_find_unit_index(w, uid, &ui)) {
                                 smac_sim_unit *nu = &w->units[ui];
+                                smac_sim_apply_base_morale(w, b, nu);
                                 if (is_proto && nu->morale < 6) {
                                     ++nu->morale;
                                     if (nu->morale == 6 && w->protos[id].speed > 0) {

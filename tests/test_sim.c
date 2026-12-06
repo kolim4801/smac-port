@@ -2097,7 +2097,7 @@ static void test_l3_transport_air_drop_and_movement(void)
         [GRAVSHIP] = {.speed = 8, .triad = 2},
         [MISSILE] = {.speed = 8, .triad = 2, .missile = 1}
     };
-    static smac_weapon modules[] = {{.offense = 99}, {.mode = 7}};
+    static smac_weapon modules[] = {{.offense = 99}, {.mode = 7}, {.offense = 12}};
     static smac_reactor reactors[] = {{.power = 1}, {.power = 4}};
     const smac_sim_proto prototypes[] = {
         [INFANTRY] = {.active = 1, .speed = 4, .offense = 99, .defense = 1},
@@ -2110,7 +2110,8 @@ static void test_l3_transport_air_drop_and_movement(void)
                        .speed = 8, .offense = 99, .defense = 1},
         [HELICOPTER] = {.active = 1, .chassis_id = COPTER, .triad = 2, .speed = 8},
         [GRAV] = {.active = 1, .chassis_id = GRAVSHIP, .triad = 2, .speed = 8},
-        [ROCKET] = {.active = 1, .chassis_id = MISSILE, .triad = 2, .speed = 8, .offense = 99},
+        [ROCKET] = {.active = 1, .chassis_id = MISSILE, .weapon_id = 2,
+                    .triad = 2, .speed = 8, .offense = 12},
         [GUARD] = {.active = 1, .speed = 1, .offense = 1, .defense = 1},
         [NANO] = {.active = 1, .chassis_id = JET, .triad = 2, .speed = 8,
                   .ability_flags = SMAC_ABIL_FUEL_NANOCELLS}
@@ -2374,6 +2375,486 @@ static void test_l3_transport_air_drop_and_movement(void)
     test_l3_abilities_and_v4_roundtrip();
 }
 
+static void test_l3_combat_modifiers_morale_and_psi(void)
+{
+    enum {
+        PERIMETER, CITIZENS, NAVAL_YARD, MARITIME, AEROSPACE, TACHYON, CRECHE,
+        DREAM_TWISTER, NEURAL_AMPLIFIER, COMMAND_CENTER, BIOENHANCEMENT,
+        COMMAND_NEXUS, CYBORG_FACTORY, BIOLOGY_LAB, CENTAURI_PRESERVE,
+        TEMPLE_OF_PLANET, PHOLUS_MUTAGEN
+    };
+#define FACILITY_BIT(id) (UINT64_C(1) << (id))
+    static smac_facility combat_facilities[] = {
+        [PERIMETER] = {.name = "Perimeter Defense"},
+        [CITIZENS] = {.name = "Citizens' Defense Force", .is_project = 1},
+        [NAVAL_YARD] = {.name = "Naval Yard"},
+        [MARITIME] = {.name = "Maritime Control Center", .is_project = 1},
+        [AEROSPACE] = {.name = "Aerospace Complex"},
+        [TACHYON] = {.name = "Tachyon Field"},
+        [CRECHE] = {.name = "Children's Creche"},
+        [DREAM_TWISTER] = {.name = "Dream Twister", .is_project = 1},
+        [NEURAL_AMPLIFIER] = {.name = "Neural Amplifier", .is_project = 1},
+        [COMMAND_CENTER] = {.name = "Command Center"},
+        [BIOENHANCEMENT] = {.name = "Bioenhancement Center"},
+        [COMMAND_NEXUS] = {.name = "Command Nexus", .is_project = 1},
+        [CYBORG_FACTORY] = {.name = "Cyborg Factory", .is_project = 1},
+        [BIOLOGY_LAB] = {.name = "Biology Lab"},
+        [CENTAURI_PRESERVE] = {.name = "Centauri Preserve"},
+        [TEMPLE_OF_PLANET] = {.name = "Temple of Planet"},
+        [PHOLUS_MUTAGEN] = {.name = "Pholus Mutagen", .is_project = 1}
+    };
+    smac_rule_row combat_rows[42] = {
+        [17] = {2, {1, 1}, {3, 2}, {{0}}},
+        [21] = {1, {1}, {25}, {{0}}}, [27] = {1, {1}, {25}, {{0}}},
+        [38] = {1, {1}, {100}, {{0}}}, [41] = {1, {1}, {10}, {{0}}}
+    };
+    smac_faction combat_factions[] = {{.file_stem = "ATT"}, {.file_stem = "DEF"}};
+    smac_rules combat_rules = rules;
+    combat_rules.rules = combat_rows;
+    combat_rules.rule_count = COUNT(combat_rows);
+    combat_rules.facilities = combat_facilities;
+    combat_rules.facility_count = COUNT(combat_facilities);
+    combat_rules.factions = combat_factions;
+    combat_rules.faction_count = COUNT(combat_factions);
+
+    smac_sim_tile tiles[60] = {0};
+    smac_sim_proto protos[2];
+    smac_sim_unit combat_units[] = {
+        {.id = 1, .alive = 1, .faction_id = 1, .morale = 2, .x = 0, .y = 4,
+         .hp = 10, .max_hp = 10, .moves_thirds = 3, .max_moves_thirds = 3, .home_base_id = -1},
+        {.id = 2, .alive = 1, .faction_id = 2, .morale = 2, .proto_id = 1, .x = 2, .y = 4,
+         .hp = 1, .max_hp = 10, .home_base_id = -1}
+    };
+    smac_sim_base bases[] = {
+        {.id = 1, .faction_id = 2, .x = 2, .y = 4},
+        {.id = 2, .alive = 1, .faction_id = 2, .x = 8, .y = 8},
+        {.id = 3, .alive = 1, .faction_id = 1, .x = 6, .y = 8}
+    };
+    smac_world w = {
+        .rules = &combat_rules, .active_faction = 1, .axis_x = 12, .axis_y = 10,
+        .tiles = tiles, .tile_count = COUNT(tiles), .protos = protos, .proto_count = COUNT(protos),
+        .units = combat_units, .unit_count = COUNT(combat_units),
+        .bases = bases, .base_count = COUNT(bases),
+        .factions = {[1] = {.active = 1, .file_stem = "ATT"},
+                     [2] = {.active = 1, .file_stem = "DEF"}}
+    };
+    smac_sim_tile *src = smac_world_tile_at(&w, 0, 4), *dst = smac_world_tile_at(&w, 2, 4);
+    *src = (smac_sim_tile){.altitude_level = 4, .items = SMAC_ITEM_UNIT};
+    smac_rng_seed(&w.rng, seed);
+
+    static const struct {
+        uint32_t attack, defense, items, att_ability, def_ability;
+        uint64_t facility, def_project, att_project;
+        uint8_t att_triad, def_triad, fast, noncombat, psi, native;
+        smac_faction_mod att_mod, def_mod;
+    } odds[] = {
+        {.attack = 400, .defense = 400},
+        {.attack = 500, .defense = 500, .items = SMAC_ITEM_BASE},
+        {.attack = 500, .defense = 800, .items = SMAC_ITEM_BASE,
+         .facility = FACILITY_BIT(PERIMETER)},
+        {.attack = 500, .defense = 800, .items = SMAC_ITEM_BASE,
+         .def_project = FACILITY_BIT(CITIZENS)},
+        {.attack = 1000, .defense = 500, .items = SMAC_ITEM_BASE, .def_triad = 1},
+        {.attack = 1000, .defense = 800, .items = SMAC_ITEM_BASE, .def_triad = 1,
+         .facility = FACILITY_BIT(NAVAL_YARD)},
+        {.attack = 1000, .defense = 800, .items = SMAC_ITEM_BASE, .def_triad = 1,
+         .def_project = FACILITY_BIT(MARITIME)},
+        {.attack = 500, .defense = 800, .items = SMAC_ITEM_BASE, .def_triad = 2,
+         .facility = FACILITY_BIT(AEROSPACE)},
+        {.attack = 500, .defense = 1200, .items = SMAC_ITEM_BASE,
+         .facility = FACILITY_BIT(PERIMETER) | FACILITY_BIT(TACHYON)},
+        /* Blink removes facility/project multipliers and leaves rules 21, 27 and 38 active. */
+        {.attack = 500, .defense = 500, .items = SMAC_ITEM_BASE, .att_ability = SMAC_ABIL_BLINK,
+         .facility = FACILITY_BIT(PERIMETER) | FACILITY_BIT(TACHYON),
+         .def_project = FACILITY_BIT(CITIZENS)},
+        {.attack = 1000, .defense = 500, .items = SMAC_ITEM_BASE, .att_ability = SMAC_ABIL_BLINK,
+         .def_triad = 1, .facility = FACILITY_BIT(NAVAL_YARD) | FACILITY_BIT(TACHYON),
+         .def_project = FACILITY_BIT(MARITIME)},
+        {.attack = 500, .defense = 500, .items = SMAC_ITEM_BASE, .att_ability = SMAC_ABIL_BLINK,
+         .def_triad = 2, .facility = FACILITY_BIT(AEROSPACE) | FACILITY_BIT(TACHYON)},
+        {.attack = 500, .defense = 562, .items = SMAC_ITEM_BASE, .facility = FACILITY_BIT(CRECHE)},
+        {.attack = 400, .defense = 600, .items = SMAC_ITEM_FOREST},
+        {.attack = 400, .defense = 800, .att_triad = 2, .def_ability = SMAC_ABIL_AAA},
+        {.attack = 400, .defense = 400, .att_triad = 2, .def_ability = SMAC_ABIL_AAA,
+         .att_ability = SMAC_ABIL_DISSOCIATIVE},
+        {.attack = 500, .defense = 600, .fast = 1, .def_ability = SMAC_ABIL_COMM_JAMMER},
+        {.attack = 500, .defense = 400, .fast = 1, .def_ability = SMAC_ABIL_COMM_JAMMER,
+         .att_ability = SMAC_ABIL_DISSOCIATIVE},
+        {.attack = 800, .defense = 600, .att_triad = 2, .def_triad = 2,
+         .att_ability = SMAC_ABIL_AIR_SUPERIORITY},
+        {.attack = 200, .defense = 400, .att_triad = 2, .att_ability = SMAC_ABIL_AIR_SUPERIORITY},
+        {.attack = 200, .defense = 400, .att_triad = 2, .att_ability = SMAC_ABIL_AIR_SUPERIORITY,
+         .def_triad = 1},
+        {.def_triad = 2}, /* Aircraft in the open require Air Superiority. */
+        {.attack = 400, .defense = 400, .def_triad = 2, .items = SMAC_ITEM_AIRBASE},
+        {.attack = 400, .defense = 200, .noncombat = 1},
+        {.attack = 400, .defense = 300, .att_ability = SMAC_ABIL_SOPORIFIC},
+        {.attack = 500, .defense = 400, .att_mod = {"FANATIC", ""}},
+        {.attack = 500, .defense = 400, .att_mod = {"OFFENSE", "125"}},
+        {.attack = 400, .defense = 500, .def_mod = {"DEFENSE", "125"}},
+        {.attack = 300, .defense = 200, .psi = 1},
+        {.attack = 360, .defense = 200, .psi = 1, .att_mod = {"SOCIAL", "++PLANET"}},
+        {.attack = 300, .defense = 300, .psi = 1, .native = 1, .items = SMAC_ITEM_FUNGUS},
+        {.attack = 300, .defense = 240, .psi = 1, .items = SMAC_ITEM_FUNGUS,
+         .def_mod = {"SOCIAL", "++PLANET"}},
+        {.attack = 300, .defense = 200, .psi = 1, .native = 1, .att_ability = SMAC_ABIL_SOPORIFIC},
+        {.attack = 450, .defense = 200, .psi = 1, .att_ability = SMAC_ABIL_EMPATH},
+        {.attack = 300, .defense = 200, .psi = 1, .att_ability = SMAC_ABIL_EMPATH,
+         .def_ability = SMAC_ABIL_DISSOCIATIVE},
+        {.attack = 300, .defense = 300, .psi = 1, .def_ability = SMAC_ABIL_TRANCE},
+        {.attack = 300, .defense = 200, .psi = 1, .def_ability = SMAC_ABIL_TRANCE,
+         .att_ability = SMAC_ABIL_DISSOCIATIVE},
+        {.attack = 450, .defense = 200, .psi = 1, .att_project = FACILITY_BIT(DREAM_TWISTER)},
+        {.attack = 300, .defense = 300, .psi = 1, .def_project = FACILITY_BIT(NEURAL_AMPLIFIER)},
+        {.attack = 300, .defense = 250, .psi = 1, .items = SMAC_ITEM_SENSOR},
+        {.attack = 400, .defense = 400, .att_ability = SMAC_ABIL_NERVE_GAS}
+    };
+    smac_combat_result combat;
+    for (size_t i = 0; i < COUNT(odds); ++i) {
+        protos[0] = (smac_sim_proto){.active = 1, .offense = 4, .triad = odds[i].att_triad,
+            .speed = odds[i].fast ? 2 : 1, .ability_flags = odds[i].att_ability,
+            .is_psi_weapon = odds[i].psi};
+        protos[1] = (smac_sim_proto){.active = 1, .defense = 4, .triad = odds[i].def_triad,
+            .speed = 1, .offense = odds[i].noncombat ? 0 : 6, .ability_flags = odds[i].def_ability,
+            .is_psi_weapon = odds[i].native};
+        combat_units[1].faction_id = odds[i].native ? 0 : 2;
+        *dst = (smac_sim_tile){.items = SMAC_ITEM_UNIT | odds[i].items, .owner = 2,
+            .altitude_level = odds[i].def_triad == 1 && !(odds[i].items & SMAC_ITEM_BASE) ? 0 : 4};
+        bases[0].alive = (odds[i].items & SMAC_ITEM_BASE) != 0;
+        bases[0].facilities_mask[0] = odds[i].facility;
+        bases[1].facilities_mask[0] = odds[i].def_project;
+        bases[2].facilities_mask[0] = odds[i].att_project;
+        combat_factions[0].mods[0] = odds[i].att_mod;
+        combat_factions[1].mods[0] = odds[i].def_mod;
+        combat_factions[0].mod_count = combat_factions[1].mod_count = 1;
+        uint64_t before = smac_world_hash(&w);
+        smac_rng rng_before = w.rng;
+        int rc = smac_world_combat_odds(&w, combat_units[0].id, 2, 4, 0, &combat);
+        if (odds[i].attack && (rc || combat.attacker_strength != odds[i].attack ||
+                              combat.defender_strength != odds[i].defense))
+            fprintf(stderr, "combat odds case %zu\n", i);
+        if (odds[i].attack) {
+            CHECK(!rc && combat.attacker_strength == odds[i].attack &&
+                  combat.defender_strength == odds[i].defense);
+        } else {
+            CHECK(rc != 0);
+        }
+        CHECK(smac_world_hash(&w) == before && !memcmp(w.rng.s, rng_before.s, sizeof w.rng.s));
+    }
+
+    static const struct {
+        uint8_t morale, triad, psi;
+        uint64_t facility, project;
+        smac_faction_mod social;
+    } production[] = {
+        {.morale = 2},
+        {.morale = 4, .facility = FACILITY_BIT(COMMAND_CENTER)},
+        {.morale = 4, .triad = 1, .facility = FACILITY_BIT(NAVAL_YARD)},
+        {.morale = 4, .triad = 2, .facility = FACILITY_BIT(AEROSPACE)},
+        {.morale = 4, .facility = FACILITY_BIT(BIOENHANCEMENT)},
+        {.morale = 4, .project = FACILITY_BIT(COMMAND_NEXUS)},
+        {.morale = 4, .triad = 1, .project = FACILITY_BIT(MARITIME)},
+        {.morale = 4, .project = FACILITY_BIT(CYBORG_FACTORY)},
+        {.morale = 3, .psi = 1, .facility = FACILITY_BIT(BIOLOGY_LAB)},
+        {.morale = 3, .psi = 1, .facility = FACILITY_BIT(CENTAURI_PRESERVE)},
+        {.morale = 3, .psi = 1, .facility = FACILITY_BIT(TEMPLE_OF_PLANET)},
+        /* Pholus gives one breeding level and one PLANET level. */
+        {.morale = 4, .psi = 1, .project = FACILITY_BIT(PHOLUS_MUTAGEN)},
+        {.morale = 3, .psi = 1, .social = {"SOCIAL", "+PLANET"}},
+        {.morale = 1, .social = {"SOCIAL", "--MORALE"}},
+        {.morale = 3, .facility = FACILITY_BIT(COMMAND_CENTER) | FACILITY_BIT(BIOENHANCEMENT),
+         .social = {"SOCIAL", "--MORALE"}}
+    };
+    bases[0].alive = 1;
+    bases[0].faction_id = 1;
+    for (size_t i = 0; i < COUNT(production); ++i) {
+        smac_sim_unit produced = combat_units[0];
+        protos[0].triad = production[i].triad;
+        protos[0].is_psi_weapon = production[i].psi;
+        bases[0].facilities_mask[0] = production[i].facility;
+        bases[2].facilities_mask[0] = production[i].project;
+        combat_factions[0].mods[0] = production[i].social;
+        smac_sim_apply_base_morale(&w, &bases[0], &produced);
+        CHECK(produced.morale == production[i].morale);
+    }
+#undef FACILITY_BIT
+
+    combat_factions[0].mod_count = combat_factions[1].mod_count = 0;
+    bases[0].alive = 0;
+    bases[0].facilities_mask[0] = bases[2].facilities_mask[0] = 0;
+    protos[0].ability_flags = 0;
+    REJECT(w, smac_world_attack_unit(&w, 1, SMAC_DIR_E, 1, &combat));
+    protos[0].ability_flags = SMAC_ABIL_NERVE_GAS;
+    combat_units[1].faction_id = 0;
+    CHECK(smac_world_combat_odds(&w, 1, 2, 4, 1, &combat) != 0);
+    REJECT(w, smac_world_attack_unit(&w, 1, SMAC_DIR_E, 1, &combat));
+    combat_units[1].faction_id = 2;
+    protos[0].triad = 0;
+    protos[0].ability_flags = SMAC_ABIL_HEAVY_ARTILLERY;
+    CHECK(smac_world_combat_odds(&w, 1, 2, 4, 0, &combat) != 0);
+    protos[0].ability_flags = SMAC_ABIL_NERVE_GAS;
+
+    const smac_sim_unit attacker = combat_units[0], defender = combat_units[1];
+    for (int gas = 0; gas <= 1; ++gas) {
+        combat_units[0] = attacker;
+        combat_units[1] = defender;
+        src->items = dst->items = SMAC_ITEM_UNIT;
+        /* Seed 1 wins the first round and rolls zero for promotion at morale 2. */
+        smac_rng_seed(&w.rng, 1);
+        CHECK(!smac_world_attack_unit(&w, 1, SMAC_DIR_E, gas, &combat));
+        CHECK(combat.happened && combat.attacker_won && combat.rounds == 1 &&
+              combat.attacker_strength == (gas ? 600u : 400u) && combat.defender_strength == 400);
+        CHECK(combat.promoted == 1 && combat_units[0].morale == 3);
+    }
+}
+
+static void test_l3_artillery_capture_withdrawal_and_busters(void)
+{
+    enum { BOMBARD, DUEL, AIR_BOMBARD, AIR_STACK, WITHDRAW, COLLATERAL,
+           ARTIFACT, PEARLS, NATIVE, MARINE, CAPTURE, BUSTER };
+    enum { DUEL_OFFENSE = 3, DUEL_DEFENSE, WITHDRAW_CARGO, MARINE_WAVE };
+    static const struct {
+        int action, variant;
+        uint32_t shelter;
+        int hp, strength;
+    } cases[] = {
+        {BOMBARD, 0, SMAC_ITEM_BASE, 5, 100000}, {BOMBARD, 0, SMAC_ITEM_BUNKER, 5, 100000},
+        {BOMBARD, 0, 0, 1, 100000}, {BOMBARD, 1, 0, 1, 150000}, /* Two levels uphill. */
+        {BOMBARD, 2, 0, 0, 150000}, {DUEL, 0, 0, 0, 100000}, {DUEL, 2, 0, 0, 150000},
+        {DUEL, DUEL_OFFENSE, 0, 0, 100000}, {DUEL, DUEL_DEFENSE, 0, 0, 100000},
+        {AIR_BOMBARD, 0, 0, 0, 0}, {AIR_BOMBARD, 2, 0, 0, 0},
+        {AIR_BOMBARD, 0, SMAC_ITEM_AIRBASE, 0, 0}, {AIR_BOMBARD, 0, SMAC_ITEM_BASE, 0, 0},
+        {AIR_STACK, 0, 0, 0, 0},
+        {WITHDRAW, 0, 0, 5, 0}, {WITHDRAW, 1, 0, 0, 0},
+        {WITHDRAW, WITHDRAW_CARGO, 0, 0, 0},
+        {COLLATERAL, 0, 0, 9, 0}, {COLLATERAL, 0, SMAC_ITEM_BASE, 10, 0},
+        {COLLATERAL, 0, SMAC_ITEM_BUNKER, 10, 0},
+        {ARTIFACT, 0, 0, 1, 0}, {PEARLS, 0, 0, 0, 0}, {NATIVE, 0, 0, 10, 0},
+        {MARINE, 2, 0, 2, 0}, {MARINE, MARINE_WAVE, 0, 0, 0},
+        {CAPTURE, 0, SMAC_ITEM_BASE, 3, 0},
+        {CAPTURE, 1, SMAC_ITEM_BASE, 2, 0}, {BUSTER, 0, SMAC_ITEM_BASE, 0, 0},
+        {BUSTER, 1, SMAC_ITEM_BASE, 0, 0}
+    };
+    static smac_rule_row combat_rows[65] = {
+        [0] = {1, {1}, {3}, {{0}}}, [2] = {2, {1, 1}, {3, 2}, {{0}}},
+        [3] = {1, {1}, {2}, {{0}}}, [30] = {1, {1}, {50}, {{0}}},
+        [31] = {1, {1}, {25}, {{0}}}, [62] = {1, {1}, {50}, {{0}}},
+        [63] = {1, {1}, {99}, {{0}}}, [64] = {1, {1}, {100}, {{0}}}
+    };
+    static smac_chassis frames[] = {{.speed = 1}, {.speed = 2, .triad = 2, .missile = 1}};
+    static smac_facility defense_pod[] = {{.name = "Headquarters"}, {.name = "Orbital Defense Pod"}};
+    smac_faction combat_factions[] = {{.file_stem = "FAC1", .mods = {{"SOCIAL", "++PLANET"}}},
+                                     {.file_stem = "FAC2", .mods = {
+                                         {"OFFENSE", "125"}, {"FANATIC", "0"}, {"DEFENSE", "125"}}}};
+    smac_rules r = rules;
+    r.rules = combat_rows; r.rule_count = COUNT(combat_rows);
+    r.chassis = frames; r.chassis_count = COUNT(frames);
+    r.facilities = defense_pod; r.facility_count = COUNT(defense_pod);
+    r.factions = combat_factions; r.faction_count = COUNT(combat_factions);
+
+    for (size_t i = 0; i < COUNT(cases); ++i) {
+        int action = cases[i].action, variant = cases[i].variant;
+        int sea = variant == 2;
+        int stacked = action == BOMBARD || action == COLLATERAL ||
+                      action == MARINE || action == AIR_STACK ||
+                      (action == WITHDRAW && variant == WITHDRAW_CARGO);
+        int16_t rain_x = (int16_t)(6 + 2 * variant), safe_y = (int16_t)(8 + 2 * variant);
+        smac_sim_tile tiles[96];
+        smac_sim_proto p[] = {
+            {.active = 1, .speed = 1, .offense = 1000, .defense = 1},
+            {.active = 1, .speed = 1, .offense = 1, .defense = 1},
+            {.active = 1, .speed = 1, .offense = 1, .defense = 1}
+        };
+        smac_sim_unit u[4] = {0}, *att = &u[0], *def = &u[1], *other = &u[2];
+        smac_sim_base b[4] = {0};
+        smac_world w = {
+            .rules = &r, .active_faction = 1, .axis_x = 16, .axis_y = 12,
+            .tiles = tiles, .tile_count = COUNT(tiles), .protos = p, .proto_count = COUNT(p),
+            .units = u, .unit_count = COUNT(u), .bases = b, .base_count = COUNT(b),
+            .next_unit_id = 5, .next_base_id = 5,
+            .factions = {[1] = {.active = 1, .alloc_labs = 50, .alloc_econ = 50, .file_stem = "FAC1"},
+                         [2] = {.active = 1, .alloc_labs = 50, .alloc_econ = 50, .file_stem = "FAC2"}}
+        };
+        combat_factions[0].mod_count = action == NATIVE;
+        combat_factions[1].mod_count = variant == DUEL_DEFENSE ? 3 : variant == DUEL_OFFENSE ? 2 : 0;
+        w.rules_fingerprint = smac_rules_fingerprint(&r);
+        smac_rng_seed(&w.rng, 1); /* Wins a one-round fight, then rolls 27 for native capture. */
+        for (size_t j = 0; j < COUNT(tiles); ++j)
+            tiles[j] = (smac_sim_tile){.altitude_level = 4, .owner = -1};
+        for (size_t j = 0; j < COUNT(u); ++j)
+            u[j] = (smac_sim_unit){.id = (uint32_t)j + 1, .faction_id = j ? 2 : 1,
+                .proto_id = j < 3 ? (uint16_t)j : 0, .x = j ? 4 : 2, .y = 4, .morale = 2,
+                .hp = 10, .max_hp = 10, .moves_thirds = 3, .max_moves_thirds = 3, .home_base_id = -1,
+                .alive = j < 2 || (j == 2 && stacked)};
+        smac_sim_tile *src = smac_world_tile_at(&w, 2, 4), *dst = smac_world_tile_at(&w, 4, 4);
+        src->items = SMAC_ITEM_UNIT;
+        dst->items = SMAC_ITEM_UNIT | cases[i].shelter;
+        if (cases[i].shelter == SMAC_ITEM_BASE)
+            b[0] = (smac_sim_base){.id = 1, .alive = 1, .faction_id = 2, .x = 4, .y = 4,
+                .pop_size = 4, .worked_mask = 1};
+        smac_combat_result combat;
+
+        if (action == BOMBARD || action == DUEL) {
+            p[0].ability_flags = SMAC_ABIL_HEAVY_ARTILLERY;
+            p[1].triad = p[2].triad = sea;
+            if (action == BOMBARD && sea) p[1].offense = p[2].offense = 0;
+            if (action == DUEL && !sea) p[1].ability_flags = SMAC_ABIL_HEAVY_ARTILLERY;
+            if (sea) dst->altitude_level = 0;
+            if (action == BOMBARD && !variant && !cases[i].shelter) {
+                REJECT(w, smac_world_move_unit(&w, att->id, SMAC_DIR_E, &combat));
+                w.active_faction = 2;
+                REJECT(w, smac_world_bombard(&w, att->id, 4, 4, &combat));
+                w.active_faction = 1;
+                place(&w, 0, 10, 4);
+                REJECT(w, smac_world_bombard(&w, att->id, 4, 4, &combat));
+                place(&w, 0, 2, 4);
+            }
+            if (variant == 1) {
+                place(&w, 0, 0, 4);
+                smac_world_tile_at(&w, 0, 4)->altitude_level = 6;
+            }
+            CHECK(!smac_world_bombard(&w, att->id, 4, 4, &combat));
+            CHECK(combat.attacker_strength == (uint32_t)cases[i].strength && combat.attacker_won);
+            CHECK(combat.artillery_duel == (action == DUEL) && def->hp == cases[i].hp);
+            if (action == DUEL)
+                CHECK(combat.defender_strength == (variant == DUEL_DEFENSE ? 125u : 100u) &&
+                      !def->alive);
+            else CHECK(combat.collateral_hits == 2 && other->hp == def->hp &&
+                       def->alive == (def->hp > 0) && other->alive == def->alive);
+        } else if (action == AIR_BOMBARD || action == AIR_STACK) {
+            smac_sim_unit *aircraft = action == AIR_STACK ? other : def;
+            p[aircraft->proto_id].triad = 2;
+            p[0].ability_flags = SMAC_ABIL_HEAVY_ARTILLERY;
+            if (sea) dst->altitude_level = 0;
+            if (action == AIR_BOMBARD && !cases[i].shelter) {
+                CHECK(!smac_world_can_bombard(&w, att->id, 4, 4));
+                CHECK(smac_world_bombard(&w, att->id, 4, 4, &combat) != 0);
+                CHECK(aircraft->alive && aircraft->hp == aircraft->max_hp);
+                continue;
+            }
+
+            smac_sim_unit ready_attacker = *att;
+            CHECK(smac_world_can_bombard(&w, att->id, 4, 4));
+            CHECK(!smac_world_bombard(&w, att->id, 4, 4, &combat));
+            CHECK(combat.happened && combat.defender_id == def->id &&
+                  combat.collateral_hits == 1 && def->hp < def->max_hp);
+            if (action == AIR_STACK) {
+                CHECK(def->alive && aircraft->alive && aircraft->hp == aircraft->max_hp);
+                *att = ready_attacker;
+                p[0].ability_flags = 0;
+                CHECK(!smac_world_attack_unit(&w, att->id, SMAC_DIR_E, 0, &combat));
+                CHECK(combat.attacker_won && combat.defender_id == def->id && !def->alive);
+                CHECK(combat.collateral_hits == 0 && aircraft->alive &&
+                      aircraft->hp == aircraft->max_hp);
+            }
+        } else if (action == BUSTER) {
+            const uint32_t improvements = SMAC_ITEM_FARM | SMAC_ITEM_ROAD | SMAC_ITEM_SENSOR;
+            p[0] = (smac_sim_proto){.active = 1, .chassis_id = 1, .triad = 2, .speed = 2,
+                .offense = 99, .reactor_id = (uint8_t)variant};
+            att->moves_thirds = att->max_moves_thirds = 6;
+            u[3] = *att; u[3].id = 4;
+            b[1] = b[0]; b[1].id = 2; b[1].x = rain_x; b[1].facilities_mask[0] = 2;
+            smac_sim_tile *ring = smac_world_tile_at(&w, rain_x, 4);
+            ring->owner = 2;
+            ring->items = SMAC_ITEM_BASE | improvements | SMAC_ITEM_BASE_RADIUS;
+            dst->owner = 2;
+            dst->items |= improvements | SMAC_ITEM_BASE_RADIUS;
+            smac_sim_tile *contested = smac_world_tile_at(&w, 5, 7);
+            uint8_t contested_slot = variant ? 9 : 2;
+            contested->owner = 2;
+            contested->items |= SMAC_ITEM_BASE_RADIUS;
+            smac_world_tile_at(&w, 4, safe_y - 2)->items = improvements;
+            for (size_t j = 2; j < COUNT(b); ++j) {
+                b[j] = (smac_sim_base){.alive = 1, .id = (uint32_t)j + 1, .faction_id = 1,
+                    .x = (int16_t)(2 * j), .y = safe_y, .pop_size = 2, .worked_mask = 3,
+                    .specialist_count = 1};
+                smac_world_tile_at(&w, b[j].x, safe_y)->items = SMAC_ITEM_BASE;
+            }
+            for (size_t j = 0; j < COUNT(b); ++j) smac_sim_recalc_base(&w, j);
+            CHECK(smac_world_combat_odds(&w, att->id, 4, 4, 0, &combat) != 0);
+            REJECT(w, smac_world_move_unit(&w, att->id, SMAC_DIR_E, &combat));
+            REJECT(w, smac_world_attack_unit(&w, att->id, SMAC_DIR_E, 0, &combat));
+            w.active_faction = 2;
+            REJECT(w, smac_world_launch_planet_buster(&w, att->id, 6, 4, &combat));
+            w.active_faction = 1;
+            CHECK(smac_world_can_launch_planet_buster(&w, att->id, 6, 4));
+            CHECK(!smac_world_can_launch_planet_buster(&w, att->id, 8, 4));
+            CHECK(!smac_world_launch_planet_buster(&w, att->id, 6, 4, &combat));
+            CHECK(combat.happened && !combat.attacker_won && !att->alive &&
+                  def->alive && b[0].alive && b[1].alive && !b[1].facilities_mask[0]);
+            CHECK(smac_world_toggle_worked(&w, b[2].id, contested_slot) != 0);
+            /* Stale worker claims on the two surviving base centers. */
+            b[2].worked_mask |= 1u << 3; b[3].worked_mask |= 1u << 7;
+            CHECK(!smac_world_launch_planet_buster(&w, u[3].id, 4, 4, &combat));
+            CHECK(combat.attacker_won && !u[3].alive && !def->alive && !b[0].alive && !b[1].alive);
+            CHECK(dst->altitude_level == 2 && ring->altitude_level == 3 && !dst->items && !ring->items);
+            CHECK(dst->owner == -1 && !(dst->items & SMAC_ITEM_BASE_RADIUS));
+            CHECK(ring->owner == -1 && !(ring->items & SMAC_ITEM_BASE_RADIUS));
+            CHECK(contested->owner == 1 && (contested->items & SMAC_ITEM_BASE_RADIUS));
+            CHECK(b[2].alive && b[3].alive && !(b[2].worked_mask & (1u << 3)) &&
+                  !(b[3].worked_mask & (1u << 7)));
+            CHECK(smac_world_toggle_worked(&w, b[2].id, contested_slot) == 0 &&
+                  (b[2].worked_mask & (1u << contested_slot)));
+        } else {
+            def->hp = action == WITHDRAW ? 6 : 1;
+            if (action == WITHDRAW) {
+                p[0].is_psi_weapon = variant == 1;
+                if (p[0].is_psi_weapon) p[0].offense = 0;
+                p[1].speed = 2;
+                def->max_moves_thirds = 6;
+                if (variant == WITHDRAW_CARGO) {
+                    p[1].carry_capacity = 1;
+                    other->transport_id = def->id;
+                }
+            }
+            if (action == COLLATERAL) p[1].defense = 20;
+            if (action == ARTIFACT) { p[1].plan = 12; p[1].offense = 0; }
+            if (action == PEARLS || action == NATIVE) def->faction_id = 0;
+            if (action == MARINE) {
+                src->altitude_level = dst->altitude_level = 0;
+                p[0].triad = p[1].triad = 1; p[0].ability_flags = SMAC_ABIL_MARINE;
+                if (variant == MARINE_WAVE) p[1].ability_flags = SMAC_ABIL_DISSOCIATIVE;
+                p[1].carry_capacity = 1; other->transport_id = def->id;
+            }
+            if (action == CAPTURE) {
+                p[0].ability_flags = SMAC_ABIL_NERVE_GAS;
+                b[1] = b[0]; b[1].id = 2; b[1].x = 10;
+                smac_world_tile_at(&w, 10, 4)->items = SMAC_ITEM_BASE;
+                w.factions[2].energy_credits = 60;
+            }
+            for (size_t j = 0; j < COUNT(b); ++j)
+                if (b[j].alive) smac_sim_recalc_base(&w, j);
+            CHECK(!smac_world_attack_unit(&w, att->id, SMAC_DIR_E, action == CAPTURE && variant, &combat));
+            CHECK(combat.attacker_won && combat.defender_id == def->id);
+            if (action == WITHDRAW && !variant)
+                CHECK(combat.withdrew && def->alive && def->hp == cases[i].hp &&
+                      def->x == 4 && def->y == 2 && att->x == 4 && att->y == 4);
+            if (action == WITHDRAW && variant)
+                CHECK(combat.withdrew == 0 && !def->alive);
+            if (action == WITHDRAW && variant == WITHDRAW_CARGO)
+                CHECK(other->alive && !other->transport_id && other->x == 4 && other->y == 4);
+            if (action == COLLATERAL)
+                CHECK(!def->alive && other->alive && other->hp == cases[i].hp &&
+                      combat.collateral_hits == !cases[i].shelter);
+            if (action == ARTIFACT || action == NATIVE || (action == MARINE && variant != MARINE_WAVE))
+                CHECK(combat.captured_unit && def->alive && def->faction_id == 1 && def->hp == cases[i].hp);
+            if (action == ARTIFACT) CHECK(!combat.rounds);
+            if (action == PEARLS)
+                CHECK(!def->alive && combat.energy_loot == 10 * (def->morale + 1) &&
+                      w.factions[1].energy_credits == combat.energy_loot);
+            if (action == MARINE && variant != MARINE_WAVE)
+                CHECK(!other->alive && !other->transport_id);
+            if (action == MARINE && variant == MARINE_WAVE)
+                CHECK(!combat.captured_unit && !def->alive && !other->alive && !other->transport_id);
+            if (action == CAPTURE)
+                CHECK(b[0].faction_id == 1 && b[0].pop_size == cases[i].hp &&
+                      combat.energy_loot == 30 && w.factions[2].energy_credits == 30 &&
+                      w.factions[1].energy_credits == 30);
+        }
+        if (action == WITHDRAW || action == MARINE || action == BUSTER) check_round_trip(&w);
+    }
+}
+
 int main(void)
 {
     test_hotseat_and_topology();
@@ -2384,6 +2865,8 @@ int main(void)
     test_l3_orders_pods_ecology_and_v4();
     test_l3_workshop_prototypes_and_upgrades();
     test_l3_transport_air_drop_and_movement();
+    test_l3_combat_modifiers_morale_and_psi();
+    test_l3_artillery_capture_withdrawal_and_busters();
     test_native_save_reload_and_corruption();
     test_owner_real_world();
     return EXIT_SUCCESS;

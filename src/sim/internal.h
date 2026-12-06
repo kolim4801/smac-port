@@ -68,4 +68,19 @@ void smac_sim_cancel_illegal_terraforms(smac_world *w, int32_t x, int32_t y);
 void smac_sim_advance_terraforming(smac_world *w, uint8_t faction_id);
 void smac_sim_check_base_ecology(smac_world *w, size_t base_idx);
 
+int smac_sim_can_attack_unit(const smac_world *w, const smac_sim_unit *att,
+                             const smac_sim_unit *def, const smac_sim_tile *dst);
+int smac_sim_is_planet_buster(const smac_world *w, const smac_sim_proto *p);
+int smac_sim_nerve_gas_allowed(const smac_sim_proto *ap, const smac_sim_unit *def,
+                              int use_nerve_gas);
+void smac_sim_compute_combat_strengths(const smac_world *w, const smac_sim_unit *att,
+                                       const smac_sim_unit *def, const smac_sim_tile *dst,
+                                       int use_nerve_gas, int64_t *out_atk, int64_t *out_dfs);
+size_t smac_sim_strongest_enemy(const smac_world *w, int32_t x, int32_t y, uint8_t fac,
+                                const smac_sim_unit *att, int use_nerve_gas);
+void smac_sim_resolve_combat(smac_world *w, size_t att_idx, size_t def_idx,
+                             int32_t dx, int32_t dy, int use_nerve_gas,
+                             smac_combat_result *out);
+void smac_sim_apply_base_morale(smac_world *w, const smac_sim_base *b, smac_sim_unit *u);
+
 #endif
