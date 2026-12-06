@@ -401,6 +401,15 @@ int smac_sim_grant_faction_facilities(smac_world *w, size_t base_idx, int only_f
     return added;
 }
 
+int smac_sim_rules_has_hq(const smac_rules *r)
+{
+    return r && r->facilities && r->facility_count > 0 &&
+           !r->facilities[0].is_project &&
+           r->facilities[0].preq_idx == SMAC_PREQ_NONE &&
+           r->facilities[0].maint == 0 &&
+           r->facilities[0].cost == 5;
+}
+
 int smac_sim_add_base(smac_world *w, uint8_t faction_id, int32_t x, int32_t y,
                       const char *name, uint8_t pop_size, uint32_t *out_id)
 {
@@ -434,11 +443,7 @@ int smac_sim_add_base(smac_world *w, uint8_t faction_id, int32_t x, int32_t y,
             claimed[claimed_count++] = t;
         }
     }
-    int grant_hq = w->rules && w->rules->facilities && w->rules->facility_count > 0 &&
-                   !w->rules->facilities[0].is_project &&
-                   w->rules->facilities[0].preq_idx == SMAC_PREQ_NONE &&
-                   w->rules->facilities[0].maint == 0 &&
-                   w->rules->facilities[0].cost == 5;
+    int grant_hq = smac_sim_rules_has_hq(w->rules);
     for (size_t other_idx = 0; other_idx < i; ++other_idx) {
         smac_sim_base *other = &w->bases[other_idx];
         if (!other->alive) continue;

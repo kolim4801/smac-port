@@ -130,6 +130,9 @@ void smac_sim_adjust_workers(smac_world *w, size_t base_idx)
 {
     if (!w || base_idx >= w->base_count) return;
     smac_sim_base *b = &w->bases[base_idx];
+    if (b->specialist_count > b->pop_size)
+        b->specialist_count = b->pop_size;
+    uint8_t max_workers = (uint8_t)(b->pop_size - b->specialist_count);
     uint8_t workers = 0;
     int64_t scores[SMAC_SIM_BASE_RADIUS_TILES];
     const smac_sim_tile *tiles[SMAC_SIM_BASE_RADIUS_TILES];
@@ -146,7 +149,7 @@ void smac_sim_adjust_workers(smac_world *w, size_t base_idx)
             scores[slot] = 3LL * v.nutrients + 2LL * v.minerals + 2LL * v.energy;
     }
 
-    while (workers > b->pop_size) {
+    while (workers > max_workers) {
         uint8_t worst = 0;
         for (uint8_t slot = 1; slot < SMAC_SIM_BASE_RADIUS_TILES; ++slot) {
             if ((b->worked_mask & (1u << slot)) &&
@@ -157,7 +160,7 @@ void smac_sim_adjust_workers(smac_world *w, size_t base_idx)
         --workers;
     }
 
-    while (workers < b->pop_size) {
+    while (workers < max_workers) {
         uint8_t best = 0;
         for (uint8_t slot = 1; slot < SMAC_SIM_BASE_RADIUS_TILES; ++slot) {
             if ((b->worked_mask & (1u << slot)) || !tiles[slot] ||
@@ -176,12 +179,20 @@ void smac_sim_adjust_workers(smac_world *w, size_t base_idx)
         b->worked_mask |= 1u << best;
         ++workers;
     }
+    if (workers < max_workers) {
+        uint8_t def_spec = smac_sim_default_specialist(w, b->faction_id);
+        while (workers < max_workers && b->specialist_count < SMAC_SIM_MAX_BASE_SPECS) {
+            b->specialist_types[b->specialist_count++] = def_spec;
+            --max_workers;
+        }
+    }
 }
 
 void smac_sim_auto_assign_workers(smac_world *w, size_t base_idx)
 {
     if (!w || base_idx >= w->base_count) return;
     w->bases[base_idx].worked_mask = 1u;
+    w->bases[base_idx].specialist_count = 0;
     smac_sim_adjust_workers(w, base_idx);
 }
 
@@ -224,10 +235,26 @@ const smac_faction *smac_sim_faction_rules(const smac_world *w, uint8_t faction_
     return NULL;
 }
 
-int32_t smac_sim_faction_social_rating(const smac_world *w, uint8_t faction_id, const char *stat_name)
+static const char *const k_stat_names[SMAC_SOCIO_COUNT] = {
+    [SMAC_SOCIO_ECONOMY] = "ECONOMY",
+    [SMAC_SOCIO_EFFIC] = "EFFIC",
+    [SMAC_SOCIO_SUPPORT] = "SUPPORT",
+    [SMAC_SOCIO_TALENT] = "TALENT",
+    [SMAC_SOCIO_MORALE] = "MORALE",
+    [SMAC_SOCIO_POLICE] = "POLICE",
+    [SMAC_SOCIO_GROWTH] = "GROWTH",
+    [SMAC_SOCIO_PLANET] = "PLANET",
+    [SMAC_SOCIO_PROBE] = "PROBE",
+    [SMAC_SOCIO_INDUSTRY] = "INDUSTRY",
+    [SMAC_SOCIO_RESEARCH] = "RESEARCH"
+};
+
+int32_t smac_sim_faction_intrinsic_social(const smac_world *w, uint8_t faction_id,
+                                         smac_socio_stat stat)
 {
     const smac_faction *f = smac_sim_faction_rules(w, faction_id);
-    if (!f || !stat_name || !*stat_name) return 0;
+    if (!f) return 0;
+    const char *stat_name = k_stat_names[stat];
     size_t stat_size = strlen(stat_name) + 1;
     int32_t rating = 0;
     for (size_t m = 0; m < f->mod_count && m < SMAC_RULES_MAX_MODS; ++m) {
@@ -244,6 +271,17 @@ int32_t smac_sim_faction_social_rating(const smac_world *w, uint8_t faction_id, 
     return rating;
 }
 
+int32_t smac_sim_faction_social_rating(const smac_world *w, uint8_t faction_id, const char *stat_name)
+{
+    if (!stat_name) return 0;
+    for (smac_socio_stat stat = SMAC_SOCIO_ECONOMY; stat < SMAC_SOCIO_COUNT; ++stat) {
+        const char *name = k_stat_names[stat];
+        if (ci_equal(stat_name, name, strlen(name) + 1))
+            return smac_world_faction_social(w, faction_id, stat);
+    }
+    return 0;
+}
+
 int32_t smac_sim_base_free_support(const smac_world *w, uint8_t faction_id)
 {
     int32_t free_units = 2 + smac_sim_faction_social_rating(w, faction_id, "SUPPORT");
@@ -257,6 +295,7 @@ void smac_sim_recalc_base(smac_world *w, size_t base_idx)
     if (!w || base_idx >= w->base_count) return;
     smac_sim_base *b = &w->bases[base_idx];
     int64_t total_n = 0, total_m = 0, total_e = 0;
+    int32_t eco_tiles = 0;
     const smac_sim_tile *seen[SMAC_SIM_BASE_RADIUS_TILES];
     size_t seen_count = 0;
     for (uint8_t slot = 0; slot < SMAC_SIM_BASE_RADIUS_TILES; ++slot) {
@@ -269,6 +308,9 @@ void smac_sim_recalc_base(smac_world *w, size_t base_idx)
         while (i < seen_count && seen[i] != tile) ++i;
         if (i < seen_count) continue;
         seen[seen_count++] = tile;
+        if (tile->items & (SMAC_ITEM_MINE | SMAC_ITEM_BOREHOLE |
+                           SMAC_ITEM_CONDENSER | SMAC_ITEM_ENRICHER))
+            ++eco_tiles;
         smac_tile_yield v;
         if (smac_world_tile_yield(w, x, y, b->faction_id, &v) != 0) continue;
         total_n += v.nutrients;
@@ -284,28 +326,170 @@ void smac_sim_recalc_base(smac_world *w, size_t base_idx)
         total_e += v.energy;
     }
 
-    int64_t min_pct = 100;
-    int64_t econ_pct = 100, labs_pct = 100;
-    int64_t labs = total_e > 0 ? (total_e + 1) / 2 : 0;
-    int64_t econ = total_e > 0 ? total_e - labs : 0;
-    for (uint16_t slot = 6; slot <= 22 && slot < facility_count; ++slot) {
+    int64_t raw_e = total_e;
+    int is_hq = facility_count > 0 && smac_sim_base_has_facility(b, 0);
+    int32_t faction_econ = smac_world_faction_social(w, b->faction_id, SMAC_SOCIO_ECONOMY);
+    int32_t ae = 50, ap = 0, al = 50;
+    int32_t diff = 2;
+    if (b->faction_id < SMAC_SIM_MAX_FACTIONS) {
+        const smac_sim_faction *f = &w->factions[b->faction_id];
+        if (f->alloc_econ + f->alloc_psych + f->alloc_labs == 100) {
+            ae = f->alloc_econ;
+            ap = f->alloc_psych;
+            al = f->alloc_labs;
+        }
+        if (f->difficulty < SMAC_RULES_DIFF_LEVELS) diff = f->difficulty;
+    }
+    int32_t el_sum = ae + al;
+    int64_t spec_econ = 0, spec_psych = 0, spec_labs = 0;
+    for (size_t s = 0; s < b->specialist_count && s < SMAC_SIM_MAX_BASE_SPECS; ++s) {
+        uint8_t type = b->specialist_types[s];
+        if (w->rules && w->rules->citizens && type < w->rules->citizen_count) {
+            const smac_citizen *c = &w->rules->citizens[type];
+            spec_econ += c->econ;
+            spec_psych += c->psych;
+            spec_labs += c->labs;
+        } else {
+            spec_psych += 2;
+        }
+    }
+
+    int64_t bio_labs = 0;
+    int64_t min_pct = 100, econ_pct = 100, labs_pct = 100, psych_pct = 100;
+    for (uint16_t slot = 0; slot <= 32 && slot < facility_count; ++slot) {
         if (!smac_sim_base_has_facility(b, slot)) continue;
         if (slot >= 18 && slot <= 21) min_pct += 50;
         if (slot == 6 || (slot >= 12 && slot <= 15)) econ_pct += 50;
         if (slot == 7 || (slot >= 14 && slot <= 17)) labs_pct += 50;
-        if (slot == 8) labs += 2;
+        if (slot == 10 || slot == 12 || slot == 13 || slot == 16 || slot == 17) psych_pct += 50;
+        if (slot == 8) bio_labs = 2;
         if (slot == 22) labs_pct -= 50;
     }
     if (labs_pct < 0) labs_pct = 0;
     total_m = total_m * min_pct / 100;
-    econ = econ * econ_pct / 100;
-    labs = labs * labs_pct / 100;
 
+    int32_t workers_pop = b->pop_size > b->specialist_count ? b->pop_size - b->specialist_count : 0;
+    int32_t free_cit = 6 - diff;
+    int64_t base_drones = workers_pop > free_cit ? workers_pop - free_cit : 0;
+    int64_t base_talents = 0;
+    if (21 < facility_count && smac_sim_base_has_facility(b, 21)) base_drones += 2;
+    int32_t talent_r = smac_world_faction_social(w, b->faction_id, SMAC_SOCIO_TALENT);
+    if (talent_r > 0) base_talents += talent_r;
+    else if (talent_r < 0) base_drones -= talent_r;
+    if (11 < facility_count && smac_sim_base_has_facility(b, 11)) base_talents += 2;
+    if (5 < facility_count && smac_sim_base_has_facility(b, 5)) base_drones -= 2;
+    if (10 < facility_count && smac_sim_base_has_facility(b, 10)) base_drones -= 2;
+
+    int32_t police = smac_world_faction_social(w, b->faction_id, SMAC_SOCIO_POLICE);
+    int32_t police_cap = police <= -2 ? 0 : police <= 0 ? 1 : police == 1 ? 2 : 3;
+    int32_t garrison = 0;
     int32_t supported = 0;
-    for (size_t i = 0; i < w->unit_count; ++i)
-        if (w->units[i].alive && w->units[i].home_base_id == (int16_t)base_idx &&
-            smac_sim_unit_needs_support(w, &w->units[i]))
+    for (size_t i = 0; i < w->unit_count; ++i) {
+        const smac_sim_unit *u = &w->units[i];
+        if (!u->alive) continue;
+        if (u->home_base_id == (int16_t)base_idx && smac_sim_unit_needs_support(w, u))
             ++supported;
+        if (garrison < police_cap && u->faction_id == b->faction_id &&
+            u->x == b->x && u->y == b->y && u->proto_id < w->proto_count &&
+            w->protos[u->proto_id].triad == 0 &&
+            (w->protos[u->proto_id].offense > 0 || w->protos[u->proto_id].is_psi_weapon))
+            ++garrison;
+    }
+    base_drones -= garrison * (police >= 3 ? 2 : 1);
+    if (base_drones < 0) base_drones = 0;
+
+    int mood_override = 22 < facility_count && smac_sim_base_has_facility(b, 22);
+    int64_t ineff = 0, econ = 0, labs = 0, psych = 0;
+    int64_t drones = 0, talents = 0;
+    uint8_t flags = 0;
+    int no_riots = smac_sim_faction_has_project(w, b->faction_id, "Telepathic Matrix");
+    for (int pass = 0; pass < 2; ++pass) {
+        int32_t econ_rating = faction_econ + pass;
+        total_e = raw_e;
+        drones = base_drones;
+        talents = base_talents;
+        if (econ_rating <= -3)
+            total_e = total_e > 2 ? total_e - 2 : 0;
+        else if (econ_rating == -2 || (econ_rating == -1 && is_hq))
+            total_e = total_e > 1 ? total_e - 1 : 0;
+        else if (econ_rating == 1)
+            ++total_e;
+        else if (econ_rating >= 2) {
+            total_e += (int64_t)seen_count;
+            if (econ_rating == 4) total_e += 2;
+            else if (econ_rating >= 5) total_e += 4;
+        }
+
+        ineff = 0;
+        if (smac_sim_rules_has_hq(w->rules) && total_e > 0) {
+            const smac_sim_base *hq = NULL;
+            for (size_t i = 0; i < w->base_count; ++i) {
+                const smac_sim_base *cand = &w->bases[i];
+                if (cand->alive && cand->faction_id == b->faction_id &&
+                    smac_sim_base_has_facility(cand, 0)) {
+                    hq = cand;
+                    break;
+                }
+            }
+            if (hq != b) {
+                int64_t eff_local = smac_world_faction_social(w, b->faction_id, SMAC_SOCIO_EFFIC);
+                if (1 < facility_count && smac_sim_base_has_facility(b, 1)) eff_local += 2;
+                if (eff_local < -4) eff_local = -4;
+                if (eff_local > 4) eff_local = 4;
+                if (eff_local < 4) {
+                    int32_t dist = hq ? smac_sim_distance(w, b->x, b->y, hq->x, hq->y) : 16;
+                    int64_t div = 64 - (4 - eff_local) * 8;
+                    if (div <= 0) {
+                        ineff = total_e;
+                    } else {
+                        ineff = total_e * dist / div;
+                        if (ineff < 0) ineff = 0;
+                        if (ineff > total_e) ineff = total_e;
+                    }
+                }
+            }
+        }
+        int64_t usable_e = total_e - ineff;
+        psych = (usable_e * ap + 50) / 100;
+        int64_t rem = usable_e - psych;
+        labs = el_sum > 0 ? (rem * al + el_sum / 2) / el_sum : 0;
+        econ = rem - labs;
+
+        econ += spec_econ;
+        psych += spec_psych;
+        labs += spec_labs + bio_labs;
+        econ = econ * econ_pct / 100;
+        labs = labs * labs_pct / 100;
+        psych = psych * psych_pct / 100;
+
+        int64_t psych_pts = psych / 2;
+        if (psych_pts > 0) {
+            int64_t suppressed = psych_pts < drones ? psych_pts : drones;
+            drones -= suppressed;
+            talents += psych_pts - suppressed;
+        }
+        if (mood_override) {
+            drones = 0;
+            talents = 0;
+        }
+        if (drones > workers_pop) drones = workers_pop;
+        if (talents > workers_pop - drones) talents = workers_pop - drones;
+        flags = b->state_flags & SMAC_BASE_FLAG_HURRIED;
+        if (drones > talents && !no_riots) flags |= SMAC_BASE_FLAG_RIOT;
+        if (!drones && b->pop_size >= 3 && talents >= (b->pop_size + 1) / 2)
+            flags |= SMAC_BASE_FLAG_GOLDEN_AGE;
+        if (pass == 0 && !(flags & SMAC_BASE_FLAG_GOLDEN_AGE)) break;
+    }
+
+    int32_t clean_min = 16;
+    if (12 < facility_count && smac_sim_base_has_facility(b, 12)) clean_min += 8;
+    if (13 < facility_count && smac_sim_base_has_facility(b, 13)) clean_min += 8;
+    if (30 < facility_count && smac_sim_base_has_facility(b, 30)) clean_min += 8;
+    if (31 < facility_count && smac_sim_base_has_facility(b, 31)) clean_min += 8;
+    int32_t planet_r = smac_world_faction_social(w, b->faction_id, SMAC_SOCIO_PLANET);
+    int64_t raw_eco = eco_tiles + (total_m > clean_min ? total_m - clean_min : 0) -
+                      (int64_t)planet_r * 2;
+
     int32_t nutrient_intake = smac_sim_rule_i32(w->rules, 1, 0, 2);
     int32_t free_support = smac_sim_base_free_support(w, b->faction_id);
     int32_t support_cost = supported > free_support ? supported - free_support : 0;
@@ -316,7 +500,12 @@ void smac_sim_recalc_base(smac_world *w, size_t base_idx)
     b->energy_net = clamp_i32(total_e);
     b->economy_out = clamp_i32(econ);
     b->labs_out = clamp_i32(labs);
-    b->psych_out = 0; /* L2 splits energy 50/50 between Economy and Labs until L3 sliders. */
+    b->psych_out = clamp_i32(psych);
+    b->drones = (uint8_t)drones;
+    b->talents = (uint8_t)talents;
+    b->state_flags = flags;
+    b->energy_ineff = clamp_i32(ineff);
+    b->eco_damage = raw_eco > 0 ? clamp_i32(raw_eco) : 0;
 }
 
 static void mix_text(struct smac_replay *h, const char *s, size_t capacity)
@@ -355,6 +544,8 @@ uint64_t smac_world_hash(const smac_world *w)
         TEXT(f->file_stem); TEXT(f->formal_name); TEXT(f->leader_name);
         MIX(f->energy_credits); MIX(f->research_accum); MIX(f->bases_founded);
         MIX(f->tech_count); WIDE(f->tech_mask[0]); WIDE(f->tech_mask[1]); MIX(f->research_target);
+        for (size_t j = 0; j < SMAC_RULES_SOCIO_CATEGORIES; ++j) MIX(f->socio[j]);
+        MIX(f->alloc_econ); MIX(f->alloc_psych); MIX(f->alloc_labs); MIX(f->difficulty);
     }
     WIDE(w->proto_count);
     for (size_t i = 0; i < w->proto_count; ++i) {
@@ -382,6 +573,10 @@ uint64_t smac_world_hash(const smac_world *w)
         MIX(b->nutrients_net);
         MIX(b->minerals_net); MIX(b->energy_net); MIX(b->economy_out); MIX(b->labs_out);
         MIX(b->psych_out); TEXT(b->name);
+        MIX(b->specialist_count);
+        for (size_t j = 0; j < SMAC_SIM_MAX_BASE_SPECS; ++j) MIX(b->specialist_types[j]);
+        MIX(b->drones); MIX(b->talents); MIX(b->state_flags);
+        MIX(b->energy_ineff); MIX(b->eco_damage);
     }
     MIX(w->next_unit_id); MIX(w->next_base_id);
 #undef TEXT

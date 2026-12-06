@@ -118,9 +118,9 @@ family, screen or command batch per dispatch; run boundary and interaction probe
 | Slice series | P-* coverage / bounded subtask families | Acceptance |
 |---|---|---|
 | L3-01 | P-02/03/07–10: world options, terrain, one landmark/event family | Seeded generation and scenario overrides match documented behavior |
-| L3-02 | P-11/12/17: growth, specialists, drones, accounting, ecology separately | Normal/boundary/interaction outcomes reproduce |
-| L3-03 | P-13: one facility/project effect class and its data records | Every record maps to tested semantic implementation |
-| L3-04 | P-14/15: research and social-model families | All prerequisites/effects handled; UI and sim use same queries |
+| L3-02 | P-11/12/17: growth, specialists, drones, accounting, ecology separately | Normal/boundary/interaction outcomes reproduce (Slice 12 landed) |
+| L3-03 | P-13: one facility/project effect class and its data records | Every record maps to tested semantic implementation (Slice 12 landed) |
+| L3-04 | P-14/15: research and social-model families | All prerequisites/effects handled; UI and sim use same queries (Slice 12 landed) |
 | L3-05 | P-16: one terraforming family and automation command | Completion timing, costs and resulting terrain validated |
 | L3-06 | P-25/26: one component/movement/order family | Workshop legality, route and transport probes pass |
 | L3-07 | P-27/28: one conventional/psi/native combat family | Deterministic resolution and reference observation matrix passes |

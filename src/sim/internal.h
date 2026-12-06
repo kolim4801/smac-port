@@ -7,6 +7,7 @@
 #define SMAC_ABIL_CLEAN_REACTOR 0x00010000u
 
 int smac_sim_valid_rules_ptrs(const smac_rules *r);
+int smac_sim_rules_has_hq(const smac_rules *r);
 int32_t smac_sim_rule_i32(const smac_rules *r, size_t idx, size_t col, int32_t fallback);
 int32_t smac_sim_distance(const smac_world *w, int32_t x1, int32_t y1, int32_t x2, int32_t y2);
 int smac_sim_base_radius_offset(uint8_t slot, int32_t *out_dx, int32_t *out_dy);
@@ -21,10 +22,22 @@ int smac_sim_add_base(smac_world *w, uint8_t faction_id, int32_t x, int32_t y,
                       const char *name, uint8_t pop_size, uint32_t *out_id);
 int smac_sim_grant_faction_facilities(smac_world *w, size_t base_idx, int only_freefac);
 void smac_sim_recalc_base(smac_world *w, size_t base_idx);
+void smac_sim_recalc_faction_bases(smac_world *w, uint8_t faction_id);
+int32_t smac_sim_alloc_cap(const smac_world *w, uint8_t faction_id);
 void smac_sim_auto_assign_workers(smac_world *w, size_t base_idx);
 void smac_sim_adjust_workers(smac_world *w, size_t base_idx);
 const smac_faction *smac_sim_faction_rules(const smac_world *w, uint8_t faction_id);
 int32_t smac_sim_faction_social_rating(const smac_world *w, uint8_t faction_id, const char *stat_name);
+int32_t smac_sim_faction_intrinsic_social(const smac_world *w, uint8_t faction_id,
+                                         smac_socio_stat stat);
+int smac_sim_faction_has_tech(const smac_world *w, uint8_t faction_id, int16_t preq);
+int smac_sim_faction_has_project(const smac_world *w, uint8_t faction_id, const char *name_substr);
+int smac_sim_specialist_legal(const smac_world *w, uint8_t faction_id, uint8_t citizen_idx);
+uint8_t smac_sim_default_specialist(const smac_world *w, uint8_t faction_id);
+int32_t smac_sim_prod_row_mult(const smac_world *w, uint8_t faction_id);
+int32_t smac_sim_growth_row_mult(const smac_world *w, int32_t growth_rating);
+int smac_sim_base_can_build(const smac_world *w, const smac_sim_base *b,
+                            uint8_t is_facility, uint16_t item_id);
 int32_t smac_sim_base_free_support(const smac_world *w, uint8_t faction_id);
 int smac_sim_unit_needs_support(const smac_world *w, const smac_sim_unit *u);
 int smac_sim_base_has_facility(const smac_sim_base *b, uint16_t id);

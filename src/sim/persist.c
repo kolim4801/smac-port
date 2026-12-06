@@ -7,7 +7,7 @@
 
 enum {
     HEADER_BYTES = 105, CHECKSUM_BYTES = 8,
-    FACTION_BYTES = 39 + SMAC_RULES_MAX_ID + 2 * SMAC_RULES_MAX_NAME
+    FACTION_BYTES = 47 + SMAC_RULES_MAX_ID + 2 * SMAC_RULES_MAX_NAME
 };
 static const uint8_t magic[SMAC_SIM_NATIVE_MAGIC_LEN] = "SMACSIM";
 
@@ -92,6 +92,8 @@ static void records(codec *c, smac_world *w)
         S(4, f->energy_credits); S(4, f->research_accum);
         U(4, f->bases_founded); U(4, f->tech_count);
         U(8, f->tech_mask[0]); U(8, f->tech_mask[1]); S(4, f->research_target);
+        for (size_t j = 0; j < SMAC_RULES_SOCIO_CATEGORIES; ++j) U(1, f->socio[j]);
+        U(1, f->alloc_econ); U(1, f->alloc_psych); U(1, f->alloc_labs); U(1, f->difficulty);
     }
     for (size_t i = 0; i < w->proto_count; ++i) {
         smac_sim_proto *p = &w->protos[i];
@@ -116,6 +118,10 @@ static void records(codec *c, smac_world *w)
         U(4, b->worked_mask); U(8, b->facilities_mask[0]); U(8, b->facilities_mask[1]);
         S(4, b->nutrients_net); S(4, b->minerals_net); S(4, b->energy_net);
         S(4, b->economy_out); S(4, b->labs_out); S(4, b->psych_out); STR(b->name);
+        U(1, b->specialist_count);
+        for (size_t j = 0; j < SMAC_SIM_MAX_BASE_SPECS; ++j) U(1, b->specialist_types[j]);
+        U(1, b->drones); U(1, b->talents); U(1, b->state_flags);
+        S(4, b->energy_ineff); S(4, b->eco_damage);
     }
 }
 #undef STR
@@ -129,7 +135,7 @@ static size_t native_size(const smac_world *w)
         w->base_count > SMAC_SIM_MAX_BASES) return 0;
     uint64_t size = HEADER_BYTES + CHECKSUM_BYTES + SMAC_SIM_MAX_FACTIONS * FACTION_BYTES
         + w->landmark_count * 40u + w->tile_count * UINT64_C(13) + w->proto_count * 54u
-        + w->unit_count * 24u + w->base_count * (66u + SMAC_SIM_NAME_BYTES);
+        + w->unit_count * 24u + w->base_count * (78u + SMAC_SIM_MAX_BASE_SPECS + SMAC_SIM_NAME_BYTES);
     return size <= SMAC_SIM_MAX_NATIVE_BYTES && size <= SIZE_MAX ? (size_t)size : 0;
 }
 
@@ -151,6 +157,7 @@ static int live_base_yields_match(const smac_world *w)
     memcpy(bases, w->bases, w->base_count * sizeof(*bases));
     smac_world probe = *w;
     probe.bases = bases;
+    const unsigned mood_flags = SMAC_BASE_FLAG_RIOT | SMAC_BASE_FLAG_GOLDEN_AGE;
     for (size_t i = 0; i < probe.base_count; ++i) {
         const smac_sim_base *cached = &w->bases[i];
         const smac_sim_base *b = &bases[i];
@@ -161,7 +168,12 @@ static int live_base_yields_match(const smac_world *w)
             b->energy_net != cached->energy_net ||
             b->economy_out != cached->economy_out ||
             b->labs_out != cached->labs_out ||
-            b->psych_out != cached->psych_out) {
+            b->psych_out != cached->psych_out ||
+            b->drones != cached->drones ||
+            b->talents != cached->talents ||
+            b->energy_ineff != cached->energy_ineff ||
+            b->eco_damage != cached->eco_damage ||
+            (b->state_flags & mood_flags) != (cached->state_flags & mood_flags)) {
             free(bases);
             return 0;
         }
@@ -221,12 +233,23 @@ static int valid_records(const smac_world *w)
     }
     uint8_t seat_mask = 0;
     for (size_t i = 1; i < SMAC_SIM_MAX_FACTIONS; ++i) {
-        unsigned seat = w->factions[i].hotseat_seat;
-        if (!w->factions[i].is_human) {
+        const smac_sim_faction *f = &w->factions[i];
+        if (f->active) {
+            for (size_t c = 0; c < SMAC_RULES_SOCIO_CATEGORIES; ++c) {
+                if (f->socio[c] >= SMAC_RULES_SOCIO_MODELS_PER_CAT) return 0;
+            }
+            int32_t cap = smac_sim_alloc_cap(w, (uint8_t)i);
+            if (f->alloc_econ > cap || f->alloc_psych > cap || f->alloc_labs > cap) return 0;
+            if (f->alloc_econ % 10 || f->alloc_psych % 10 || f->alloc_labs % 10 ||
+                (unsigned)f->alloc_econ + f->alloc_psych + f->alloc_labs != 100u ||
+                f->difficulty >= SMAC_RULES_DIFF_LEVELS) return 0;
+        }
+        unsigned seat = f->hotseat_seat;
+        if (!f->is_human) {
             if (seat != 0) return 0;
             continue;
         }
-        if (!w->factions[i].active || seat < 1 || seat > SMAC_SIM_MAX_HUMANS) return 0;
+        if (!f->active || seat < 1 || seat > SMAC_SIM_MAX_HUMANS) return 0;
         uint8_t bit = (uint8_t)(1u << (seat - 1));
         if (seat_mask & bit) return 0;
         seat_mask |= bit;
@@ -281,9 +304,17 @@ static int valid_records(const smac_world *w)
         if (!valid_tile(w, b->x, b->y, &idx) || !b->faction_id ||
             b->faction_id >= SMAC_SIM_MAX_FACTIONS || !b->pop_size ||
             !w->factions[b->faction_id].active || !b->id || b->id >= w->next_base_id ||
+            b->specialist_count > b->pop_size ||
+            (b->state_flags & ~(SMAC_BASE_FLAG_RIOT | SMAC_BASE_FLAG_GOLDEN_AGE |
+                                SMAC_BASE_FLAG_HURRIED)) != 0u ||
             (b->worked_mask & 1u) == 0u ||
             (b->worked_mask & ~((UINT32_C(1) << SMAC_SIM_BASE_RADIUS_TILES) - 1u)) != 0u)
             goto invalid;
+        for (uint8_t s = 0; s < b->specialist_count; ++s) {
+            if (!smac_sim_specialist_legal(w, b->faction_id, b->specialist_types[s])) {
+                goto invalid;
+            }
+        }
         for (uint16_t fid = 0; fid < 128; ++fid) {
             if (!smac_sim_base_has_facility(b, fid)) continue;
             if (fid >= fcount) goto invalid;
@@ -323,7 +354,7 @@ static int valid_records(const smac_world *w)
             worked_by[worked_idx] = 1;
             ++workers;
         }
-        if (workers > b->pop_size) goto invalid;
+        if (workers + b->specialist_count > b->pop_size) goto invalid;
     }
     for (size_t i = 0; i < w->tile_count; ++i) {
         int has_base = (occupied[i / 8] & (1u << (i % 8))) != 0;

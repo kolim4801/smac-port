@@ -46,9 +46,15 @@ static void kill_unit(smac_world *w, smac_sim_unit *u)
 {
     u->alive = 0;
     smac_sim_refresh_unit_tile_flag(w, u->x, u->y);
-    if (u->home_base_id >= 0 && (size_t)u->home_base_id < w->base_count &&
-        w->bases[u->home_base_id].alive)
-        smac_sim_recalc_base(w, (size_t)u->home_base_id);
+    int16_t home = u->home_base_id;
+    if (home >= 0 && (size_t)home < w->base_count && w->bases[home].alive)
+        smac_sim_recalc_base(w, (size_t)home);
+    uint32_t bid;
+    size_t bi;
+    if (!smac_world_find_base_at(w, u->x, u->y, &bid) &&
+        !smac_sim_find_base_index(w, bid, &bi) &&
+        (home < 0 || bi != (size_t)home))
+        smac_sim_recalc_base(w, bi);
 }
 
 static void compute_combat_strengths(const smac_world *w, const smac_sim_unit *att,
@@ -168,11 +174,17 @@ static void resolve_combat(smac_world *w, size_t att_idx, size_t def_idx,
     };
 }
 
-static int valid_production(const smac_world *w, const smac_sim_base *b,
-                            uint8_t is_facility, uint16_t id);
 static void set_default_production(const smac_world *w, smac_sim_base *b);
 static const smac_sim_tile *worked_tile(const smac_world *w, const smac_sim_base *b,
                                         uint8_t slot);
+
+static void recalc_base_at(smac_world *w, int32_t x, int32_t y)
+{
+    uint32_t bid;
+    size_t bi;
+    if (!smac_world_find_base_at(w, x, y, &bid) && !smac_sim_find_base_index(w, bid, &bi))
+        smac_sim_recalc_base(w, bi);
+}
 
 int smac_world_move_unit(smac_world *w, uint32_t unit_id, smac_dir dir,
                          smac_combat_result *combat_out)
@@ -223,8 +235,11 @@ int smac_world_move_unit(smac_world *w, uint32_t unit_id, smac_dir dir,
     if (attack) resolve_combat(w, i, defender, nx, ny, combat_out);
     u->moves_thirds -= (int16_t)(cost > u->moves_thirds ? u->moves_thirds : cost);
     if (attack && (!u->alive || (ap->triad == 2 && capture) ||
-                   strongest_enemy(w, nx, ny, fac, NULL) != w->unit_count))
+                   strongest_enemy(w, nx, ny, fac, NULL) != w->unit_count)) {
+        recalc_base_at(w, ox, oy);
+        recalc_base_at(w, nx, ny);
         return 0;
+    }
     u->x = (int16_t)nx;
     u->y = (int16_t)ny;
     if (capture) {
@@ -268,46 +283,49 @@ int smac_world_move_unit(smac_world *w, uint32_t unit_id, smac_dir dir,
             if (w->units[j].home_base_id == (int16_t)bi && w->units[j].faction_id != fac)
                 w->units[j].home_base_id = -1;
         }
-        if (!valid_production(w, base, base->prod_is_facility, base->prod_id))
+        if (!smac_sim_base_can_build(w, base, base->prod_is_facility, base->prod_id))
             set_default_production(w, base);
         smac_sim_auto_assign_workers(w, bi);
-        smac_sim_recalc_base(w, bi);
+        smac_sim_recalc_faction_bases(w, fac);
+        smac_sim_recalc_faction_bases(w, old_fac);
         smac_sim_reveal_around(w, nx, ny, 2, fac);
         if (combat_out) combat_out->base_captured = 1;
     }
     smac_sim_refresh_unit_tile_flag(w, ox, oy);
     smac_sim_refresh_unit_tile_flag(w, nx, ny);
     smac_sim_reveal_around(w, nx, ny, 1, fac);
+    recalc_base_at(w, ox, oy);
+    recalc_base_at(w, nx, ny);
     return 0;
 }
 
 static void set_default_production(const smac_world *w, smac_sim_base *b)
 {
     b->prod_is_facility = 0;
-    if (valid_production(w, b, 0, 2)) {
+    if (smac_sim_base_can_build(w, b, 0, 2)) {
         b->prod_id = 2;
         return;
     }
-    if (valid_production(w, b, 0, 0)) {
+    if (smac_sim_base_can_build(w, b, 0, 0)) {
         b->prod_id = 0;
         return;
     }
     for (size_t id = 0; id < w->proto_count; ++id) {
-        if (valid_production(w, b, 0, (uint16_t)id)) {
+        if (smac_sim_base_can_build(w, b, 0, (uint16_t)id)) {
             b->prod_id = (uint16_t)id;
             return;
         }
     }
     if (w->rules && w->rules->facilities) {
         for (uint16_t id = 0; id < 128 && id < w->rules->facility_count; ++id) {
-            if (!w->rules->facilities[id].is_project && valid_production(w, b, 1, id)) {
+            if (!w->rules->facilities[id].is_project && smac_sim_base_can_build(w, b, 1, id)) {
                 b->prod_is_facility = 1;
                 b->prod_id = id;
                 return;
             }
         }
         for (uint16_t id = 0; id < 128 && id < w->rules->facility_count; ++id) {
-            if (valid_production(w, b, 1, id)) {
+            if (smac_sim_base_can_build(w, b, 1, id)) {
                 b->prod_is_facility = 1;
                 b->prod_id = id;
                 return;
@@ -411,6 +429,14 @@ static int64_t research_cost(const smac_sim_faction *f, int64_t rate)
     return cost < 10 ? 10 : cost;
 }
 
+static int64_t scaled_research_cost(const smac_sim_faction *f, int64_t rate,
+                                    int32_t res_rating)
+{
+    int64_t cost = research_cost(f, rate);
+    cost = (cost * (10 - res_rating) + 5) / 10;
+    return cost < 1 ? 1 : cost;
+}
+
 static int base_is_coastal(const smac_world *w, const smac_sim_base *b)
 {
     return coords_is_coastal(w, b->x, b->y);
@@ -421,9 +447,11 @@ static void base_set_facility(smac_sim_base *b, uint16_t id)
     if (id < 128) b->facilities_mask[id / 64] |= UINT64_C(1) << (id % 64);
 }
 
-static int valid_production(const smac_world *w, const smac_sim_base *b,
-                            uint8_t is_facility, uint16_t id)
+int smac_sim_base_can_build(const smac_world *w, const smac_sim_base *b,
+                            uint8_t is_facility, uint16_t item_id)
 {
+    if (!w || !b) return 0;
+    uint16_t id = item_id;
     /* SMAC/SMAX allows land and air units at any base (e.g. ocean Scout Patrol garrisons). Only sea units require a coastal or ocean base. */
     if (!is_facility)
         return id < w->proto_count && w->protos[id].active &&
@@ -446,7 +474,16 @@ int smac_world_base_can_build(const smac_world *w, uint32_t base_id,
 {
     size_t i;
     if (smac_sim_find_base_index(w, base_id, &i)) return 0;
-    return valid_production(w, &w->bases[i], is_facility, item_id) != 0;
+    return smac_sim_base_can_build(w, &w->bases[i], is_facility, item_id) != 0;
+}
+
+static int prod_category(const smac_world *w, uint8_t is_facility, uint16_t item_id)
+{
+    if (!is_facility) return 0;
+    if (w->rules && w->rules->facilities && item_id < w->rules->facility_count &&
+        w->rules->facilities[item_id].is_project)
+        return 2;
+    return 1;
 }
 
 int smac_world_set_base_prod(smac_world *w, uint32_t base_id,
@@ -455,9 +492,29 @@ int smac_world_set_base_prod(smac_world *w, uint32_t base_id,
     size_t i;
     if (smac_sim_find_base_index(w, base_id, &i)) return -1;
     smac_sim_base *b = &w->bases[i];
-    if (b->faction_id != w->active_faction || !valid_production(w, b, is_facility, item_id))
+    uint8_t want_fac = !!is_facility;
+    int changing = want_fac != b->prod_is_facility || item_id != b->prod_id;
+    if (b->faction_id != w->active_faction || !smac_sim_base_can_build(w, b, want_fac, item_id))
         return -1;
-    b->prod_is_facility = !!is_facility;
+    if (changing && (b->state_flags & SMAC_BASE_FLAG_HURRIED)) return -1;
+    if (changing) {
+        int32_t pct = smac_sim_rule_i32(w->rules, 42, 0, 50);
+        int32_t strict = smac_sim_rule_i32(w->rules, 43, 0, 2);
+        int32_t exempt = smac_sim_rule_i32(w->rules, 44, 0, 10);
+        if (pct < 0) pct = 0;
+        if (pct > 100) pct = 100;
+        if (exempt < 0) exempt = 0;
+        int old_cat = prod_category(w, b->prod_is_facility, b->prod_id);
+        int new_cat = prod_category(w, want_fac, item_id);
+        int free_switch = (strict <= 0) ||
+                          (strict == 1 && old_cat == new_cat) ||
+                          (strict == 2 && old_cat == 2 && new_cat == 2);
+        if (!free_switch && pct > 0 && b->minerals_stored > exempt) {
+            int64_t excess = (int64_t)b->minerals_stored - exempt;
+            b->minerals_stored = (int32_t)(exempt + excess * (100 - pct) / 100);
+        }
+    }
+    b->prod_is_facility = want_fac;
     b->prod_id = item_id;
     return 0;
 }
@@ -481,15 +538,14 @@ int smac_world_toggle_worked(smac_world *w, uint32_t base_id, uint8_t radius_slo
     if (!tile) return -1;
     uint32_t bit = UINT32_C(1) << radius_slot;
     int adding = !(b->worked_mask & bit);
+    unsigned workers = 0;
     if (adding) {
         if (tile->owner > 0 && tile->owner != (int8_t)b->faction_id) return -1;
-        unsigned workers = 0;
         for (uint8_t s = 0; s < SMAC_SIM_BASE_RADIUS_TILES; ++s) {
             if (!(b->worked_mask & (UINT32_C(1) << s))) continue;
             if (tile == worked_tile(w, b, s)) return -1;
             if (s != 0) ++workers;
         }
-        if (workers >= b->pop_size) return -1;
     }
     for (size_t j = 0; j < w->base_count; ++j) {
         const smac_sim_base *other = &w->bases[j];
@@ -500,7 +556,14 @@ int smac_world_toggle_worked(smac_world *w, uint32_t base_id, uint8_t radius_slo
             if ((other->worked_mask & (UINT32_C(1) << s)) &&
                 tile == worked_tile(w, other, s)) return -1;
     }
+    if (adding && workers + b->specialist_count >= b->pop_size) {
+        if (b->specialist_count > 0) --b->specialist_count;
+        else return -1;
+    }
     b->worked_mask ^= bit;
+    if (!adding && b->specialist_count < SMAC_SIM_MAX_BASE_SPECS) {
+        b->specialist_types[b->specialist_count++] = smac_sim_default_specialist(w, b->faction_id);
+    }
     smac_sim_recalc_base(w, i);
     return 0;
 }
@@ -513,113 +576,161 @@ static int32_t sat_add_i32(int32_t a, int32_t b)
     return (int32_t)sum;
 }
 
+static void handle_starvation(smac_world *w, size_t base_idx, int64_t *food)
+{
+    if (*food >= 0) return;
+    *food = 0;
+    smac_sim_base *b = &w->bases[base_idx];
+    if (b->pop_size > 1) {
+        --b->pop_size;
+        smac_sim_adjust_workers(w, base_idx);
+        smac_sim_recalc_base(w, base_idx);
+    }
+}
+
+static void handle_mineral_deficit(smac_world *w, size_t base_idx, uint8_t fac,
+                                   int64_t *minerals)
+{
+    if (*minerals >= 0) return;
+    int32_t supported = 0;
+    for (size_t j = 0; j < w->unit_count; ++j) {
+        const smac_sim_unit *u = &w->units[j];
+        if (u->alive && u->home_base_id == (int16_t)base_idx && u->faction_id == fac &&
+            smac_sim_unit_needs_support(w, u))
+            ++supported;
+    }
+    int32_t free_support = smac_sim_base_free_support(w, fac);
+    for (size_t j = w->unit_count;
+         j > 0 && supported > free_support && *minerals < 0; --j) {
+        smac_sim_unit *u = &w->units[j - 1];
+        if (!u->alive || u->home_base_id != (int16_t)base_idx || u->faction_id != fac ||
+            !smac_sim_unit_needs_support(w, u))
+            continue;
+        kill_unit(w, u);
+        --supported;
+        *minerals += 1;
+    }
+    if (*minerals < 0) *minerals = 0;
+}
+
+static int32_t base_effective_growth(const smac_world *w, uint8_t fac, const smac_sim_base *b)
+{
+    return smac_world_faction_social(w, fac, SMAC_SOCIO_GROWTH)
+        + ((w->rules && 1 < w->rules->facility_count &&
+            smac_sim_base_has_facility(b, 1)) ? 2 : 0)
+        + ((b->state_flags & SMAC_BASE_FLAG_GOLDEN_AGE) ? 2 : 0);
+}
+
 int smac_world_end_turn(smac_world *w)
 {
     if (!w || !w->active_faction || w->active_faction >= SMAC_SIM_MAX_FACTIONS) return -1;
     uint8_t fac = w->active_faction;
-    int32_t base_growth = smac_sim_rule_i32(w->rules, 5, 0, 10);
-    int32_t base_mult = smac_sim_rule_i32(w->rules, 6, 0, 10);
-    int32_t growth_rating = smac_sim_faction_social_rating(w, fac, "GROWTH");
-    int32_t industry_rating = smac_sim_faction_social_rating(w, fac, "INDUSTRY");
-    if (base_growth < 1) base_growth = 1;
-    if (base_mult < 1) base_mult = 1;
-    if (growth_rating < -3) growth_rating = -3;
-    if (growth_rating > 5) growth_rating = 5;
-    if (industry_rating < -3) industry_rating = -3;
-    if (industry_rating > 5) industry_rating = 5;
-    int32_t growth = (int32_t)(((int64_t)base_growth * (10 - growth_rating) + 5) / 10);
-    int32_t mult = (int32_t)(((int64_t)base_mult * (10 - industry_rating) + 5) / 10);
-    if (growth < 1) growth = 1;
-    if (mult < 1) mult = 1;
+    int32_t mult = smac_sim_prod_row_mult(w, fac);
     int32_t limit = smac_sim_rule_i32(w->rules, 12, 0, 7);
     int32_t limit_mid = smac_sim_rule_i32(w->rules, 13, 0, 14);
     if (limit < 1) limit = 1;
     if (limit_mid < limit) limit_mid = limit;
+    if (smac_sim_faction_has_project(w, fac, "Ascetic Virtues")) {
+        limit = limit > INT32_MAX - 2 ? INT32_MAX : limit + 2;
+        limit_mid = limit_mid > INT32_MAX - 2 ? INT32_MAX : limit_mid + 2;
+    }
     for (size_t i = 0; i < w->base_count; ++i) {
         smac_sim_base *b = &w->bases[i];
         if (!b->alive || b->faction_id != fac) continue;
         smac_sim_recalc_base(w, i);
+        int rioting = (b->state_flags & SMAC_BASE_FLAG_RIOT) != 0;
         int32_t turn_nut = b->nutrients_net, turn_min = b->minerals_net,
                 turn_econ = b->economy_out, turn_labs = b->labs_out;
-        int64_t food = (int64_t)b->nutrients_stored + turn_nut;
-        if (food < 0) {
-            food = 0;
-            if (b->pop_size > 1) {
-                --b->pop_size;
+        if (rioting) {
+            turn_econ = 0;
+            turn_labs = 0;
+            if (turn_nut < 0) {
+                int64_t food = (int64_t)b->nutrients_stored + turn_nut;
+                handle_starvation(w, i, &food);
+                b->nutrients_stored = food > INT32_MAX ? INT32_MAX : (int32_t)food;
+            }
+            if (turn_min < 0) {
+                int64_t minerals = (int64_t)b->minerals_stored + turn_min;
+                handle_mineral_deficit(w, i, fac, &minerals);
+                b->minerals_stored = minerals > INT32_MAX ? INT32_MAX : (int32_t)minerals;
+            }
+        } else {
+            int64_t food = (int64_t)b->nutrients_stored + turn_nut;
+            handle_starvation(w, i, &food);
+            int32_t base_limit = limit;
+            if (smac_sim_base_has_facility(b, 24)) base_limit = UINT8_MAX;
+            else if (smac_sim_base_has_facility(b, 23)) base_limit = limit_mid;
+            int32_t eff_growth = base_effective_growth(w, fac, b);
+            if (eff_growth >= 6 && turn_nut >= 2 &&
+                b->pop_size < base_limit && b->pop_size < UINT8_MAX) {
+                ++b->pop_size;
                 smac_sim_adjust_workers(w, i);
                 smac_sim_recalc_base(w, i);
-            }
-        }
-        int32_t base_limit = limit;
-        if (smac_sim_base_has_facility(b, 24)) base_limit = UINT8_MAX;
-        else if (smac_sim_base_has_facility(b, 23)) base_limit = limit_mid;
-        while (b->pop_size < base_limit && b->pop_size < UINT8_MAX) {
-            int64_t threshold = (b->pop_size + 1LL) * growth;
-            if (food < threshold) break;
-            food -= threshold;
-            ++b->pop_size;
-            smac_sim_adjust_workers(w, i);
-            smac_sim_recalc_base(w, i);
-        }
-        b->nutrients_stored = food > INT32_MAX ? INT32_MAX : (int32_t)food;
-        int64_t minerals = (int64_t)b->minerals_stored + (int64_t)turn_min;
-        if (minerals < 0) {
-            int32_t supported = 0;
-            for (size_t j = 0; j < w->unit_count; ++j) {
-                const smac_sim_unit *u = &w->units[j];
-                if (u->alive && u->home_base_id == (int16_t)i && u->faction_id == fac &&
-                    smac_sim_unit_needs_support(w, u))
-                    ++supported;
-            }
-            int32_t free_support = smac_sim_base_free_support(w, fac);
-            for (size_t j = w->unit_count;
-                 j > 0 && supported > free_support && minerals < 0; --j) {
-                smac_sim_unit *u = &w->units[j - 1];
-                if (!u->alive || u->home_base_id != (int16_t)i || u->faction_id != fac ||
-                    !smac_sim_unit_needs_support(w, u))
-                    continue;
-                kill_unit(w, u);
-                --supported;
-                minerals += 1;
-            }
-            if (minerals < 0) minerals = 0;
-        }
-        if (!valid_production(w, b, b->prod_is_facility, b->prod_id))
-            set_default_production(w, b);
-        uint16_t id = b->prod_id;
-        if (valid_production(w, b, b->prod_is_facility, id)) {
-            int32_t raw = b->prod_is_facility ? w->rules->facilities[id].cost : w->protos[id].cost;
-            int64_t cost = (int64_t)(raw < 1 ? 1 : raw) * mult;
-            if (minerals >= cost) {
-                if (b->prod_is_facility) {
-                    base_set_facility(b, id);
-                    if (w->rules->facilities[id].is_project) {
-                        for (size_t j = 0; j < w->base_count; ++j) {
-                            smac_sim_base *other = &w->bases[j];
-                            if (j == i || !other->alive || !other->prod_is_facility ||
-                                other->prod_id != id) continue;
-                            set_default_production(w, other);
-                        }
-                    }
-                    set_default_production(w, b);
-                    minerals -= cost;
+            } else {
+                while (b->pop_size < base_limit && b->pop_size < UINT8_MAX) {
+                    int32_t cur_growth = base_effective_growth(w, fac, b);
+                    if (cur_growth <= -3) break;
+                    int32_t base_growth = smac_sim_growth_row_mult(w, cur_growth);
+                    int64_t threshold = (b->pop_size + 1LL) * base_growth;
+                    if (food < threshold) break;
+                    food -= threshold;
+                    ++b->pop_size;
+                    smac_sim_adjust_workers(w, i);
                     smac_sim_recalc_base(w, i);
-                } else {
-                    int is_colony = w->protos[id].plan == 8;
-                    if ((!is_colony || b->pop_size >= 2) &&
-                        !smac_sim_add_unit(w, fac, id, b->x, b->y, (int16_t)i, NULL)) {
-                        b = &w->bases[i];
-                        minerals -= cost;
-                        if (is_colony) {
-                            --b->pop_size;
-                            smac_sim_adjust_workers(w, i);
+                }
+            }
+            b->nutrients_stored = food > INT32_MAX ? INT32_MAX : (int32_t)food;
+            int64_t minerals = (int64_t)b->minerals_stored + (int64_t)turn_min;
+            handle_mineral_deficit(w, i, fac, &minerals);
+            if (!smac_sim_base_can_build(w, b, b->prod_is_facility, b->prod_id))
+                set_default_production(w, b);
+            uint16_t id = b->prod_id;
+            if (smac_sim_base_can_build(w, b, b->prod_is_facility, id)) {
+                int32_t raw = b->prod_is_facility ? w->rules->facilities[id].cost : w->protos[id].cost;
+                int64_t cost = (int64_t)(raw < 1 ? 1 : raw) * mult;
+                if (minerals >= cost) {
+                    if (b->prod_is_facility) {
+                        base_set_facility(b, id);
+                        if (id == 0) {
+                            for (size_t j = 0; j < w->base_count; ++j) {
+                                smac_sim_base *other = &w->bases[j];
+                                if (j != i && other->alive && other->faction_id == fac)
+                                    other->facilities_mask[0] &= ~UINT64_C(1);
+                            }
                         }
-                        smac_sim_recalc_base(w, i);
+                        int is_project = w->rules->facilities[id].is_project;
+                        if (is_project) {
+                            for (size_t j = 0; j < w->base_count; ++j) {
+                                smac_sim_base *other = &w->bases[j];
+                                if (j == i || !other->alive || !other->prod_is_facility ||
+                                    other->prod_id != id) continue;
+                                set_default_production(w, other);
+                            }
+                        }
+                        set_default_production(w, b);
+                        minerals -= cost;
+                        if (id == 0 || is_project)
+                            smac_sim_recalc_faction_bases(w, fac);
+                        else
+                            smac_sim_recalc_base(w, i);
+                    } else {
+                        int is_colony = w->protos[id].plan == 8;
+                        if ((!is_colony || b->pop_size >= 2) &&
+                            !smac_sim_add_unit(w, fac, id, b->x, b->y, (int16_t)i, NULL)) {
+                            b = &w->bases[i];
+                            minerals -= cost;
+                            if (is_colony) {
+                                --b->pop_size;
+                                smac_sim_adjust_workers(w, i);
+                            }
+                            smac_sim_recalc_base(w, i);
+                        }
                     }
                 }
             }
+            b->minerals_stored = minerals > INT32_MAX ? INT32_MAX : (int32_t)minerals;
         }
-        b->minerals_stored = minerals > INT32_MAX ? INT32_MAX : (int32_t)minerals;
+        b->state_flags &= (uint8_t)~SMAC_BASE_FLAG_HURRIED;
         int64_t maint = 0;
         if (w->rules && w->rules->facilities) {
             for (size_t fid = 0; fid < 128 && fid < w->rules->facility_count; ++fid) {
@@ -641,7 +752,10 @@ int smac_world_end_turn(smac_world *w)
             f->research_target = pick_research_target(w, fac);
         int64_t rate = smac_sim_rule_i32(w->rules, 7, 0, 100);
         if (rate < 1) rate = 1;
-        int64_t cost = research_cost(f, rate);
+        int32_t res_rating = smac_world_faction_social(w, fac, SMAC_SOCIO_RESEARCH);
+        if (res_rating < -5) res_rating = -5;
+        if (res_rating > 5) res_rating = 5;
+        int64_t cost = scaled_research_cost(f, rate, res_rating);
         int unlocked = 0;
         while (f->research_target >= 0 && cost <= INT32_MAX && f->research_accum >= cost) {
             int32_t t = f->research_target;
@@ -650,15 +764,21 @@ int smac_world_end_turn(smac_world *w)
             unlocked = 1;
             f->research_accum -= (int32_t)cost;
             f->research_target = pick_research_target(w, fac);
-            cost = research_cost(f, rate);
+            cost = scaled_research_cost(f, rate, res_rating);
         }
         if (unlocked) {
+            uint8_t default_specialist = smac_sim_default_specialist(w, fac);
             for (size_t i = 0; i < w->base_count; ++i) {
                 smac_sim_base *b = &w->bases[i];
                 if (!b->alive || b->faction_id != fac) continue;
-                if (smac_sim_grant_faction_facilities(w, i, 1))
-                    smac_sim_recalc_base(w, i);
-                if (!valid_production(w, b, b->prod_is_facility, b->prod_id))
+                int recalc = smac_sim_grant_faction_facilities(w, i, 1);
+                for (uint8_t s = 0; s < b->specialist_count; ++s) {
+                    if (smac_sim_specialist_legal(w, fac, b->specialist_types[s])) continue;
+                    b->specialist_types[s] = default_specialist;
+                    recalc = 1;
+                }
+                if (recalc) smac_sim_recalc_base(w, i);
+                if (!smac_sim_base_can_build(w, b, b->prod_is_facility, b->prod_id))
                     set_default_production(w, b);
             }
         }

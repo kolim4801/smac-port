@@ -1,5 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "sim/world.h"
+#include "sim/internal.h"
+#include "core/replay.h"
 
 #include <inttypes.h>
 #include <stdio.h>
@@ -303,6 +305,473 @@ static uint8_t *round_trip(const smac_world *w, smac_world *copy, size_t *len)
     return data;
 }
 
+static void rewrite_native_checksum(uint8_t *data, size_t len)
+{
+    size_t end = len - 8;
+    struct smac_replay hash;
+    smac_replay_init(&hash);
+    smac_replay_mix_mem(&hash, data, end);
+    uint64_t digest = smac_replay_digest(&hash);
+    for (unsigned i = 0; i < 8; ++i)
+        data[end + i] = (uint8_t)(digest >> (8 * i));
+}
+
+static void test_l3_socio_economy_and_hurry(void)
+{
+    smac_socio_model models[SMAC_RULES_SOCIO_MODELS] = {
+        [1] = {.name = "Police State", .preq_idx = 0,
+               .deltas = {[SMAC_SOCIO_POLICE] = 2, [SMAC_SOCIO_SUPPORT] = 2,
+                          [SMAC_SOCIO_EFFIC] = -2}},
+        [5] = {.name = "Free Market", .preq_idx = SMAC_PREQ_NONE,
+               .deltas = {[SMAC_SOCIO_ECONOMY] = 2, [SMAC_SOCIO_POLICE] = -3,
+                          [SMAC_SOCIO_PLANET] = -5}},
+        [6] = {.name = "Planned", .preq_idx = 0,
+               .deltas = {[SMAC_SOCIO_GROWTH] = 2, [SMAC_SOCIO_INDUSTRY] = 1,
+                          [SMAC_SOCIO_EFFIC] = -2}},
+        [10] = {.name = "Knowledge", .preq_idx = 0,
+                .deltas = {[SMAC_SOCIO_RESEARCH] = 2, [SMAC_SOCIO_EFFIC] = 1,
+                           [SMAC_SOCIO_PROBE] = -2}}
+    };
+    for (size_t i = 0; i < COUNT(models); ++i) {
+        models[i].category_idx = (int32_t)(i / 4);
+        models[i].slot_idx = (int32_t)(i % 4);
+        if (!models[i].name[0]) {
+            snprintf(models[i].name, sizeof(models[i].name), "Model %u", (unsigned)i);
+            models[i].preq_idx = SMAC_PREQ_NONE;
+        }
+    }
+    smac_citizen citizens[] = {
+        {.singular = "Doctor", .is_specialist = 1, .preq_idx = SMAC_PREQ_NONE,
+         .obsolete_idx = -1, .psych = 2},
+        {.singular = "Empath", .is_specialist = 1, .preq_idx = 0,
+         .obsolete_idx = -1, .econ = 2, .psych = 2},
+        {.singular = "Engineer", .is_specialist = 1, .preq_idx = SMAC_PREQ_NONE,
+         .obsolete_idx = -1, .econ = 3, .labs = 2},
+        {.singular = "Worker", .preq_idx = SMAC_PREQ_NONE, .obsolete_idx = -1},
+        {.singular = "Analyst", .is_specialist = 1, .preq_idx = SMAC_PREQ_NONE,
+         .obsolete_idx = -1, .labs = 1},
+        {.singular = "Clerk", .is_specialist = 1, .preq_idx = SMAC_PREQ_NONE,
+         .obsolete_idx = -1, .econ = 1},
+        {.singular = "Counselor", .is_specialist = 1, .preq_idx = SMAC_PREQ_NONE,
+         .obsolete_idx = -1, .psych = 1}
+    };
+    smac_faction test_factions[] = {
+        {.file_stem = "SOCIO", .aversion = {.model = "Free Market"}}
+    };
+    smac_tech techs[] = {
+        {.name = "Test Tech", .preq1_idx = SMAC_PREQ_NONE, .preq2_idx = SMAC_PREQ_NONE}
+    };
+    smac_facility test_facilities[] = {
+        {.name = "Headquarters", .cost = 5, .preq_idx = SMAC_PREQ_NONE},
+        {.name = "Growth Facility", .cost = 3, .preq_idx = SMAC_PREQ_NONE},
+        {.name = "Test Project", .cost = 3, .preq_idx = SMAC_PREQ_NONE, .is_project = 1},
+        {.name = "The Telepathic Matrix", .cost = 3, .preq_idx = SMAC_PREQ_NONE, .is_project = 1}
+    };
+    smac_rule_row test_rows[COUNT(rows)];
+    memcpy(test_rows, rows, sizeof(test_rows));
+    test_rows[5].values[0] = 10;
+    test_rows[6].values[0] = 10;
+    smac_resource_info test_resources[COUNT(resources)];
+    memcpy(test_resources, resources, sizeof(test_resources));
+    test_resources[1] = (smac_resource_info){"Center", 12, 18, 8, 0};
+
+    smac_rules test_rules = rules;
+    test_rules.rules = test_rows;
+    test_rules.resources = test_resources;
+    test_rules.factions = test_factions;
+    test_rules.faction_count = COUNT(test_factions);
+    test_rules.techs = techs;
+    test_rules.tech_count = COUNT(techs);
+    test_rules.socio_models = models;
+    test_rules.socio_model_count = COUNT(models);
+    test_rules.citizens = citizens;
+    test_rules.citizen_count = COUNT(citizens);
+    test_rules.facilities = test_facilities;
+    test_rules.facility_count = COUNT(test_facilities);
+
+    smac_map_tile tiles[60];
+    smac_map map = synthetic_map(tiles);
+    smac_world w = {0}, copy = {0};
+    CHECK(!smac_world_init_from_map(&w, &test_rules, &map, seed, 0x02));
+    CHECK(w.unit_count == 2);
+    place(&w, 0, 0, 4);
+    place(&w, 1, 10, 4);
+    uint32_t base;
+    CHECK(!smac_world_found_base(&w, w.units[0].id, NULL, &base));
+    smac_sim_faction *f = &w.factions[1];
+    smac_sim_base *b = &w.bases[0];
+    const uint8_t defaults[] = {0, 0, 0, 0};
+    const uint8_t averse[] = {0, 1, 0, 0};
+    const uint8_t choices[] = {1, 2, 0, 0};
+    CHECK(f->alloc_econ == 50 && f->alloc_psych == 0 && f->alloc_labs == 50);
+    CHECK(f->difficulty == 2 && !memcmp(f->socio, defaults, sizeof(defaults)));
+    CHECK(b->economy_out == 4 && b->psych_out == 0 && b->labs_out == 4);
+    f->energy_credits = 100;
+    REJECT(w, smac_world_set_socio(&w, 1, choices));
+    REJECT(w, smac_world_set_socio(&w, 1, averse));
+
+    uint8_t slot = 1;
+    while (slot < SMAC_SIM_BASE_RADIUS_TILES && !(b->worked_mask & (1u << slot)))
+        ++slot;
+    CHECK(slot < SMAC_SIM_BASE_RADIUS_TILES);
+    CHECK(!smac_world_toggle_worked(&w, base, slot));
+    CHECK(b->specialist_count == 1 && b->specialist_types[0] == 2);
+    REJECT(w, smac_world_set_specialist(&w, base, 0, 1));
+    CHECK(!smac_world_set_specialist(&w, base, 0, 2));
+    CHECK(b->specialist_types[0] == 2 && b->economy_out == 7 &&
+          b->psych_out == 0 && b->labs_out == 6);
+
+    f->tech_mask[0] = 1;
+    f->tech_count = 1;
+    CHECK(!smac_world_set_specialist(&w, base, 0, 1));
+    CHECK(b->specialist_types[0] == 1 && b->economy_out == 6 &&
+          b->psych_out == 2 && b->labs_out == 4);
+    CHECK(!smac_world_toggle_worked(&w, base, slot));
+    CHECK(!b->specialist_count && (b->worked_mask & (1u << slot)));
+
+    int32_t worked = 0;
+    for (uint8_t s = 0; s < SMAC_SIM_BASE_RADIUS_TILES; ++s)
+        if (b->worked_mask & (UINT32_C(1) << s)) ++worked;
+    CHECK(worked > 1 && (b->facilities_mask[0] & UINT64_C(1)) != 0);
+    int32_t base_energy = b->energy_net;
+    models[0].deltas[SMAC_SOCIO_ECONOMY] = 2;
+    CHECK(!smac_world_set_alloc(&w, 1, 50, 0, 50));
+    CHECK(b->energy_net == base_energy + worked);
+    models[0].deltas[SMAC_SOCIO_ECONOMY] = 1;
+    CHECK(!smac_world_set_alloc(&w, 1, 50, 0, 50));
+    CHECK(b->energy_net == base_energy + 1);
+    models[0].deltas[SMAC_SOCIO_ECONOMY] = -1;
+    CHECK(!smac_world_set_alloc(&w, 1, 50, 0, 50));
+    CHECK(b->energy_net == base_energy - 1 && b->energy_ineff == 0);
+    b->facilities_mask[0] &= ~UINT64_C(1);
+    CHECK(!smac_world_set_alloc(&w, 1, 50, 0, 50));
+    CHECK(b->energy_net == base_energy);
+    CHECK(b->energy_ineff == base_energy * 16 / 32 && b->energy_ineff > 0);
+    b->facilities_mask[0] |= UINT64_C(1);
+    models[0].deltas[SMAC_SOCIO_ECONOMY] = 0;
+    CHECK(!smac_world_set_alloc(&w, 1, 50, 0, 50));
+
+    f->energy_credits = 59;
+    REJECT(w, smac_world_set_socio(&w, 1, choices));
+    f->energy_credits = 100;
+    CHECK(!smac_world_set_alloc(&w, 1, 80, 0, 20));
+    CHECK(!smac_world_set_socio(&w, 1, choices));
+    CHECK(f->alloc_econ == 50 && f->alloc_psych == 0 && f->alloc_labs == 50);
+    CHECK(f->energy_credits == 40 && !memcmp(f->socio, choices, sizeof(choices)));
+    CHECK(smac_world_faction_social(&w, 1, SMAC_SOCIO_POLICE) == 2);
+    CHECK(smac_world_faction_social(&w, 1, SMAC_SOCIO_SUPPORT) == 2);
+    CHECK(smac_world_faction_social(&w, 1, SMAC_SOCIO_EFFIC) == -4);
+    CHECK(smac_world_faction_social(&w, 1, SMAC_SOCIO_GROWTH) == 2);
+    CHECK(smac_world_faction_social(&w, 1, SMAC_SOCIO_INDUSTRY) == 1);
+    REJECT(w, smac_world_set_alloc(&w, 1, 25, 45, 30));
+    REJECT(w, smac_world_set_alloc(&w, 1, 20, 40, 30));
+    REJECT(w, smac_world_set_alloc(&w, 1, 10, 60, 30));
+    CHECK(!smac_world_set_alloc(&w, 1, 20, 50, 30));
+    CHECK(f->alloc_econ == 20 && f->alloc_psych == 50 && f->alloc_labs == 30);
+    CHECK(b->economy_out == 2 && b->psych_out == 4 && b->labs_out == 2);
+
+    /* INDUSTRY +1 lowers a ten-mineral row to nine. Both items cost three rows. */
+    const int32_t total = 27;
+    int32_t quote;
+    CHECK(!smac_world_set_base_prod(&w, base, 1, 1));
+    b->minerals_stored = 20;
+    CHECK(!smac_world_set_base_prod(&w, base, 1, 2));
+    CHECK(b->minerals_stored == 15);
+    b->minerals_stored = 10;
+    CHECK(!smac_world_hurry_cost(&w, base, &quote) && quote == (total - 10) * 4);
+    b->minerals_stored = 5;
+    CHECK(!smac_world_hurry_cost(&w, base, &quote) && quote == (total - 5 + 5) * 4);
+    CHECK(!smac_world_set_base_prod(&w, base, 1, 1));
+    b->minerals_stored = 10;
+    CHECK(!smac_world_hurry_cost(&w, base, &quote) && quote == (total - 10) * 2);
+    b->minerals_stored = 5;
+    CHECK(!smac_world_hurry_cost(&w, base, &quote) && quote == (total - 5 + 5) * 2);
+    /* Overflow the mineral total while keeping the remaining cost affordable. */
+    const int32_t saved_facility_cost = test_facilities[1].cost;
+    const int32_t saved_minerals = b->minerals_stored;
+    const int32_t saved_credits = f->energy_credits;
+    const uint8_t saved_flags = b->state_flags;
+    test_facilities[1].cost = INT32_MAX / 9 + 1;
+    b->minerals_stored = INT32_MAX - 1;
+    REJECT(w, smac_world_hurry_cost(&w, base, &quote));
+    REJECT(w, smac_world_hurry_prod(&w, base));
+    CHECK(f->energy_credits == saved_credits && b->minerals_stored == INT32_MAX - 1 &&
+          b->state_flags == saved_flags);
+    test_facilities[1].cost = saved_facility_cost;
+    b->minerals_stored = saved_minerals;
+
+    REJECT(w, smac_world_hurry_prod(&w, base));
+    f->energy_credits = 100;
+    CHECK(!smac_world_hurry_prod(&w, base));
+    REJECT(w, smac_world_set_base_prod(&w, base, 1, 2));
+    CHECK(!smac_world_set_base_prod(&w, base, 1, 1));
+    CHECK(f->energy_credits == 100 - quote && b->minerals_stored == total);
+    CHECK(b->state_flags & SMAC_BASE_FLAG_HURRIED);
+    REJECT(w, smac_world_hurry_prod(&w, base));
+    /* Leave a mineral shortfall to exercise the flag independently. */
+    b->minerals_stored = 10;
+    REJECT(w, smac_world_hurry_prod(&w, base));
+    b->minerals_stored = total;
+    advance(&w, 1);
+    CHECK(b->facilities_mask[0] & (UINT64_C(1) << 1));
+    CHECK(!(b->state_flags & SMAC_BASE_FLAG_HURRIED));
+
+    b->pop_size = 3;
+    f->difficulty = 5;
+    CHECK(!smac_world_set_alloc(&w, 1, 50, 0, 50));
+    CHECK(b->drones == 2 && (b->state_flags & SMAC_BASE_FLAG_RIOT));
+    CHECK(!smac_world_set_base_prod(&w, base, 1, 2));
+    b->nutrients_stored = 40;
+    b->minerals_stored = 10;
+    f->energy_credits = 100;
+    CHECK(b->nutrients_net > 0 && b->minerals_net > 0);
+    quote = -1;
+    REJECT(w, smac_world_hurry_cost(&w, base, &quote));
+    CHECK(quote == -1);
+    REJECT(w, smac_world_hurry_prod(&w, base));
+    advance(&w, 1);
+    CHECK(b->pop_size == 3 && b->nutrients_stored == 40 && b->minerals_stored == 10);
+    smac_sim_base before_starvation = *b;
+    smac_rule_row intake = test_rows[1];
+    test_rows[1] = (smac_rule_row){.col_count = 1, .is_num = {1}, .values = {20}};
+    b->nutrients_stored = 0;
+    CHECK(!smac_world_set_alloc(&w, 1, 50, 0, 50));
+    CHECK(b->nutrients_net < 0 && (b->state_flags & SMAC_BASE_FLAG_RIOT));
+    advance(&w, 1);
+    CHECK(b->pop_size == before_starvation.pop_size - 1 && b->nutrients_stored == 0);
+    test_rows[1] = intake;
+    *b = before_starvation;
+    CHECK(!smac_world_set_alloc(&w, 1, 50, 0, 50));
+    size_t len;
+    free(round_trip(&w, &copy, &len));
+    CHECK(copy.bases[0].drones == 2 && (copy.bases[0].state_flags & SMAC_BASE_FLAG_RIOT));
+
+    CHECK(!smac_world_move_unit(&w, w.units[1].id, SMAC_DIR_E, NULL));
+    CHECK(w.units[1].x == b->x && w.units[1].y == b->y);
+    CHECK(b->drones == 1 && (b->state_flags & SMAC_BASE_FLAG_RIOT));
+    models[1].deltas[SMAC_SOCIO_POLICE] = -1;
+    CHECK(!smac_world_set_alloc(&w, 1, 50, 0, 50));
+    CHECK(b->drones == 1 && (b->state_flags & SMAC_BASE_FLAG_RIOT));
+    models[1].deltas[SMAC_SOCIO_POLICE] = -2;
+    CHECK(!smac_world_set_alloc(&w, 1, 50, 0, 50));
+    CHECK(b->drones == 2 && (b->state_flags & SMAC_BASE_FLAG_RIOT));
+    models[1].deltas[SMAC_SOCIO_POLICE] = 3;
+    CHECK(!smac_world_set_alloc(&w, 1, 50, 0, 50));
+    CHECK(!b->drones && !(b->state_flags & (SMAC_BASE_FLAG_RIOT | SMAC_BASE_FLAG_GOLDEN_AGE)));
+    CHECK(smac_world_faction_social(&w, 1, SMAC_SOCIO_ECONOMY) == 0);
+    const int32_t normal_energy = b->energy_net;
+    CHECK(!smac_world_set_alloc(&w, 1, 20, 50, 30));
+    CHECK(b->talents == 2 && (b->state_flags & SMAC_BASE_FLAG_GOLDEN_AGE));
+    CHECK(b->energy_net == normal_energy + 1);
+    free(round_trip(&w, &copy, &len));
+
+    worked = 0;
+    for (uint8_t s = 0; s < SMAC_SIM_BASE_RADIUS_TILES; ++s)
+        if (b->worked_mask & (UINT32_C(1) << s)) ++worked;
+    CHECK(worked > 1);
+    models[1].deltas[SMAC_SOCIO_ECONOMY] = 1;
+    CHECK(!smac_world_set_alloc(&w, 1, 50, 0, 50));
+    CHECK(smac_world_faction_social(&w, 1, SMAC_SOCIO_ECONOMY) == 1);
+    CHECK(!(b->state_flags & SMAC_BASE_FLAG_GOLDEN_AGE));
+    CHECK(b->energy_net == normal_energy + 1);
+    CHECK(!smac_world_set_alloc(&w, 1, 20, 50, 30));
+    CHECK(b->state_flags & SMAC_BASE_FLAG_GOLDEN_AGE);
+    CHECK(b->energy_net == normal_energy + worked);
+    models[1].deltas[SMAC_SOCIO_ECONOMY] = 0;
+    CHECK(!smac_world_set_alloc(&w, 1, 20, 50, 30));
+    /* Planned, the growth facility and Golden Age each contribute +2. */
+    b->nutrients_stored = 100;
+    b->minerals_stored = 0;
+    CHECK(b->nutrients_net >= 2 && b->nutrients_net < 32);
+    advance(&w, 1);
+    CHECK(b->pop_size == 4 && b->nutrients_stored > 100);
+    CHECK(!smac_world_toggle_worked(&w, base, slot));
+    CHECK(b->specialist_count == 1 && (b->state_flags & SMAC_BASE_FLAG_GOLDEN_AGE));
+    CHECK(b->eco_damage > 0);
+
+    models[1].deltas[SMAC_SOCIO_POLICE] = 2;
+    CHECK(!smac_world_set_alloc(&w, 1, 20, 50, 30));
+    uint8_t *data = round_trip(&w, &copy, &len);
+    const uint8_t v2_header[] = {'S', 'M', 'A', 'C', 'S', 'I', 'M', 0, 2, 0, 0, 0};
+    CHECK(len >= sizeof(v2_header) && !memcmp(data, v2_header, sizeof(v2_header)));
+    uint8_t *resaved = NULL;
+    size_t resaved_len;
+    CHECK(!smac_world_save_native(&copy, &resaved, &resaved_len));
+    CHECK(len == resaved_len && !memcmp(data, resaved, len));
+    free(resaved);
+
+    /* v2 puts allocation in the last four bytes of each faction record.
+       The specialist count starts the final base's v2 fields. */
+    const size_t faction_bytes = 47 + SMAC_RULES_MAX_ID + 2 * SMAC_RULES_MAX_NAME;
+    const size_t alloc_econ = 105 + 13 * w.tile_count + 2 * faction_bytes - 4;
+    const size_t specialist_count = len - (8 + 1 + SMAC_SIM_MAX_BASE_SPECS + 3 + 8);
+    CHECK(alloc_econ < len && data[alloc_econ] == f->alloc_econ);
+    CHECK(specialist_count < len && data[specialist_count] == b->specialist_count);
+    data[alloc_econ] = 21;
+    rewrite_native_checksum(data, len);
+    REJECT(copy, smac_world_load_native(data, len, &test_rules, &copy));
+    data[alloc_econ] = 60;
+    data[alloc_econ + 1] = 10;
+    data[alloc_econ + 2] = 30;
+    rewrite_native_checksum(data, len);
+    REJECT(copy, smac_world_load_native(data, len, &test_rules, &copy));
+    data[alloc_econ] = f->alloc_econ;
+    data[alloc_econ + 1] = f->alloc_psych;
+    data[alloc_econ + 2] = f->alloc_labs;
+    data[specialist_count] = UINT8_MAX;
+    rewrite_native_checksum(data, len);
+    REJECT(copy, smac_world_load_native(data, len, &test_rules, &copy));
+    data[specialist_count] = b->specialist_count;
+    data[specialist_count + 1] = UINT8_MAX;
+    rewrite_native_checksum(data, len);
+    REJECT(copy, smac_world_load_native(data, len, &test_rules, &copy));
+    data[specialist_count + 1] = b->specialist_types[0];
+    rewrite_native_checksum(data, len);
+    citizens[b->specialist_types[0]].obsolete_idx = 0;
+    REJECT(copy, smac_world_load_native(data, len, &test_rules, &copy));
+    citizens[b->specialist_types[0]].obsolete_idx = -1;
+    free(data);
+
+    CHECK(!smac_world_set_base_prod(&w, base, 0, 0));
+    b->nutrients_stored = 0;
+    b->minerals_stored = total;
+    uint32_t colony = w.next_unit_id;
+    advance(&w, 1);
+    CHECK(w.next_unit_id == colony + 1);
+    CHECK(w.units[0].id == colony);
+    place(&w, 0, 6, 4);
+    uint32_t hq;
+    CHECK(!smac_world_found_base(&w, colony, NULL, &hq));
+    CHECK(!smac_world_set_base_prod(&w, hq, 1, 0));
+    w.bases[1].minerals_stored = 5 * 9;
+    CHECK(w.bases[0].energy_ineff == 0);
+    CHECK(w.bases[0].facilities_mask[0] & UINT64_C(1));
+    CHECK(!smac_world_set_alloc(&w, 1, 20, 50, 30));
+    advance(&w, 1);
+    CHECK(!(w.bases[0].facilities_mask[0] & UINT64_C(1)));
+    CHECK(w.bases[1].facilities_mask[0] & UINT64_C(1));
+    CHECK(w.bases[0].energy_ineff == w.bases[0].energy_net * 3 / 16 &&
+          w.bases[0].energy_ineff > 0);
+
+    b = &w.bases[0];
+    smac_sim_base *home = &w.bases[1];
+    uint16_t sentry = w.units[1].proto_id;
+    place(&w, 1, home->x, home->y);
+    models[1].deltas[SMAC_SOCIO_POLICE] = 3;
+    b->pop_size = 3;
+    smac_sim_auto_assign_workers(&w, 0);
+    CHECK(!smac_world_set_alloc(&w, 1, 50, 0, 50));
+    CHECK(!smac_world_set_base_prod(&w, base, 1, 2));
+    b->nutrients_stored = 0;
+    b->minerals_stored = 0;
+    CHECK(b->minerals_net < total);
+    CHECK(b->drones > 0 && (b->state_flags & SMAC_BASE_FLAG_RIOT));
+    uint8_t unsuppressed_drones = b->drones;
+
+    /* Fill the support budget, then add the garrison last so it is disbanded first. */
+    int32_t support_budget = home->minerals_net + smac_sim_base_free_support(&w, 1);
+    for (int32_t i = 0; i < support_budget; ++i)
+        CHECK(!smac_sim_add_unit(&w, 1, sentry, home->x, home->y, 1, NULL));
+    size_t garrison = w.unit_count;
+    CHECK(!smac_sim_add_unit(&w, 1, sentry, b->x, b->y, 1, NULL));
+    CHECK(w.unit_count == garrison + 1);
+    home->minerals_stored = 0;
+    CHECK(f->difficulty == 5 && b->psych_out == 0 && w.protos[sentry].offense > 0);
+    for (uint8_t triad = 1; triad <= 2; ++triad) {
+        w.protos[sentry].triad = triad;
+        CHECK(!smac_world_set_alloc(&w, 1, 50, 0, 50));
+        CHECK(b->drones == unsuppressed_drones);
+    }
+    w.protos[sentry].triad = 0;
+    CHECK(!smac_world_set_alloc(&w, 1, 50, 0, 50));
+    CHECK(home->minerals_net == -1);
+    CHECK(!b->drones && !(b->state_flags & SMAC_BASE_FLAG_RIOT));
+    advance(&w, 1);
+    CHECK(!w.units[garrison].alive);
+    CHECK(b->drones == unsuppressed_drones && (b->state_flags & SMAC_BASE_FLAG_RIOT));
+    free(round_trip(&w, &copy, &len));
+
+    /* Planned and the growth facility give +4 growth with zero psych. */
+    f->difficulty = 2;
+    CHECK(!smac_world_set_alloc(&w, 1, 50, 0, 50));
+    CHECK(b->facilities_mask[0] & (UINT64_C(1) << 1));
+    CHECK(!(b->state_flags & (SMAC_BASE_FLAG_RIOT | SMAC_BASE_FLAG_GOLDEN_AGE)));
+    uint8_t pop_before_growth = b->pop_size;
+    b->nutrients_stored = (pop_before_growth + 1) * 6 - b->nutrients_net;
+    advance(&w, 1);
+    CHECK(b->pop_size == pop_before_growth + 1 && b->nutrients_stored == 0);
+
+    b->facilities_mask[0] &= ~(UINT64_C(1) << 1);
+    models[6].deltas[SMAC_SOCIO_GROWTH] = -3;
+    CHECK(!smac_world_set_alloc(&w, 1, 50, 0, 50));
+    CHECK(smac_world_faction_social(&w, 1, SMAC_SOCIO_GROWTH) == -3);
+    CHECK(!(b->state_flags & (SMAC_BASE_FLAG_RIOT | SMAC_BASE_FLAG_GOLDEN_AGE)));
+    pop_before_growth = b->pop_size;
+    b->nutrients_stored = (pop_before_growth + 1) * 13 + 1;
+    CHECK(b->nutrients_net > 0);
+    int32_t expected_nutrients = b->nutrients_stored + b->nutrients_net;
+    advance(&w, 1);
+    CHECK(b->pop_size == pop_before_growth && b->nutrients_stored == expected_nutrients);
+
+    f->difficulty = 5;
+    models[1].deltas[SMAC_SOCIO_POLICE] = -2;
+    home->pop_size = 1;
+    home->worked_mask = 1u;
+    home->specialist_count = 0;
+    CHECK(!smac_world_set_alloc(&w, 1, 50, 0, 50));
+    CHECK(b->psych_out == 0 && b->drones > 0 && (b->state_flags & SMAC_BASE_FLAG_RIOT));
+    CHECK(!(home->state_flags & SMAC_BASE_FLAG_RIOT) && home->minerals_net >= 0);
+    CHECK(!smac_world_set_base_prod(&w, hq, 1, 3));
+    home->minerals_stored = total;
+    advance(&w, 1);
+    CHECK(smac_world_faction_social(&w, 1, SMAC_SOCIO_PROBE) == 2);
+    CHECK(b->drones > 0 && !(b->state_flags & SMAC_BASE_FLAG_RIOT));
+    free(round_trip(&w, &copy, &len));
+
+    smac_rule_row pop_limit = test_rows[12];
+    test_rows[12] = (smac_rule_row){.col_count = 1, .is_num = {1}, .values = {UINT8_MAX}};
+    models[6].deltas[SMAC_SOCIO_GROWTH] = 0;
+    b->pop_size = SMAC_SIM_BASE_RADIUS_TILES;
+    b->specialist_count = 0;
+    /* Fill every slot the public API accepts, excluding the free center. */
+    unsigned workers = 0;
+    for (uint8_t s = 1; s < SMAC_SIM_BASE_RADIUS_TILES; ++s) {
+        uint32_t bit = UINT32_C(1) << s;
+        if (!(b->worked_mask & bit)) (void)smac_world_toggle_worked(&w, base, s);
+        if (b->worked_mask & bit) ++workers;
+    }
+    CHECK(workers > 7);
+    b->pop_size = (uint8_t)workers;
+    CHECK(!smac_world_set_alloc(&w, 1, 50, 0, 50));
+    CHECK(!smac_world_set_base_prod(&w, base, 1, 1));
+    b->minerals_stored = 0;
+    b->nutrients_stored = (b->pop_size + 1) * 10 - b->nutrients_net;
+    uint32_t full_worked_mask = b->worked_mask;
+    advance(&w, 1);
+    CHECK(b->pop_size == workers + 1 && b->worked_mask == full_worked_mask);
+    CHECK(b->specialist_count >= 1 && workers + b->specialist_count == b->pop_size);
+    CHECK(b->specialist_types[0] == 2);
+    int32_t engineer_econ = b->economy_out, engineer_labs = b->labs_out;
+    CHECK(!smac_world_set_specialist(&w, base, 0, 5));
+    CHECK(b->economy_out == engineer_econ - 2 && b->labs_out == engineer_labs - 2);
+    CHECK(!smac_world_set_specialist(&w, base, 0, 2));
+    b->pop_size = UINT8_MAX - 1;
+    b->specialist_count = (uint8_t)(b->pop_size - workers);
+    uint8_t default_spec = smac_sim_default_specialist(&w, b->faction_id);
+    memset(b->specialist_types, default_spec, b->specialist_count);
+    CHECK(workers + b->specialist_count == UINT8_MAX - 1);
+    CHECK(!smac_world_set_alloc(&w, 1, 50, 0, 50));
+    b->nutrients_stored = (b->pop_size + 1) * 10 - b->nutrients_net;
+    advance(&w, 1);
+    CHECK(b->pop_size == UINT8_MAX && b->worked_mask == full_worked_mask);
+    CHECK(workers + b->specialist_count == UINT8_MAX);
+    test_rows[12] = pop_limit;
+    free(round_trip(&w, &copy, &len));
+
+    smac_world_free(&copy);
+    smac_world_free(&w);
+}
+
 static void test_native_save_reload_and_corruption(void)
 {
     smac_world w = {0}, copy = {0};
@@ -447,6 +916,7 @@ int main(void)
     test_hotseat_and_topology();
     test_found_move_zoc_combat_and_growth();
     test_faction_calibration();
+    test_l3_socio_economy_and_hurry();
     test_native_save_reload_and_corruption();
     test_owner_real_world();
     return EXIT_SUCCESS;

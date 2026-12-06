@@ -198,6 +198,10 @@ static void activate(smac_world *w, unsigned f, uint8_t mask, uint8_t *seat,
     if (p->is_human) p->hotseat_seat = ++*seat;
     p->energy_credits = smac_sim_rule_i32(w->rules, 20, 0, 10);
     p->research_target = -1;
+    p->alloc_econ = 50;
+    p->alloc_psych = 0;
+    p->alloc_labs = 50;
+    p->difficulty = 2;
     snprintf(p->file_stem, sizeof(p->file_stem), "%.*s", (int)sizeof(p->file_stem) - 1, file);
     snprintf(p->formal_name, sizeof(p->formal_name), "%.*s", name_max, name);
     snprintf(p->leader_name, sizeof(p->leader_name), "%.*s", leader_max, leader);

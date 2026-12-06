@@ -280,7 +280,15 @@ static void draw_console(canvas c, const smac_ui_layout *lay, const smac_ui_stat
     snprintf(s, sizeof s, "Mission Year: %" PRIu32 "  %s", w->year,
              f && f->formal_name[0] ? f->formal_name : "Player");
     console_label(c, scale, 270, 78, 772, 96, s);
-    snprintf(s, sizeof s, "Econ: 50%%  Labs: 50%%  Techs: %" PRIu32, f ? f->tech_count : 0);
+    uint8_t ae = f ? f->alloc_econ : 50u;
+    uint8_t ap = f ? f->alloc_psych : 0u;
+    uint8_t al = f ? f->alloc_labs : 50u;
+    if (ap > 0u)
+        snprintf(s, sizeof s, "Econ: %u%%  Psych: %u%%  Labs: %u%%  Techs: %" PRIu32,
+                 (unsigned)ae, (unsigned)ap, (unsigned)al, f ? f->tech_count : 0);
+    else
+        snprintf(s, sizeof s, "Econ: %u%%  Labs: %u%%  Techs: %" PRIu32,
+                 (unsigned)ae, (unsigned)al, f ? f->tech_count : 0);
     console_label(c, scale, 252, 96, 772, 114, s);
     if (ui->status_msg[0])
         console_label(c, scale, 252, 114, 772, 132, ui->status_msg);

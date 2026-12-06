@@ -16,10 +16,11 @@ enum {
     SMAC_SIM_MAX_PROTOS = 512,
     SMAC_SIM_MAX_UNITS = 4096,
     SMAC_SIM_MAX_BASES = 1024,
+    SMAC_SIM_MAX_BASE_SPECS = 255,
     SMAC_SIM_BASE_RADIUS_TILES = 21,
     SMAC_SIM_NAME_BYTES = 32,
     SMAC_SIM_NATIVE_MAGIC_LEN = 8,
-    SMAC_SIM_NATIVE_VERSION = 1,
+    SMAC_SIM_NATIVE_VERSION = 2,
     SMAC_SIM_MAX_NATIVE_BYTES = 16 * 1024 * 1024
 };
 
@@ -43,6 +44,10 @@ enum {
 #define SMAC_ITEM_MINERAL_RES  0x20000000u
 #define SMAC_ITEM_ENERGY_RES   0x40000000u
 #define SMAC_ITEM_BONUS_RES    (SMAC_ITEM_NUTRIENT_RES | SMAC_ITEM_MINERAL_RES | SMAC_ITEM_ENERGY_RES)
+
+#define SMAC_BASE_FLAG_RIOT       0x01u
+#define SMAC_BASE_FLAG_GOLDEN_AGE 0x02u
+#define SMAC_BASE_FLAG_HURRIED    0x04u
 
 typedef enum smac_dir {
     SMAC_DIR_N = 0,
@@ -74,6 +79,21 @@ typedef struct smac_tile_yield {
     int32_t energy;
 } smac_tile_yield;
 
+typedef enum smac_socio_stat {
+    SMAC_SOCIO_ECONOMY = 0,
+    SMAC_SOCIO_EFFIC,
+    SMAC_SOCIO_SUPPORT,
+    SMAC_SOCIO_TALENT,
+    SMAC_SOCIO_MORALE,
+    SMAC_SOCIO_POLICE,
+    SMAC_SOCIO_GROWTH,
+    SMAC_SOCIO_PLANET,
+    SMAC_SOCIO_PROBE,
+    SMAC_SOCIO_INDUSTRY,
+    SMAC_SOCIO_RESEARCH,
+    SMAC_SOCIO_COUNT
+} smac_socio_stat;
+
 typedef struct smac_sim_faction {
     uint8_t active;
     uint8_t is_human;
@@ -87,6 +107,11 @@ typedef struct smac_sim_faction {
     uint32_t tech_count;
     uint64_t tech_mask[2];
     int32_t research_target;
+    uint8_t socio[SMAC_RULES_SOCIO_CATEGORIES];
+    uint8_t alloc_econ;
+    uint8_t alloc_psych;
+    uint8_t alloc_labs;
+    uint8_t difficulty;
 } smac_sim_faction;
 
 typedef struct smac_sim_proto {
@@ -144,6 +169,13 @@ typedef struct smac_sim_base {
     int32_t economy_out;
     int32_t labs_out;
     int32_t psych_out;
+    uint8_t specialist_count;
+    uint8_t specialist_types[SMAC_SIM_MAX_BASE_SPECS];
+    uint8_t drones;
+    uint8_t talents;
+    uint8_t state_flags;
+    int32_t energy_ineff;
+    int32_t eco_damage;
     char name[SMAC_SIM_NAME_BYTES];
 } smac_sim_base;
 
@@ -252,6 +284,17 @@ int smac_world_set_base_prod(smac_world *w, uint32_t base_id,
 int smac_world_toggle_worked(smac_world *w, uint32_t base_id,
                              uint8_t radius_slot);
 int smac_world_end_turn(smac_world *w);
+int32_t smac_world_faction_social(const smac_world *w, uint8_t faction_id,
+                                  smac_socio_stat stat);
+int smac_world_set_socio(smac_world *w, uint8_t faction_id,
+                         const uint8_t choices[SMAC_RULES_SOCIO_CATEGORIES]);
+int smac_world_set_alloc(smac_world *w, uint8_t faction_id,
+                         uint8_t econ, uint8_t psych, uint8_t labs);
+int smac_world_hurry_cost(const smac_world *w, uint32_t base_id,
+                          int32_t *out_cost);
+int smac_world_hurry_prod(smac_world *w, uint32_t base_id);
+int smac_world_set_specialist(smac_world *w, uint32_t base_id,
+                              uint8_t spec_slot, uint8_t citizen_idx);
 
 /* The caller owns the returned buffer and releases it with free(). */
 int smac_world_save_native(const smac_world *w, uint8_t **out_buf,
