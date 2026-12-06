@@ -607,15 +607,25 @@ int smac_world_set_base_prod(smac_world *w, uint32_t base_id,
 int smac_world_toggle_worked(smac_world *w, uint32_t base_id,
                              uint8_t radius_slot);
 int smac_world_end_turn(smac_world *w);
+int smac_world_faction_has_tech(const smac_world *w, uint8_t faction_id, int16_t preq);
 int32_t smac_world_faction_social(const smac_world *w, uint8_t faction_id,
                                   smac_socio_stat stat);
+int32_t smac_world_preview_social(const smac_world *w, uint8_t faction_id,
+                                  const uint8_t choices[SMAC_RULES_SOCIO_CATEGORIES],
+                                  smac_socio_stat stat);
+int smac_world_socio_model_legal(const smac_world *w, uint8_t faction_id,
+                                uint8_t category, uint8_t slot);
+int32_t smac_world_socio_change_cost(const smac_world *w, uint8_t faction_id,
+                                     const uint8_t choices[SMAC_RULES_SOCIO_CATEGORIES]);
 int smac_world_set_socio(smac_world *w, uint8_t faction_id,
                          const uint8_t choices[SMAC_RULES_SOCIO_CATEGORIES]);
+int32_t smac_world_alloc_cap(const smac_world *w, uint8_t faction_id);
 int smac_world_set_alloc(smac_world *w, uint8_t faction_id,
                          uint8_t econ, uint8_t psych, uint8_t labs);
 int smac_world_hurry_cost(const smac_world *w, uint32_t base_id,
                           int32_t *out_cost);
 int smac_world_hurry_prod(smac_world *w, uint32_t base_id);
+int smac_world_specialist_legal(const smac_world *w, uint8_t faction_id, uint8_t citizen_idx);
 int smac_world_set_specialist(smac_world *w, uint32_t base_id,
                               uint8_t spec_slot, uint8_t citizen_idx);
 

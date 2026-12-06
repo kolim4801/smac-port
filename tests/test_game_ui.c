@@ -38,6 +38,94 @@ static const smac_rules rules = {
     .factions = factions, .faction_count = COUNT(factions), .techs = techs, .tech_count = COUNT(techs)
 };
 
+static smac_rule_row rich_rows[70] = {
+    [0] = {.col_count = 1, .is_num = {1}, .values = {3}},
+    [5] = {.col_count = 1, .is_num = {1}, .values = {10}},
+    [6] = {.col_count = 1, .is_num = {1}, .values = {10}},
+    [14] = {.col_count = 1, .is_num = {1}, .values = {50}},
+    [15] = {.col_count = 1, .is_num = {1}, .values = {50}},
+    [16] = {.col_count = 1, .is_num = {1}, .values = {50}},
+    [20] = {.col_count = 1, .is_num = {1}, .values = {10}},
+    [52] = {.col_count = 1, .raw = {"Optics"}}
+};
+static smac_tech rich_techs[2] = {
+    {"Doctrine", "Doc", .preq1_idx = SMAC_PREQ_NONE, .preq2_idx = SMAC_PREQ_NONE},
+    {"Optics", "Optics", .preq1_idx = 0, .preq2_idx = SMAC_PREQ_NONE}
+};
+static smac_citizen rich_citizens[3] = {
+    {"Worker", .preq_idx = SMAC_PREQ_NONE, .obsolete_idx = -1},
+    {"Technician", .is_specialist = 1, .econ = 3, .preq_idx = SMAC_PREQ_NONE, .obsolete_idx = -1},
+    {"Librarian", .is_specialist = 1, .labs = 3, .preq_idx = SMAC_PREQ_NONE, .obsolete_idx = -1}
+};
+static smac_socio_model rich_socio[16] = {
+    [0] = {"Frontier", .preq_idx = SMAC_PREQ_NONE},
+    [1] = {"Police State", .preq_idx = SMAC_PREQ_NONE,
+           .deltas = {[SMAC_SOCIO_POLICE] = 2, [SMAC_SOCIO_EFFIC] = -2}},
+    [2] = {"Democratic", .preq_idx = SMAC_PREQ_NONE},
+    [3] = {"Fundamentalist", .preq_idx = 1},
+    [4] = {"Simple", .preq_idx = SMAC_PREQ_NONE},
+    [5] = {.preq_idx = SMAC_PREQ_DISABLE},
+    [6] = {.preq_idx = SMAC_PREQ_DISABLE},
+    [7] = {.preq_idx = SMAC_PREQ_DISABLE},
+    [8] = {"Simple", .preq_idx = SMAC_PREQ_NONE},
+    [9] = {.preq_idx = SMAC_PREQ_DISABLE},
+    [10] = {.preq_idx = SMAC_PREQ_DISABLE},
+    [11] = {.preq_idx = SMAC_PREQ_DISABLE},
+    [12] = {"Simple", .preq_idx = SMAC_PREQ_NONE},
+    [13] = {.preq_idx = SMAC_PREQ_DISABLE},
+    [14] = {.preq_idx = SMAC_PREQ_DISABLE},
+    [15] = {.preq_idx = SMAC_PREQ_DISABLE}
+};
+static smac_chassis rich_chassis[2] = {
+    {"Infantry", .speed = 1, .preq_idx = SMAC_PREQ_NONE},
+    {"Speeder", .speed = 2, .preq_idx = SMAC_PREQ_NONE}
+};
+static smac_reactor rich_reactors[2] = {
+    {"Fission", .power = 1, .preq_idx = SMAC_PREQ_NONE},
+    {"Fusion", .power = 2, .preq_idx = 1}
+};
+static smac_weapon rich_weapons[3] = {
+    {"Colony Pod", .mode = 8, .preq_idx = SMAC_PREQ_NONE},
+    {"Hand Weapons", .offense = 1, .cost = 1, .preq_idx = SMAC_PREQ_NONE},
+    {"Laser", .offense = 2, .cost = 2, .preq_idx = SMAC_PREQ_NONE}
+};
+static smac_defense rich_defenses[2] = {
+    {"Scout Armor", .defense = 1, .cost = 1, .preq_idx = SMAC_PREQ_NONE},
+    {"Synthmetal", .defense = 2, .cost = 2, .preq_idx = SMAC_PREQ_NONE}
+};
+static smac_ability rich_abilities[2] = {
+    {"Deep Radar", .cost = 1, .preq_idx = SMAC_PREQ_NONE, .flags = 0x008u | 0x001u},
+    {"Artillery", .cost = 1, .preq_idx = 1, .flags = 0x008u | 0x001u}
+};
+static smac_unit_proto rich_units[2] = {
+    {"Colony Pod", "Infantry", "Colony Pod", "Scout Armor",
+     .plan = 8, .cost = 2, .preq_idx = SMAC_PREQ_NONE},
+    {"Scout Patrol", "Infantry", "Hand Weapons", "Scout Armor",
+     .cost = 2, .preq_idx = SMAC_PREQ_NONE}
+};
+static smac_facility rich_facs[2] = {
+    {"Recycling Tanks", .cost = 4, .preq_idx = SMAC_PREQ_NONE, .free_tech_idx = SMAC_PREQ_NONE},
+    {"Recreation Commons", .cost = 4, .preq_idx = SMAC_PREQ_NONE, .free_tech_idx = SMAC_PREQ_NONE}
+};
+static smac_faction rich_factions[6] = {
+    [0] = {.file_stem = "FAC1", .aversion = {.model = "Democratic"},
+           .mods = {{.kind = "FREEPROTO", .value = "1"}}, .mod_count = 1}
+};
+static const smac_rules rich_rules = {
+    .rules = rich_rows, .rule_count = COUNT(rich_rows),
+    .techs = rich_techs, .tech_count = COUNT(rich_techs),
+    .citizens = rich_citizens, .citizen_count = COUNT(rich_citizens),
+    .socio_models = rich_socio, .socio_model_count = COUNT(rich_socio),
+    .chassis = rich_chassis, .chassis_count = COUNT(rich_chassis),
+    .reactors = rich_reactors, .reactor_count = COUNT(rich_reactors),
+    .weapons = rich_weapons, .weapon_count = COUNT(rich_weapons),
+    .defenses = rich_defenses, .defense_count = COUNT(rich_defenses),
+    .abilities = rich_abilities, .ability_count = COUNT(rich_abilities),
+    .units = rich_units, .unit_count = COUNT(rich_units),
+    .facilities = rich_facs, .facility_count = COUNT(rich_facs),
+    .factions = rich_factions, .faction_count = COUNT(rich_factions)
+};
+
 typedef struct {
     smac_world world;
     smac_ui_state ui;
@@ -473,6 +561,220 @@ static void test_disk_save_and_device_switch(void)
     smac_world_free(&ai.world);
 }
 
+static void test_l3_screens_base_socio_workshop(void)
+{
+    uint64_t base_hash = 0, socio_hash = 0, ws_hash = 0;
+    for (smac_device_kind kind = SMAC_DEV_MOUSE_KB; kind <= SMAC_DEV_TOUCH; ++kind) {
+        fixture f = {0};
+        int pad = kind == SMAC_DEV_CONTROLLER;
+        smac_map_tile tiles[60];
+        for (size_t i = 0; i < COUNT(tiles); ++i)
+            tiles[i] = (smac_map_tile){{4u << 5, 0, 0, 1, 0, 0, 0x80, 0xff}};
+        smac_map map = {.axis_x = 12, .axis_y = 10, .tiles = tiles, .tile_count = COUNT(tiles)};
+        CHECK(!smac_world_init_from_map(&f.world, &rich_rules, &map, 123, 0x02));
+        smac_sim_faction *fac = &f.world.factions[1];
+        fac->energy_credits = 1000;
+        uint32_t b1, b2;
+        CHECK(!smac_sim_add_base(&f.world, 1, 4, 4, "Capital", 3, &b1));
+        CHECK(!smac_sim_add_base(&f.world, 1, 8, 4, "Outpost", 1, &b2));
+        smac_sim_base *base = &f.world.bases[0];
+        unsigned toggled = 0;
+        for (unsigned slot = 1; slot < SMAC_SIM_BASE_RADIUS_TILES && toggled < 2; ++slot) {
+            if ((base->worked_mask & (1u << slot)) && !smac_world_toggle_worked(&f.world, b1, slot))
+                ++toggled;
+        }
+        CHECK(toggled == 2 && base->specialist_count == 2);
+        CHECK(f.world.unit_count > 1 && f.world.units[1].proto_id == 1);
+        place(&f.world, 1, 4, 4);
+
+        smac_seats_init(&f.seats);
+        f.device = smac_seats_register(&f.seats, kind, "Input", 1);
+        int other = smac_seats_register(&f.seats, SMAC_DEV_CONTROLLER, "Seat 2", 2);
+        CHECK(!smac_seats_adopt(&f.seats, f.device, 1) && !smac_seats_adopt(&f.seats, other, 2));
+        smac_ui_init(&f.ui, &f.world, &f.seats, 800, 600);
+        smac_ui_layout lay;
+        smac_ui_compute_layout(800, 600, &lay);
+
+        /* P-34: Base Screen controls. */
+        if (pad) {
+            PRESS(CONTEXT); PRESS(CURSOR_RIGHT); PRESS(CURSOR_RIGHT); PRESS(SELECT);
+        } else click(&f, lay.bar_buttons[SMAC_UI_BAR_OPEN_BASE]);
+        CHECK(f.ui.open_base_id == b1);
+        render(&f, SMAC_UI_SCREEN_BASE);
+        CHECK(event(&f, other, SMAC_CMD_SELECT, 0, 0) == 0);
+        if (pad) {
+            PRESS(CONTEXT); PRESS(CONTEXT); PRESS(CURSOR_RIGHT); PRESS(SELECT);
+        } else click(&f, lay.base_actions[SMAC_UI_BASE_ACT_HURRY]);
+        CHECK(base->state_flags & SMAC_BASE_FLAG_HURRIED);
+        uint8_t spec0 = base->specialist_types[0];
+        uint8_t spec1 = base->specialist_types[1];
+        if (pad) { PRESS(CURSOR_RIGHT); PRESS(SELECT); }
+        else click(&f, lay.base_actions[SMAC_UI_BASE_ACT_SPEC]);
+        CHECK(base->specialist_types[0] != spec0 && base->specialist_types[1] == spec1);
+        spec0 = base->specialist_types[0];
+        if (pad) { PRESS(CURSOR_RIGHT); PRESS(SELECT); }
+        else click(&f, lay.base_actions[SMAC_UI_BASE_ACT_SPEC_SLOT]);
+        CHECK(f.ui.base_spec_slot == 1);
+        if (pad) { PRESS(CURSOR_LEFT); PRESS(SELECT); }
+        else click(&f, lay.base_actions[SMAC_UI_BASE_ACT_SPEC]);
+        CHECK(base->specialist_types[0] == spec0 && base->specialist_types[1] != spec1);
+        if (pad) { PRESS(CURSOR_RIGHT); PRESS(CURSOR_RIGHT); PRESS(SELECT); }
+        else click(&f, lay.base_actions[SMAC_UI_BASE_ACT_GOVERNOR]);
+        CHECK(!strcmp(f.ui.status_msg, "Governor applied"));
+        if (pad) { PRESS(CURSOR_RIGHT); PRESS(CURSOR_RIGHT); PRESS(SELECT); }
+        else click(&f, lay.base_actions[SMAC_UI_BASE_ACT_NEXT_BASE]);
+        CHECK(f.ui.open_base_id == b2 && f.ui.base_spec_slot == 0);
+        if (pad) { PRESS(CURSOR_LEFT); PRESS(SELECT); }
+        else click(&f, lay.base_actions[SMAC_UI_BASE_ACT_PREV_BASE]);
+        CHECK(f.ui.open_base_id == b1 && f.ui.base_spec_slot == 0);
+        if (pad) { PRESS(CURSOR_RIGHT); PRESS(CURSOR_RIGHT); PRESS(SELECT); }
+        else click(&f, lay.base_actions[SMAC_UI_BASE_ACT_CLOSE]);
+        CHECK(f.ui.screen == SMAC_UI_SCREEN_MAP);
+        if (kind == SMAC_DEV_MOUSE_KB) base_hash = smac_world_hash(&f.world);
+        CHECK(smac_world_hash(&f.world) == base_hash);
+
+        /* P-35: Social Engineering choices and allocation. */
+        PRESS(MENU);
+        if (pad) pad_menu_wrap_select(&f, SMAC_UI_MENU_SOCIO);
+        else click(&f, lay.menu_items[SMAC_UI_MENU_SOCIO]);
+        render(&f, SMAC_UI_SCREEN_SOCIO);
+        CHECK(event(&f, other, SMAC_CMD_SELECT, 0, 0) == 0);
+        if (pad) { PRESS(CURSOR_RIGHT); PRESS(CURSOR_RIGHT); PRESS(SELECT); }
+        else click(&f, lay.socio_cells[0][2]);
+        CHECK(f.ui.socio_draft[0] == 0);
+        if (pad) { PRESS(CURSOR_RIGHT); PRESS(SELECT); }
+        else click(&f, lay.socio_cells[0][3]);
+        CHECK(f.ui.socio_draft[0] == 0);
+        if (pad) { PRESS(CURSOR_LEFT); PRESS(CURSOR_LEFT); PRESS(SELECT); }
+        else click(&f, lay.socio_cells[0][1]);
+        CHECK(f.ui.socio_draft[0] == 1);
+        int32_t credits = fac->energy_credits;
+        if (pad) {
+            PRESS(CONTEXT); PRESS(CURSOR_UP); PRESS(CURSOR_LEFT); PRESS(CONTEXT); PRESS(SELECT);
+        } else {
+            click(&f, lay.socio_alloc_dec[2]);
+            click(&f, lay.socio_apply_btn);
+        }
+        CHECK(f.ui.screen == SMAC_UI_SCREEN_MAP);
+        CHECK(fac->socio[0] == 1 && fac->energy_credits == credits - 20);
+        CHECK(fac->alloc_econ == 60 && fac->alloc_labs == 40);
+        CHECK(smac_world_faction_social(&f.world, 1, SMAC_SOCIO_POLICE) == 2);
+        if (kind == SMAC_DEV_MOUSE_KB) socio_hash = smac_world_hash(&f.world);
+        CHECK(smac_world_hash(&f.world) == socio_hash);
+
+        /* P-25/35: Design Workshop lifecycle. */
+        PRESS(MENU);
+        if (pad) pad_menu_wrap_select(&f, SMAC_UI_MENU_WORKSHOP);
+        else click(&f, lay.menu_items[SMAC_UI_MENU_WORKSHOP]);
+        render(&f, SMAC_UI_SCREEN_WORKSHOP);
+        CHECK(event(&f, other, SMAC_CMD_SELECT, 0, 0) == 0);
+        if (pad) {
+            PRESS(CURSOR_DOWN); PRESS(SELECT); PRESS(CONTEXT);
+            for (unsigned row = 1; row <= 4; ++row) {
+                PRESS(CURSOR_DOWN); PRESS(CURSOR_RIGHT);
+            }
+        } else {
+            click(&f, lay.ws_proto_rows[1]);
+            for (unsigned row = 1; row <= 4; ++row) click(&f, lay.ws_comp_next[row]);
+        }
+        CHECK(f.ui.ws_weapon == 2 && f.ui.ws_armor == 1 && f.ui.ws_abil1 == 1);
+        CHECK(f.ui.ws_reactor == 0);
+        if (pad) { PRESS(CONTEXT); PRESS(SELECT); }
+        else click(&f, lay.ws_btns[0]);
+        const uint16_t custom_id = 64, unused_id = 65;
+        CHECK(f.world.proto_count > unused_id && f.world.protos[custom_id].active);
+        const smac_sim_proto *custom = &f.world.protos[custom_id];
+        CHECK(custom->weapon_id == 2 && custom->armor_id == 1 &&
+              custom->reactor_id == 0 && custom->ability_flags == 1);
+        if (pad) { PRESS(CURSOR_RIGHT); PRESS(SELECT); }
+        else click(&f, lay.ws_btns[1]);
+        CHECK(custom->obsolete_mask & 0x02);
+        if (pad) { PRESS(SELECT); }
+        else click(&f, lay.ws_btns[1]);
+        CHECK(!(custom->obsolete_mask & 0x02));
+        if (pad) {
+            PRESS(CONTEXT); PRESS(CURSOR_UP); PRESS(SELECT);
+            PRESS(CONTEXT); PRESS(CURSOR_DOWN); PRESS(CURSOR_DOWN); PRESS(CURSOR_RIGHT);
+            PRESS(CONTEXT); PRESS(CURSOR_LEFT); PRESS(SELECT);
+        } else {
+            click(&f, lay.ws_proto_rows[1]);
+            click(&f, lay.ws_comp_next[0]);
+            click(&f, lay.ws_btns[0]);
+        }
+        CHECK(f.world.protos[unused_id].active && f.world.protos[unused_id].chassis_id == 1 &&
+              f.world.protos[unused_id].weapon_id == 1 && f.world.protos[unused_id].armor_id == 0);
+
+        int32_t ws_credits = fac->energy_credits;
+        if (pad) {
+            PRESS(CONTEXT); PRESS(CURSOR_UP); PRESS(CURSOR_UP); PRESS(SELECT);
+            PRESS(CONTEXT); PRESS(CONTEXT); PRESS(CURSOR_RIGHT); PRESS(CURSOR_RIGHT);
+            PRESS(CURSOR_RIGHT); PRESS(SELECT);
+        } else {
+            click(&f, lay.ws_proto_rows[1]);
+            click(&f, lay.ws_btns[3]);
+        }
+        CHECK(f.world.units[1].proto_id == 1 && fac->energy_credits == ws_credits &&
+              !strcmp(f.ui.status_msg, "Cannot upgrade units"));
+
+        if (pad) {
+            PRESS(CONTEXT); PRESS(CONTEXT);
+            for (unsigned row = 1; row <= 4; ++row) { PRESS(CURSOR_DOWN); PRESS(CURSOR_RIGHT); }
+            PRESS(CONTEXT);
+        } else {
+            for (unsigned row = 1; row <= 4; ++row) click(&f, lay.ws_comp_next[row]);
+        }
+        CHECK(f.ui.ws_chassis == 0 && f.ui.ws_weapon == 2 && f.ui.ws_armor == 1 &&
+              f.ui.ws_reactor == 0 && f.ui.ws_abil1 == 1);
+
+        int32_t upgrade_cost = smac_world_upgrade_cost(&f.world, f.world.units[1].id, custom_id);
+        int32_t alt_cost = smac_world_upgrade_cost(&f.world, f.world.units[1].id, unused_id);
+        CHECK(alt_cost > 0 && upgrade_cost > alt_cost && upgrade_cost <= ws_credits);
+        fac->energy_credits = upgrade_cost - 1;
+        if (pad) { PRESS(SELECT); } else click(&f, lay.ws_btns[3]);
+        CHECK(f.world.units[1].proto_id == 1 && fac->energy_credits == upgrade_cost - 1 &&
+              !strcmp(f.ui.status_msg, "Cannot upgrade units"));
+
+        fac->energy_credits = ws_credits;
+        if (pad) { PRESS(SELECT); } else click(&f, lay.ws_btns[3]);
+        CHECK(f.world.units[1].proto_id == custom_id && fac->energy_credits == ws_credits - upgrade_cost &&
+              !strcmp(f.ui.status_msg, "Units upgraded"));
+
+        if (pad) {
+            PRESS(CONTEXT); PRESS(CURSOR_DOWN); PRESS(CURSOR_DOWN); PRESS(SELECT);
+            PRESS(CONTEXT); PRESS(CONTEXT); PRESS(CURSOR_LEFT); PRESS(SELECT);
+        } else {
+            click(&f, lay.ws_proto_rows[3]);
+            click(&f, lay.ws_btns[2]);
+        }
+        CHECK(!f.world.protos[unused_id].active);
+        if (pad) { PRESS(CURSOR_RIGHT); PRESS(CURSOR_RIGHT); PRESS(SELECT); }
+        else click(&f, lay.ws_btns[4]);
+        CHECK(f.ui.screen == SMAC_UI_SCREEN_MAP);
+        if (kind == SMAC_DEV_MOUSE_KB) ws_hash = smac_world_hash(&f.world);
+        CHECK(smac_world_hash(&f.world) == ws_hash);
+        smac_ui_free(&f.ui);
+        smac_world_free(&f.world);
+    }
+
+    fixture f = {0};
+    setup_world(&f.world, 0x06);
+    smac_seats_init(&f.seats);
+    memset(f.ui.socio_draft, 1, sizeof f.ui.socio_draft);
+    memset(f.ui.socio_alloc, 1, sizeof f.ui.socio_alloc);
+    f.ui.ws_chassis = f.ui.ws_weapon = f.ui.ws_armor = f.ui.ws_reactor = 1;
+    f.ui.ws_abil1 = f.ui.ws_abil2 = 1;
+    f.ui.base_spec_slot = 1;
+    smac_ui_init(&f.ui, &f.world, &f.seats, 800, 600);
+    CHECK(f.ui.screen == SMAC_UI_SCREEN_HANDOVER);
+    CHECK(!f.ui.base_spec_slot);
+    for (size_t i = 0; i < COUNT(f.ui.socio_draft); ++i) CHECK(f.ui.socio_draft[i] == 0);
+    for (size_t i = 0; i < COUNT(f.ui.socio_alloc); ++i) CHECK(f.ui.socio_alloc[i] == 0);
+    CHECK(!f.ui.ws_chassis && !f.ui.ws_weapon && !f.ui.ws_armor && !f.ui.ws_reactor &&
+          !f.ui.ws_abil1 && !f.ui.ws_abil2);
+    smac_ui_free(&f.ui);
+    smac_world_free(&f.world);
+}
+
 static void test_owner_session_optional(void)
 {
     const char *dir = getenv("SMAC_OWNER_DIR"), *ppm = getenv("SMAC_DUMP_UI_PPM");
@@ -493,6 +795,17 @@ static void test_owner_session_optional(void)
     CHECK(s.ui.checkpoint_len > 0);
     OWNER(SMAC_CMD_MENU); OWNER(SMAC_CMD_CURSOR_DOWN); OWNER(SMAC_CMD_CURSOR_DOWN); OWNER(SMAC_CMD_SELECT);
     CHECK(s.ui.screen == SMAC_UI_SCREEN_MAP && smac_world_hash(&s.world) == saved);
+    OWNER(SMAC_CMD_MENU);
+    for (unsigned i = 0; i < SMAC_UI_MENU_SOCIO; ++i) { OWNER(SMAC_CMD_CURSOR_DOWN); }
+    OWNER(SMAC_CMD_SELECT);
+    CHECK(s.ui.screen == SMAC_UI_SCREEN_SOCIO && !smac_session_render(&s));
+    OWNER(SMAC_CMD_CANCEL);
+    OWNER(SMAC_CMD_MENU);
+    for (unsigned i = 0; i < SMAC_UI_MENU_WORKSHOP; ++i) { OWNER(SMAC_CMD_CURSOR_DOWN); }
+    OWNER(SMAC_CMD_SELECT);
+    CHECK(s.ui.screen == SMAC_UI_SCREEN_WORKSHOP && !smac_session_render(&s));
+    OWNER(SMAC_CMD_CANCEL);
+    CHECK(s.ui.screen == SMAC_UI_SCREEN_MAP);
     smac_session_close(&s);
     #undef OWNER
 }
@@ -503,6 +816,7 @@ int main(void)
     test_hotseat_handover_and_authority();
     test_ending_and_retire_ui_modes();
     test_disk_save_and_device_switch();
+    test_l3_screens_base_socio_workshop();
     test_owner_session_optional();
     return EXIT_SUCCESS;
 }

@@ -164,6 +164,7 @@ int smac_ui_do_load(smac_ui_state *ui, smac_world *w, smac_seats *seats_opt)
             return set_status(ui, "Load failed");
     }
     ui->open_base_id = ui->selected_unit_id = ui->bar_focus = 0;
+    ui->base_spec_slot = 0;
     ui->cursor_from_pointer = 0;
     if (w->victory_type && !w->game_continued) {
         ui->viewer_faction = 0;
@@ -216,12 +217,115 @@ static int activate_base(smac_ui_state *ui, smac_world *w, uint8_t slot,
                      ? "Worker updated" : "Tile unavailable");
 }
 
+static uint8_t base_spec_count(const smac_sim_base *base)
+{
+    uint8_t cap = (uint8_t)(sizeof base->specialist_types);
+    return base->specialist_count < cap ? base->specialist_count : cap;
+}
+
+static uint8_t clamp_spec_slot(smac_ui_state *ui, const smac_sim_base *base)
+{
+    uint8_t sc = base_spec_count(base);
+    if (!sc || ui->base_spec_slot >= sc) ui->base_spec_slot = 0;
+    return ui->base_spec_slot;
+}
+
+static int cycle_specialist(smac_ui_state *ui, smac_world *w, const smac_sim_base *base)
+{
+    uint8_t sc = base_spec_count(base);
+    if (!sc) {
+        ui->base_spec_slot = 0;
+        return set_status(ui, "No specialists");
+    }
+    uint8_t slot = clamp_spec_slot(ui, base);
+    size_t count = w->rules ? w->rules->citizen_count : 0;
+    if (!count) return set_status(ui, "No alternate specialist");
+    if (count > UINT8_MAX + 1u) count = UINT8_MAX + 1u;
+    size_t current = base->specialist_types[slot];
+    for (size_t step = 1; step < count; ++step) {
+        uint8_t next = (uint8_t)((current + step) % count);
+        if (smac_world_specialist_legal(w, base->faction_id, next) &&
+            smac_world_set_specialist(w, base->id, slot, next) == 0) {
+            snprintf(ui->status_msg, sizeof ui->status_msg,
+                     "Specialist %u/%u updated", (unsigned)slot + 1u, (unsigned)sc);
+            return 1;
+        }
+    }
+    return set_status(ui, "No alternate specialist");
+}
+
+static int select_next_specialist_slot(smac_ui_state *ui, const smac_world *w,
+                                       const smac_sim_base *base)
+{
+    uint8_t sc = base_spec_count(base);
+    if (!sc) {
+        ui->base_spec_slot = 0;
+        return set_status(ui, "No specialists");
+    }
+    uint8_t slot = (uint8_t)((clamp_spec_slot(ui, base) + 1u) % sc);
+    ui->base_spec_slot = slot;
+    uint8_t citizen = base->specialist_types[slot];
+    const char *cname = w->rules && w->rules->citizens && citizen < w->rules->citizen_count &&
+                        w->rules->citizens[citizen].singular[0]
+        ? w->rules->citizens[citizen].singular : NULL;
+    if (cname) {
+        snprintf(ui->status_msg, sizeof ui->status_msg,
+                 "Specialist %u/%u: %s", (unsigned)slot + 1u, (unsigned)sc, cname);
+    } else {
+        snprintf(ui->status_msg, sizeof ui->status_msg,
+                 "Specialist %u/%u", (unsigned)slot + 1u, (unsigned)sc);
+    }
+    return 1;
+}
+
+static int cycle_base(smac_ui_state *ui, const smac_world *w, const smac_sim_base *base,
+                      int previous)
+{
+    size_t count = w->base_count;
+    size_t idx = (size_t)(base - w->bases);
+    size_t step = previous ? count - 1 : 1;
+    do {
+        idx = (idx + step) % count;
+    } while (!w->bases[idx].alive || w->bases[idx].faction_id != w->active_faction);
+
+    const smac_sim_base *next = &w->bases[idx];
+    ui->open_base_id = next->id;
+    ui->base_prod_cursor = ui->base_prod_scroll = 0;
+    ui->base_spec_slot = 0;
+    smac_ui_center_on(ui, w, next->x, next->y);
+    return set_status(ui, next->name);
+}
+
+static int activate_base_action(smac_ui_state *ui, smac_world *w, uint8_t action)
+{
+    if (action == SMAC_UI_BASE_ACT_CLOSE) return close_base(ui);
+    const smac_sim_base *base = smac_ui_find_base(w, ui->open_base_id);
+    if (!base) return close_base(ui);
+    switch (action) {
+    case SMAC_UI_BASE_ACT_HURRY:
+        return set_status(ui, smac_world_hurry_prod(w, base->id) == 0
+                          ? "Production hurried" : "Cannot hurry production");
+    case SMAC_UI_BASE_ACT_SPEC:
+        return cycle_specialist(ui, w, base);
+    case SMAC_UI_BASE_ACT_SPEC_SLOT:
+        return select_next_specialist_slot(ui, w, base);
+    case SMAC_UI_BASE_ACT_GOVERNOR:
+        return set_status(ui, smac_world_ai_govern_base(w, base->id,
+                          SMAC_GOV_BUILD | SMAC_GOV_CITIZENS | SMAC_GOV_PROD) == 0
+                          ? "Governor applied" : "Governor failed");
+    case SMAC_UI_BASE_ACT_PREV_BASE: case SMAC_UI_BASE_ACT_NEXT_BASE:
+        return cycle_base(ui, w, base, action == SMAC_UI_BASE_ACT_PREV_BASE);
+    default: return 0;
+    }
+}
+
 int smac_ui_handle_base_event(smac_ui_state *ui, smac_world *w,
                               const smac_ui_layout *lay, const smac_input_event *ev)
 {
     const smac_sim_base *base = smac_ui_find_base(w, ui->open_base_id);
     if (!base || base->faction_id != w->active_faction || base->faction_id != ui->viewer_faction)
         return close_base(ui);
+    (void)clamp_spec_slot(ui, base);
     size_t nprod = smac_ui_count_prod(w, base->id);
     size_t rows = 0;
     for (size_t i = 0; i < SMAC_UI_PROD_VISIBLE_ROWS; ++i)
@@ -267,22 +371,30 @@ int smac_ui_handle_base_event(smac_ui_state *ui, smac_world *w,
             ui->base_prod_cursor = (uint16_t)cursor;
             if (cursor < scroll) ui->base_prod_scroll = (uint16_t)cursor;
             if (cursor >= scroll + rows) ui->base_prod_scroll = (uint16_t)(cursor - rows + 1);
-        } else if (back) {
-            ui->base_focus_zone = ev->cmd == SMAC_CMD_CURSOR_LEFT ? 1 : 0;
+        } else if (ev->cmd == SMAC_CMD_CURSOR_UP) {
+            ui->base_focus_zone = 1;
+        } else if (ev->cmd == SMAC_CMD_CURSOR_LEFT || ev->cmd == SMAC_CMD_CURSOR_RIGHT) {
+            unsigned step = back ? SMAC_UI_BASE_ACT_COUNT - 1 : 1;
+            ui->base_action_idx = (ui->base_action_idx + step) % SMAC_UI_BASE_ACT_COUNT;
         }
         return 1;
     }
     case SMAC_CMD_SELECT: {
         smac_ui_prod_item item;
         if (!ui->cursor_from_pointer) {
-            if (ui->base_focus_zone == 2) return close_base(ui);
+            if (ui->base_focus_zone == 2) return activate_base_action(ui, w, ui->base_action_idx);
             if (ui->base_focus_zone == 0)
                 return activate_base(ui, w, ui->base_radius_slot ? ui->base_radius_slot : 1, NULL);
             return cursor < nprod && smac_ui_get_prod(w, base->id, cursor, &item) == 0
                  ? activate_base(ui, w, 0, &item) : 1;
         }
-        if (smac_ui_rect_contains(&lay->base_close_btn, (int32_t)ev->x, (int32_t)ev->y))
-            return close_base(ui);
+        for (uint8_t action = 0; action < SMAC_UI_BASE_ACT_COUNT; ++action) {
+            if (!smac_ui_rect_contains(&lay->base_actions[action], (int32_t)ev->x, (int32_t)ev->y))
+                continue;
+            ui->base_focus_zone = 2;
+            ui->base_action_idx = action;
+            return activate_base_action(ui, w, ui->base_action_idx);
+        }
         for (uint8_t s = 1; s < SMAC_SIM_BASE_RADIUS_TILES; ++s) {
             if (!smac_ui_rect_contains(&lay->base_slots[s], (int32_t)ev->x, (int32_t)ev->y)) continue;
             ui->base_radius_slot = s;
@@ -330,6 +442,8 @@ int smac_ui_handle_menu_event(smac_ui_state *ui, smac_world *w, smac_seats *seat
             ui->screen = SMAC_UI_SCREEN_MAP;
             (void)smac_ui_end_turn_and_advance(ui, w, seats_opt);
             return 1;
+        case SMAC_UI_MENU_SOCIO: smac_ui_open_socio(ui, w); return 1;
+        case SMAC_UI_MENU_WORKSHOP: smac_ui_open_workshop(ui, w); return 1;
         case SMAC_UI_MENU_CORNER_MARKET:
             ui->screen = SMAC_UI_SCREEN_MAP;
             if (smac_world_corner_market(w) != 0)

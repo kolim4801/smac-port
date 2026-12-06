@@ -14,7 +14,9 @@ typedef enum smac_ui_screen {
     SMAC_UI_SCREEN_BASE,
     SMAC_UI_SCREEN_HANDOVER,
     SMAC_UI_SCREEN_MENU,
-    SMAC_UI_SCREEN_ENDING
+    SMAC_UI_SCREEN_ENDING,
+    SMAC_UI_SCREEN_SOCIO,
+    SMAC_UI_SCREEN_WORKSHOP
 } smac_ui_screen;
 
 enum {
@@ -31,10 +33,23 @@ enum {
     SMAC_UI_MENU_SAVE,
     SMAC_UI_MENU_LOAD,
     SMAC_UI_MENU_END_TURN,
+    SMAC_UI_MENU_SOCIO,
+    SMAC_UI_MENU_WORKSHOP,
     SMAC_UI_MENU_CORNER_MARKET,
     SMAC_UI_MENU_RETIRE,
     SMAC_UI_MENU_QUIT,
     SMAC_UI_MENU_COUNT
+};
+
+enum {
+    SMAC_UI_BASE_ACT_CLOSE = 0,
+    SMAC_UI_BASE_ACT_HURRY,
+    SMAC_UI_BASE_ACT_SPEC,
+    SMAC_UI_BASE_ACT_SPEC_SLOT,
+    SMAC_UI_BASE_ACT_GOVERNOR,
+    SMAC_UI_BASE_ACT_PREV_BASE,
+    SMAC_UI_BASE_ACT_NEXT_BASE,
+    SMAC_UI_BASE_ACT_COUNT
 };
 
 typedef struct smac_ui_state {
@@ -48,10 +63,18 @@ typedef struct smac_ui_state {
     uint8_t pending_faction;     /* human faction waiting behind curtain */
     uint8_t bar_focus;           /* 0 = map cursor, 1 = bottom action bar */
     uint8_t bar_index;           /* 0..SMAC_UI_BAR_COUNT-1 */
-    uint8_t base_focus_zone;     /* 0 = 21-slot radius, 1 = prod list, 2 = close */
+    uint8_t base_focus_zone;     /* 0 = 21-slot radius, 1 = prod list, 2 = actions */
     uint8_t base_radius_slot;    /* 0..20 */
     uint16_t base_prod_cursor;
     uint16_t base_prod_scroll;
+    uint8_t base_action_idx;
+    uint8_t base_spec_slot;
+    uint8_t socio_draft[SMAC_RULES_SOCIO_CATEGORIES];
+    uint8_t socio_alloc[3];
+    uint8_t socio_focus_zone, socio_cat, socio_slot, socio_alloc_row, socio_btn_idx;
+    uint8_t ws_focus_zone, ws_comp_row, ws_btn_idx;
+    uint16_t ws_proto_cursor, ws_proto_scroll;
+    uint8_t ws_chassis, ws_weapon, ws_armor, ws_reactor, ws_abil1, ws_abil2;
     uint8_t menu_cursor;         /* 0..SMAC_UI_MENU_COUNT-1 */
     uint8_t ending_cursor;       /* 0 = Continue, 1 = Quit */
     uint8_t cursor_from_pointer; /* 1 after pointer/touch, 0 after directional step */

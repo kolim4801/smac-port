@@ -16,7 +16,7 @@ typedef struct {
     unsigned vw, vh;
 } canvas;
 
-static void draw_panel(uint32_t *fb, unsigned vw, unsigned vh, smac_ui_rect r,
+void smac_ui_draw_panel(uint32_t *fb, unsigned vw, unsigned vh, smac_ui_rect r,
                        uint32_t bg_rgba, uint32_t border_rgba)
 {
     if (r.w <= 0 || r.h <= 0) return;
@@ -29,12 +29,13 @@ static void draw_panel(uint32_t *fb, unsigned vw, unsigned vh, smac_ui_rect r,
 
 static void panel(canvas c, smac_ui_rect r, uint32_t bg, uint32_t border)
 {
-    draw_panel(c.fb, c.vw, c.vh, r, bg, border);
+    smac_ui_draw_panel(c.fb, c.vw, c.vh, r, bg, border);
 }
 
-static void label(canvas c, smac_ui_rect r, const char *s, int center)
+void smac_ui_draw_label(smac_iso_assets *assets, uint32_t *fb, unsigned vw, unsigned vh,
+                        smac_ui_rect r, const char *s, int center)
 {
-    int32_t height = c.assets && c.assets->has_font ? c.assets->font.pixel_size : 7;
+    int32_t height = assets && assets->has_font ? assets->font.pixel_size : 7;
     if (r.w <= 0 || r.h < height || !s || !*s) return;
     char buf[192];
     size_t len = 0;
@@ -42,19 +43,30 @@ static void label(canvas c, smac_ui_rect r, const char *s, int center)
     while (len && ((unsigned char)s[len] & 0xC0) == 0x80) --len;
     memcpy(buf, s, len);
     buf[len] = '\0';
-    while (buf[0] != '\0' && smac_iso_measure_text(c.assets, buf) > r.w) {
+    while (buf[0] != '\0' && smac_iso_measure_text(assets, buf) > r.w) {
         do { --len; } while (len && ((unsigned char)buf[len] & 0xC0) == 0x80);
         buf[len] = '\0';
     }
-    int32_t width = smac_iso_measure_text(c.assets, buf);
-    smac_iso_draw_text(c.assets, c.fb, c.vw, c.vh, r.x + (center ? (r.w - width) / 2 : 0),
+    int32_t width = smac_iso_measure_text(assets, buf);
+    smac_iso_draw_text(assets, fb, vw, vh, r.x + (center ? (r.w - width) / 2 : 0),
                        r.y + (r.h - height) / 2, buf, ink);
+}
+
+static void label(canvas c, smac_ui_rect r, const char *s, int center)
+{
+    smac_ui_draw_label(c.assets, c.fb, c.vw, c.vh, r, s, center);
+}
+
+void smac_ui_draw_button(smac_iso_assets *assets, uint32_t *fb, unsigned vw, unsigned vh,
+                         smac_ui_rect r, const char *s, int selected)
+{
+    smac_ui_draw_panel(fb, vw, vh, r, button_bg, selected ? focus : edge);
+    smac_ui_draw_label(assets, fb, vw, vh, r, s, 1);
 }
 
 static void button(canvas c, smac_ui_rect r, const char *s, int selected)
 {
-    panel(c, r, button_bg, selected ? focus : edge);
-    label(c, r, s, 1);
+    smac_ui_draw_button(c.assets, c.fb, c.vw, c.vh, r, s, selected);
 }
 
 static uint32_t faction_color(canvas c, uint8_t faction)
@@ -310,6 +322,43 @@ static void prod_row(canvas c, smac_ui_rect r, const char *s, int selected)
     label(c, (smac_ui_rect){r.x + 4, r.y + 1, r.w - 8, r.h - 2}, s, 0);
 }
 
+static void draw_base_info(canvas c, smac_ui_rect r, const smac_world *w,
+                           const smac_sim_base *b)
+{
+    if (r.h < 12) return;
+    size_t present = 0, supported = 0, facilities = 0, projects = 0;
+    size_t base_idx = (size_t)(b - w->bases);
+    for (size_t i = 0; i < w->unit_count; ++i) {
+        const smac_sim_unit *u = &w->units[i];
+        if (!u->alive || u->faction_id != b->faction_id) continue;
+        if (u->x == b->x && u->y == b->y) ++present;
+        if (u->home_base_id >= 0 && (size_t)u->home_base_id == base_idx) ++supported;
+    }
+    for (size_t id = 0; id < 64 * (sizeof b->facilities_mask / sizeof b->facilities_mask[0]); ++id) {
+        if (!(b->facilities_mask[id / 64] & (UINT64_C(1) << (id % 64)))) continue;
+        if (w->rules && w->rules->facilities && id < w->rules->facility_count &&
+            w->rules->facilities[id].is_project) ++projects;
+        else ++facilities;
+    }
+    int32_t commerce = smac_world_base_commerce(w, b->id);
+    int32_t text_h = c.assets && c.assets->has_font ? c.assets->font.pixel_size : 7;
+    char s[160];
+    if (r.h >= 2 * text_h) {
+        snprintf(s, sizeof s, "Commerce:%" PRId32 " Ineff:%" PRId32 " Eco:%" PRId32 " Spec:%u",
+                 commerce, b->energy_ineff, b->eco_damage, (unsigned)b->specialist_count);
+        label(c, (smac_ui_rect){r.x, r.y, r.w, text_h}, s, 0);
+        r.y += text_h;
+        r.h = text_h;
+        snprintf(s, sizeof s, "Present:%zu Supported:%zu Fac/Proj:%zu/%zu",
+                 present, supported, facilities, projects);
+    } else {
+        snprintf(s, sizeof s, "Com:%" PRId32 " Ineff:%" PRId32 " Eco:%" PRId32
+                 " Sp:%u P/S:%zu/%zu F/P:%zu/%zu", commerce, b->energy_ineff, b->eco_damage,
+                 (unsigned)b->specialist_count, present, supported, facilities, projects);
+    }
+    label(c, r, s, 0);
+}
+
 static void draw_base(canvas c, const smac_ui_layout *lay, const smac_ui_state *ui,
                       const smac_world *w, const smac_sim_base *b)
 {
@@ -317,9 +366,13 @@ static void draw_base(canvas c, const smac_ui_layout *lay, const smac_ui_state *
     smac_ui_rect p = lay->base_panel;
     panel(c, p, 0x121B28FFu, 0x5288B0FFu);
     snprintf(s, sizeof s, "%s  Pop:%u  N:%" PRId32 "(%" PRId32 ") M:%" PRId32
-             "(%" PRId32 ") E:%" PRId32 " Ec:%" PRId32 " Lb:%" PRId32,
+             "(%" PRId32 ") E:%" PRId32 " Ec:%" PRId32 " Lb:%" PRId32
+             " Ps:%" PRId32 " Drones:%u Talents:%u%s%s",
              b->name, (unsigned)b->pop_size, b->nutrients_net, b->nutrients_stored,
-             b->minerals_net, b->minerals_stored, b->energy_net, b->economy_out, b->labs_out);
+             b->minerals_net, b->minerals_stored, b->energy_net, b->economy_out, b->labs_out,
+             b->psych_out, (unsigned)b->drones, (unsigned)b->talents,
+             b->state_flags & SMAC_BASE_FLAG_RIOT ? " RIOT" : "",
+             b->state_flags & SMAC_BASE_FLAG_GOLDEN_AGE ? " GA" : "");
     label(c, (smac_ui_rect){p.x + 10, p.y + 4, p.w - 20, 42}, s, 0);
     for (uint8_t i = 0; i < SMAC_SIM_BASE_RADIUS_TILES; ++i) {
         int32_t dx, dy;
@@ -350,7 +403,25 @@ static void draw_base(canvas c, const smac_ui_layout *lay, const smac_ui_state *
         snprintf(s, sizeof s, "%s%s (%" PRId32 ")", active ? "> " : "", item.name, item.cost_rows);
         prod_row(c, lay->base_prod_rows[row], s, ui->base_focus_zone == 1 && ui->base_prod_cursor == idx);
     }
-    button(c, lay->base_close_btn, "Close", ui->base_focus_zone == 2);
+    draw_base_info(c, lay->base_info_box, w, b);
+    static const char *const actions[SMAC_UI_BASE_ACT_COUNT] = {
+        "Close", "Hurry", "Spec", "Slot", "Gov", "Prev Base", "Next Base"
+    };
+    for (unsigned i = 0; i < SMAC_UI_BASE_ACT_COUNT; ++i) {
+        const char *name = actions[i];
+        int32_t hcost;
+        if (i == SMAC_UI_BASE_ACT_HURRY && smac_world_hurry_cost(w, b->id, &hcost) == 0) {
+            snprintf(s, sizeof s, "Hurry (%" PRId32 ")", hcost);
+            name = s;
+        } else if (i == SMAC_UI_BASE_ACT_SPEC_SLOT && b->specialist_count > 0) {
+            uint8_t sc = b->specialist_count < (uint8_t)(sizeof b->specialist_types)
+                ? b->specialist_count : (uint8_t)(sizeof b->specialist_types);
+            uint8_t slot = ui->base_spec_slot < sc ? ui->base_spec_slot : 0;
+            snprintf(s, sizeof s, "Slot %u/%u", (unsigned)slot + 1u, (unsigned)sc);
+            name = s;
+        }
+        button(c, lay->base_actions[i], name, ui->base_focus_zone == 2 && ui->base_action_idx == i);
+    }
 }
 
 static void draw_ending(canvas c, const smac_ui_layout *lay, const smac_ui_state *ui,
@@ -459,6 +530,10 @@ int smac_ui_render(smac_ui_state *ui, const smac_world *w, smac_iso_assets *asse
     if (ui->screen == SMAC_UI_SCREEN_BASE) {
         const smac_sim_base *b = smac_ui_find_base(w, ui->open_base_id);
         if (b && b->faction_id == id) draw_base(c, &lay, ui, w, b);
+    } else if (ui->screen == SMAC_UI_SCREEN_SOCIO) {
+        smac_ui_render_socio(ui, w, &lay, assets, fb, vw, vh);
+    } else if (ui->screen == SMAC_UI_SCREEN_WORKSHOP) {
+        smac_ui_render_workshop(ui, w, &lay, assets, fb, vw, vh);
     } else if (ui->screen == SMAC_UI_SCREEN_MENU) {
         smac_ui_rect p = lay.menu_panel;
         panel(c, p, steel, edge);

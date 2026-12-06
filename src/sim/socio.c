@@ -44,6 +44,11 @@ int smac_sim_faction_has_tech(const smac_world *w, uint8_t faction_id, int16_t p
             (UINT64_C(1) << (preq % 64))) != 0;
 }
 
+int smac_world_faction_has_tech(const smac_world *w, uint8_t faction_id, int16_t preq)
+{
+    return smac_sim_faction_has_tech(w, faction_id, preq);
+}
+
 static int has_model_table(const smac_rules *r)
 {
     return r && r->socio_models && r->socio_model_count >= SMAC_RULES_SOCIO_MODELS;
@@ -73,19 +78,26 @@ static int32_t project_bonus(const smac_world *w, uint8_t faction_id, smac_socio
     return smac_sim_faction_has_project(w, faction_id, name) ? k_projects[stat].bonus : 0;
 }
 
-int32_t smac_world_faction_social(const smac_world *w, uint8_t faction_id, smac_socio_stat stat)
+int32_t smac_world_preview_social(const smac_world *w, uint8_t faction_id,
+                                  const uint8_t choices[SMAC_RULES_SOCIO_CATEGORIES],
+                                  smac_socio_stat stat)
 {
     if (!w || faction_id >= SMAC_SIM_MAX_FACTIONS || (unsigned)stat >= SMAC_SOCIO_COUNT)
         return 0;
     int32_t rating = smac_sim_faction_intrinsic_social(w, faction_id, stat);
     if (has_model_table(w->rules)) {
-        const smac_sim_faction *f = &w->factions[faction_id];
+        if (!choices) choices = w->factions[faction_id].socio;
         for (size_t cat = 0; cat < SMAC_RULES_SOCIO_CATEGORIES; ++cat) {
-            uint8_t slot = f->socio[cat];
+            uint8_t slot = choices[cat];
             if (slot < 4) rating += w->rules->socio_models[cat * 4 + slot].deltas[stat];
         }
     }
     return rating + project_bonus(w, faction_id, stat);
+}
+
+int32_t smac_world_faction_social(const smac_world *w, uint8_t faction_id, smac_socio_stat stat)
+{
+    return smac_world_preview_social(w, faction_id, NULL, stat);
 }
 
 static int32_t row_mult_rating(const smac_world *w, size_t rule, int32_t rating)
@@ -122,6 +134,11 @@ int smac_sim_specialist_legal(const smac_world *w, uint8_t faction_id, uint8_t c
             !smac_sim_faction_has_tech(w, faction_id, (int16_t)cz->obsolete_idx));
 }
 
+int smac_world_specialist_legal(const smac_world *w, uint8_t faction_id, uint8_t citizen_idx)
+{
+    return smac_sim_specialist_legal(w, faction_id, citizen_idx);
+}
+
 uint8_t smac_sim_default_specialist(const smac_world *w, uint8_t faction_id)
 {
     if (!w || !w->rules || !w->rules->citizens) return 0;
@@ -152,6 +169,13 @@ int32_t smac_sim_alloc_cap(const smac_world *w, uint8_t faction_id)
     return eff <= -3 ? 50 : eff >= 2 ? 100 : 80 + eff * 10;
 }
 
+int32_t smac_world_alloc_cap(const smac_world *w, uint8_t faction_id)
+{
+    if (!w || !faction_id || faction_id >= SMAC_SIM_MAX_FACTIONS ||
+        !w->factions[faction_id].active) return -1;
+    return smac_sim_alloc_cap(w, faction_id);
+}
+
 static void normalize_alloc(smac_sim_faction *f, uint8_t cap)
 {
     uint8_t *slots[3] = {&f->alloc_labs, &f->alloc_econ, &f->alloc_psych};
@@ -170,31 +194,50 @@ static void normalize_alloc(smac_sim_faction *f, uint8_t cap)
     }
 }
 
-int smac_world_set_socio(smac_world *w, uint8_t faction_id,
-                        const uint8_t choices[SMAC_RULES_SOCIO_CATEGORIES])
+int smac_world_socio_model_legal(const smac_world *w, uint8_t faction_id,
+                                uint8_t category, uint8_t slot)
 {
-    if (!w || !choices || faction_id >= SMAC_SIM_MAX_FACTIONS ||
-        w->active_faction != faction_id || !w->factions[faction_id].active ||
+    if (!w || !faction_id || faction_id >= SMAC_SIM_MAX_FACTIONS ||
+        !w->factions[faction_id].active || !has_model_table(w->rules) ||
+        category >= SMAC_RULES_SOCIO_CATEGORIES || slot >= 4) return 0;
+
+    const smac_socio_model *m = &w->rules->socio_models[category * 4 + slot];
+    if (m->preq_idx < SMAC_PREQ_NONE || m->preq_idx >= 128 ||
+        !smac_sim_faction_has_tech(w, faction_id, (int16_t)m->preq_idx)) return 0;
+    const smac_faction *rules = smac_sim_faction_rules(w, faction_id);
+    const char *end = rules && rules->aversion.model[0]
+        ? ascii_prefix_end(m->name, rules->aversion.model) : NULL;
+    return !end || *end != '\0';
+}
+
+int32_t smac_world_socio_change_cost(const smac_world *w, uint8_t faction_id,
+                                     const uint8_t choices[SMAC_RULES_SOCIO_CATEGORIES])
+{
+    if (!w || !choices || !faction_id || faction_id >= SMAC_SIM_MAX_FACTIONS ||
+        !w->factions[faction_id].active ||
         !has_model_table(w->rules)) return -1;
 
-    smac_sim_faction *f = &w->factions[faction_id];
-    const smac_faction *rules = smac_sim_faction_rules(w, faction_id);
+    const smac_sim_faction *f = &w->factions[faction_id];
     int32_t changed = 0;
-    for (size_t cat = 0; cat < SMAC_RULES_SOCIO_CATEGORIES; ++cat) {
+    for (uint8_t cat = 0; cat < SMAC_RULES_SOCIO_CATEGORIES; ++cat) {
         uint8_t slot = choices[cat];
         if (slot >= 4) return -1;
         if (slot == f->socio[cat]) continue;
-        const smac_socio_model *m = &w->rules->socio_models[cat * 4 + slot];
-        if (m->preq_idx < SMAC_PREQ_NONE || m->preq_idx >= 128 ||
-            !smac_sim_faction_has_tech(w, faction_id, (int16_t)m->preq_idx)) return -1;
-        const char *end = rules && rules->aversion.model[0]
-            ? ascii_prefix_end(m->name, rules->aversion.model) : NULL;
-        if (end && !*end) return -1;
+        if (!smac_world_socio_model_legal(w, faction_id, cat, slot)) return -1;
         ++changed;
     }
-    if (!changed) return 0;
-    int32_t cost = 10 * changed * (changed + 1);
+    return changed ? 10 * changed * (changed + 1) : 0;
+}
+
+int smac_world_set_socio(smac_world *w, uint8_t faction_id,
+                        const uint8_t choices[SMAC_RULES_SOCIO_CATEGORIES])
+{
+    if (!w || w->active_faction != faction_id) return -1;
+    int32_t cost = smac_world_socio_change_cost(w, faction_id, choices);
+    if (cost < 0) return -1;
+    smac_sim_faction *f = &w->factions[faction_id];
     if (f->energy_credits < cost) return -1;
+    if (!cost) return 0;
     f->energy_credits -= cost;
     memmove(f->socio, choices, sizeof f->socio);
     normalize_alloc(f, (uint8_t)smac_sim_alloc_cap(w, faction_id));

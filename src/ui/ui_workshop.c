@@ -1,0 +1,390 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#include "ui/internal.h"
+
+#include <inttypes.h>
+#include <stdio.h>
+
+static int workshop_faction_valid(uint8_t fac)
+{
+    return fac > 0 && fac < SMAC_SIM_MAX_FACTIONS;
+}
+
+static uint16_t collect_protos(const smac_world *w, uint8_t fac, uint16_t ids[128])
+{
+    uint16_t count = 0;
+    if (!w->protos) return 0;
+    for (uint16_t id = 0; id < 64 && id < w->proto_count; ++id) {
+        const smac_sim_proto *p = &w->protos[id];
+        if (p->active && smac_world_faction_has_tech(w, fac, p->preq_tech))
+            ids[count++] = id;
+    }
+    for (uint16_t id = fac * 64; id < (fac + 1) * 64 && id < w->proto_count; ++id) {
+        if (w->protos[id].active) ids[count++] = id;
+    }
+    return count;
+}
+
+static void build_spec(const smac_ui_state *ui, smac_proto_spec *out)
+{
+    *out = (smac_proto_spec){
+        .chassis_id = ui->ws_chassis,
+        .weapon_id = ui->ws_weapon,
+        .armor_id = ui->ws_armor,
+        .reactor_id = ui->ws_reactor,
+        .ability_flags = (ui->ws_abil1 ? UINT32_C(1) << (ui->ws_abil1 - 1) : 0u) |
+                         (ui->ws_abil2 ? UINT32_C(1) << (ui->ws_abil2 - 1) : 0u)
+    };
+}
+
+static void load_proto_draft(smac_ui_state *ui, const smac_world *w, uint16_t pid)
+{
+    const smac_sim_proto *p = &w->protos[pid];
+    ui->ws_chassis = p->chassis_id;
+    ui->ws_weapon = p->weapon_id;
+    ui->ws_armor = p->armor_id;
+    ui->ws_reactor = p->reactor_id;
+    ui->ws_abil1 = ui->ws_abil2 = 0;
+    for (uint8_t bit = 0; bit < 32; ++bit) {
+        if (!(p->ability_flags & (UINT32_C(1) << bit))) continue;
+        if (!ui->ws_abil1) {
+            ui->ws_abil1 = bit + 1;
+        } else {
+            ui->ws_abil2 = bit + 1;
+            break;
+        }
+    }
+}
+
+void smac_ui_open_workshop(smac_ui_state *ui, const smac_world *w)
+{
+    if (!ui || !w || !workshop_faction_valid(w->active_faction)) return;
+    uint16_t ids[128];
+    ui->screen = SMAC_UI_SCREEN_WORKSHOP;
+    ui->ws_focus_zone = ui->ws_comp_row = ui->ws_btn_idx = 0;
+    ui->ws_proto_cursor = ui->ws_proto_scroll = 0;
+    if (collect_protos(w, w->active_faction, ids)) {
+        load_proto_draft(ui, w, ids[0]);
+    } else {
+        ui->ws_chassis = ui->ws_weapon = ui->ws_armor = ui->ws_reactor = 0;
+        ui->ws_abil1 = ui->ws_abil2 = 0;
+    }
+}
+
+typedef struct workshop_component {
+    const char *name;
+    int16_t preq;
+} workshop_component;
+
+static workshop_component component_at(const smac_rules *r, unsigned row, size_t value)
+{
+    if (row >= 4 && value == 0) return (workshop_component){"None", SMAC_PREQ_NONE};
+    if (!r) return (workshop_component){0};
+
+    switch (row) {
+    case 0:
+        if (r->chassis && value < r->chassis_count)
+            return (workshop_component){r->chassis[value].name, r->chassis[value].preq_idx};
+        break;
+    case 1:
+        if (r->weapons && value < r->weapon_count)
+            return (workshop_component){r->weapons[value].name, r->weapons[value].preq_idx};
+        break;
+    case 2:
+        if (r->defenses && value < r->defense_count)
+            return (workshop_component){r->defenses[value].name, r->defenses[value].preq_idx};
+        break;
+    case 3:
+        if (r->reactors && value < r->reactor_count)
+            return (workshop_component){r->reactors[value].name, r->reactors[value].preq_idx};
+        break;
+    case 4: case 5:
+        if (r->abilities && value <= 32 && value <= r->ability_count)
+            return (workshop_component){r->abilities[value - 1].name,
+                                        r->abilities[value - 1].preq_idx};
+        break;
+    }
+    return (workshop_component){0};
+}
+
+static void cycle_component(smac_ui_state *ui, const smac_world *w, uint8_t fac,
+                             unsigned row, int dir)
+{
+    uint8_t *const slots[] = {&ui->ws_chassis, &ui->ws_weapon, &ui->ws_armor,
+                              &ui->ws_reactor, &ui->ws_abil1, &ui->ws_abil2};
+    const smac_rules *r = w->rules;
+    if (!r || row >= SMAC_UI_WS_COMP_COUNT) return;
+    size_t abilities = r->ability_count < 32 ? r->ability_count : 32;
+    const size_t counts[] = {r->chassis_count, r->weapon_count, r->defense_count,
+                             r->reactor_count, abilities + 1, abilities + 1};
+    size_t count = counts[row];
+    if (!count) return;
+    size_t value = *slots[row];
+    uint8_t other = row == 4 ? ui->ws_abil2 : ui->ws_abil1;
+    for (size_t step = 0; step < count; ++step) {
+        if (value >= count) value = dir < 0 ? count - 1 : 0;
+        else value = (value + (dir < 0 ? count - 1 : 1)) % count;
+        if (row >= 4 && value && value == other) continue;
+        workshop_component component = component_at(r, row, value);
+        if (component.name && smac_world_faction_has_tech(w, fac, component.preq)) {
+            *slots[row] = (uint8_t)value;
+            return;
+        }
+    }
+}
+
+static void clamp_proto_list(smac_ui_state *ui, uint16_t count)
+{
+    uint16_t max_scroll = count > SMAC_UI_WS_VISIBLE_ROWS ? count - SMAC_UI_WS_VISIBLE_ROWS : 0;
+    if (ui->ws_proto_cursor >= count) ui->ws_proto_cursor = count ? count - 1 : 0;
+    if (ui->ws_proto_scroll > max_scroll) ui->ws_proto_scroll = max_scroll;
+    if (ui->ws_proto_cursor < ui->ws_proto_scroll)
+        ui->ws_proto_scroll = ui->ws_proto_cursor;
+    else if (ui->ws_proto_cursor >= ui->ws_proto_scroll + SMAC_UI_WS_VISIBLE_ROWS)
+        ui->ws_proto_scroll = ui->ws_proto_cursor - SMAC_UI_WS_VISIBLE_ROWS + 1;
+}
+
+static void move_proto_cursor(smac_ui_state *ui, uint16_t count, int dir)
+{
+    int cursor = ui->ws_proto_cursor + dir;
+    ui->ws_proto_cursor = cursor < 0 ? 0 : (uint16_t)cursor;
+    clamp_proto_list(ui, count);
+}
+
+static void scroll_proto_list(smac_ui_state *ui, uint16_t count, int dir)
+{
+    int scroll = ui->ws_proto_scroll + dir;
+    if (scroll < 0 || scroll + SMAC_UI_WS_VISIBLE_ROWS > count) return;
+    ui->ws_proto_scroll = (uint16_t)scroll;
+    if (ui->ws_proto_cursor < scroll)
+        ui->ws_proto_cursor = (uint16_t)scroll;
+    else if (ui->ws_proto_cursor >= scroll + SMAC_UI_WS_VISIBLE_ROWS)
+        ui->ws_proto_cursor = (uint16_t)(scroll + SMAC_UI_WS_VISIBLE_ROWS - 1);
+}
+
+static int workshop_status(smac_ui_state *ui, const char *message)
+{
+    snprintf(ui->status_msg, sizeof ui->status_msg, "%s", message);
+    return 1;
+}
+
+static int close_workshop(smac_ui_state *ui)
+{
+    ui->screen = SMAC_UI_SCREEN_MAP;
+    return 1;
+}
+
+static size_t count_proto_units(const smac_world *w, uint8_t fac, uint16_t pid)
+{
+    size_t count = 0;
+    for (size_t i = 0; i < w->unit_count; ++i) {
+        const smac_sim_unit *u = &w->units[i];
+        if (u->alive && u->faction_id == fac && u->proto_id == pid) ++count;
+    }
+    return count;
+}
+
+static int upgrade_protos(smac_world *w, uint8_t fac, uint16_t pid,
+                          const uint16_t *ids, uint16_t count, const smac_proto_spec *spec)
+{
+    size_t before = count_proto_units(w, fac, pid);
+    if (!before) return 0;
+    for (uint16_t i = 0; i < count; ++i) {
+        uint16_t target = ids[i];
+        const smac_sim_proto *p = &w->protos[target];
+        if (target != pid && p->active &&
+            p->chassis_id == spec->chassis_id && p->weapon_id == spec->weapon_id &&
+            p->armor_id == spec->armor_id && p->reactor_id == spec->reactor_id &&
+            p->ability_flags == spec->ability_flags &&
+            smac_world_upgrade_proto(w, fac, pid, target) == 0 &&
+            count_proto_units(w, fac, pid) < before)
+            return 1;
+    }
+    return 0;
+}
+
+static int workshop_action(smac_ui_state *ui, smac_world *w, uint8_t fac,
+                            uint16_t ids[128], uint16_t count)
+{
+    uint16_t pid = ui->ws_proto_cursor < count ? ids[ui->ws_proto_cursor] : UINT16_MAX;
+    smac_proto_spec spec;
+    switch (ui->ws_btn_idx) {
+    case 0: {
+        uint16_t new_id;
+        build_spec(ui, &spec);
+        if (smac_world_design_proto(w, fac, &spec, &new_id) != 0)
+            return workshop_status(ui, "Illegal design");
+        count = collect_protos(w, fac, ids);
+        for (uint16_t i = 0; i < count; ++i) {
+            if (ids[i] == new_id) {
+                ui->ws_proto_cursor = i;
+                break;
+            }
+        }
+        clamp_proto_list(ui, count);
+        return workshop_status(ui, "Design created");
+    }
+    case 1: {
+        if (pid == UINT16_MAX) return workshop_status(ui, "Cannot toggle obsolete");
+        int obsolete = !(w->protos[pid].obsolete_mask & (1u << fac));
+        if (smac_world_set_proto_obsolete(w, fac, pid, obsolete) != 0)
+            return workshop_status(ui, "Cannot toggle obsolete");
+        return workshop_status(ui, obsolete ? "Prototype obsolete" : "Prototype active");
+    }
+    case 2:
+        if (pid == UINT16_MAX || smac_world_retire_proto(w, fac, pid) != 0)
+            return workshop_status(ui, "Cannot retire prototype");
+        clamp_proto_list(ui, collect_protos(w, fac, ids));
+        return workshop_status(ui, "Prototype retired");
+    case 3:
+        build_spec(ui, &spec);
+        if (pid != UINT16_MAX && upgrade_protos(w, fac, pid, ids, count, &spec))
+            return workshop_status(ui, "Units upgraded");
+        return workshop_status(ui, "Cannot upgrade units");
+    case 4:
+        return close_workshop(ui);
+    default:
+        return 0;
+    }
+}
+
+static int select_pointer(smac_ui_state *ui, smac_world *w, uint8_t fac,
+                          const smac_ui_layout *lay, uint16_t ids[128], uint16_t count,
+                          int32_t x, int32_t y)
+{
+    for (uint16_t row = 0; row < SMAC_UI_WS_VISIBLE_ROWS; ++row) {
+        uint16_t index = ui->ws_proto_scroll + row;
+        if (index >= count) break;
+        if (!smac_ui_rect_contains(&lay->ws_proto_rows[row], x, y)) continue;
+        ui->ws_focus_zone = 0;
+        ui->ws_proto_cursor = index;
+        load_proto_draft(ui, w, ids[index]);
+        return 1;
+    }
+    for (uint8_t row = 0; row < SMAC_UI_WS_COMP_COUNT; ++row) {
+        int prev = smac_ui_rect_contains(&lay->ws_comp_prev[row], x, y);
+        if (!prev && !smac_ui_rect_contains(&lay->ws_comp_next[row], x, y)) continue;
+        ui->ws_focus_zone = 1;
+        ui->ws_comp_row = row;
+        cycle_component(ui, w, fac, row, prev ? -1 : 1);
+        return 1;
+    }
+    for (uint8_t btn = 0; btn < SMAC_UI_WS_BTN_COUNT; ++btn) {
+        if (!smac_ui_rect_contains(&lay->ws_btns[btn], x, y)) continue;
+        ui->ws_focus_zone = 2;
+        ui->ws_btn_idx = btn;
+        return workshop_action(ui, w, fac, ids, count);
+    }
+    return 0;
+}
+
+int smac_ui_handle_workshop_event(smac_ui_state *ui, smac_world *w,
+                                  const smac_ui_layout *lay, const smac_input_event *ev)
+{
+    if (!ui || !w || !lay || !ev) return 0;
+    uint8_t fac = w->active_faction;
+    if (!workshop_faction_valid(fac)) return close_workshop(ui);
+    uint16_t ids[128];
+    uint16_t count = collect_protos(w, fac, ids);
+    clamp_proto_list(ui, count);
+
+    switch (ev->cmd) {
+    case SMAC_CMD_CANCEL: case SMAC_CMD_NAV_BACK: case SMAC_CMD_MENU:
+        return close_workshop(ui);
+    case SMAC_CMD_CONTEXT:
+        ui->ws_focus_zone = (ui->ws_focus_zone + 1) % 3;
+        return 1;
+    case SMAC_CMD_ZOOM_IN: case SMAC_CMD_ZOOM_OUT:
+        scroll_proto_list(ui, count, ev->cmd == SMAC_CMD_ZOOM_IN ? -1 : 1);
+        return 1;
+    case SMAC_CMD_PAN:
+        if (ev->dy != 0.0f) scroll_proto_list(ui, count, ev->dy > 0.0f ? -1 : 1);
+        return 1;
+    case SMAC_CMD_CURSOR_UP: case SMAC_CMD_CURSOR_DOWN:
+    case SMAC_CMD_CURSOR_LEFT: case SMAC_CMD_CURSOR_RIGHT: {
+        int vertical = ev->cmd == SMAC_CMD_CURSOR_UP || ev->cmd == SMAC_CMD_CURSOR_DOWN;
+        int dir = ev->cmd == SMAC_CMD_CURSOR_UP || ev->cmd == SMAC_CMD_CURSOR_LEFT ? -1 : 1;
+        ui->cursor_from_pointer = 0;
+        if (ui->ws_focus_zone == 0) {
+            if (vertical) move_proto_cursor(ui, count, dir);
+        } else if (ui->ws_focus_zone == 1) {
+            if (vertical)
+                ui->ws_comp_row = (ui->ws_comp_row + SMAC_UI_WS_COMP_COUNT + dir)
+                                  % SMAC_UI_WS_COMP_COUNT;
+            else
+                cycle_component(ui, w, fac, ui->ws_comp_row, dir);
+        } else if (!vertical) {
+            ui->ws_btn_idx = (ui->ws_btn_idx + SMAC_UI_WS_BTN_COUNT + dir) % SMAC_UI_WS_BTN_COUNT;
+        }
+        return 1;
+    }
+    case SMAC_CMD_SELECT:
+        if (ui->cursor_from_pointer)
+            return select_pointer(ui, w, fac, lay, ids, count, (int32_t)ev->x, (int32_t)ev->y);
+        if (ui->ws_focus_zone == 0) {
+            if (count) load_proto_draft(ui, w, ids[ui->ws_proto_cursor]);
+        } else if (ui->ws_focus_zone == 1) {
+            cycle_component(ui, w, fac, ui->ws_comp_row, 1);
+        } else {
+            return workshop_action(ui, w, fac, ids, count);
+        }
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+void smac_ui_render_workshop(const smac_ui_state *ui, const smac_world *w,
+                             const smac_ui_layout *lay, smac_iso_assets *assets,
+                             uint32_t *fb, unsigned vw, unsigned vh)
+{
+    static const char *const buttons[] = {"Create", "Obsolete", "Retire", "Upgrade", "Close"};
+    static const char *const components[] = {"Chassis", "Weapon", "Armor", "Reactor",
+                                             "Ability 1", "Ability 2"};
+    const uint8_t values[] = {ui->ws_chassis, ui->ws_weapon, ui->ws_armor, ui->ws_reactor,
+                              ui->ws_abil1, ui->ws_abil2};
+    uint8_t fac = w->active_faction;
+    smac_ui_rect panel = lay->ws_panel;
+    if (!workshop_faction_valid(fac) || panel.w <= 0 || panel.h <= 0) return;
+
+    smac_ui_draw_panel(fb, vw, vh, panel, 0x101822FFu, 0x3A5872FFu);
+    char label[128];
+    smac_proto_spec spec;
+    build_spec(ui, &spec);
+    snprintf(label, sizeof label, "Credits %" PRId32 "  Draft: %s Cost %" PRId32,
+             w->factions[fac].energy_credits,
+             smac_world_proto_legal(w, fac, &spec) ? "Legal" : "Illegal",
+             smac_world_proto_cost(w, &spec));
+    smac_ui_draw_label(assets, fb, vw, vh,
+                       (smac_ui_rect){panel.x + 12, panel.y + 2, panel.w - 24, 28}, label, 0);
+
+    uint16_t ids[128];
+    uint16_t count = collect_protos(w, fac, ids);
+    for (unsigned row = 0; row < SMAC_UI_WS_VISIBLE_ROWS; ++row) {
+        unsigned index = ui->ws_proto_scroll + row;
+        if (index >= count) break;
+        const smac_sim_proto *p = &w->protos[ids[index]];
+        snprintf(label, sizeof label, "%.32s %d-%d-%u %u%s", p->name,
+                 (int)p->offense, (int)p->defense, (unsigned)p->speed, (unsigned)p->cost,
+                 p->obsolete_mask & (1u << fac) ? " [OBS]" : "");
+        smac_ui_rect rect = lay->ws_proto_rows[row];
+        int selected = index == ui->ws_proto_cursor;
+        smac_ui_draw_panel(fb, vw, vh, rect, selected ? 0x263F56FFu : 0x182634FFu,
+                           selected && ui->ws_focus_zone == 0 ? 0x80BDDFFFu : 0x3A5872FFu);
+        smac_ui_draw_label(assets, fb, vw, vh, rect, label, 0);
+    }
+
+    for (unsigned row = 0; row < SMAC_UI_WS_COMP_COUNT; ++row) {
+        smac_ui_rect prev = lay->ws_comp_prev[row], next = lay->ws_comp_next[row];
+        smac_ui_rect value = {prev.x + prev.w, prev.y, next.x - prev.x - prev.w, prev.h};
+        int focused = ui->ws_focus_zone == 1 && row == ui->ws_comp_row;
+        workshop_component component = component_at(w->rules, row, values[row]);
+        snprintf(label, sizeof label, "%s: %s", components[row],
+                 component.name ? component.name : "--");
+        smac_ui_draw_button(assets, fb, vw, vh, prev, "<", focused);
+        smac_ui_draw_label(assets, fb, vw, vh, value, label, 1);
+        smac_ui_draw_button(assets, fb, vw, vh, next, ">", focused);
+    }
+    for (unsigned btn = 0; btn < SMAC_UI_WS_BTN_COUNT; ++btn)
+        smac_ui_draw_button(assets, fb, vw, vh, lay->ws_btns[btn], buttons[btn],
+                            ui->ws_focus_zone == 2 && btn == ui->ws_btn_idx);
+}

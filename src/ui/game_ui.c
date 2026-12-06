@@ -61,6 +61,15 @@ static void curtain(smac_ui_state *ui, unsigned pending, smac_seats *seats) {
     ui->pending_faction = pending;
     ui->viewer_faction = ui->bar_focus = 0;
     ui->selected_unit_id = ui->open_base_id = 0;
+    ui->base_spec_slot = 0;
+    memset(ui->socio_draft, 0, sizeof ui->socio_draft);
+    memset(ui->socio_alloc, 0, sizeof ui->socio_alloc);
+    ui->socio_focus_zone = ui->socio_cat = ui->socio_slot = 0;
+    ui->socio_alloc_row = ui->socio_btn_idx = 0;
+    ui->ws_focus_zone = ui->ws_comp_row = ui->ws_btn_idx = 0;
+    ui->ws_proto_cursor = ui->ws_proto_scroll = 0;
+    ui->ws_chassis = ui->ws_weapon = ui->ws_armor = ui->ws_reactor = 0;
+    ui->ws_abil1 = ui->ws_abil2 = 0;
     ui->cursor_from_pointer = 0;
     ui->pointer_device = -1;
     ui->status_msg[0] = '\0';
@@ -211,6 +220,8 @@ static int open_base(smac_ui_state *ui, uint32_t id) {
     ui->screen = SMAC_UI_SCREEN_BASE;
     ui->open_base_id = id;
     ui->base_focus_zone = ui->base_prod_cursor = ui->base_prod_scroll = 0;
+    ui->base_action_idx = 0;
+    ui->base_spec_slot = 0;
     ui->base_radius_slot = 1;
     return 1;
 }
@@ -340,6 +351,8 @@ int smac_ui_handle_event(smac_ui_state *ui, smac_world *w, smac_seats *seats, co
     if (!live_human(w, w->active_faction)) return 0;
     if (ui->screen == SMAC_UI_SCREEN_BASE) return smac_ui_handle_base_event(ui, w, &lay, ev);
     if (ui->screen == SMAC_UI_SCREEN_MENU) return smac_ui_handle_menu_event(ui, w, seats, &lay, ev);
+    if (ui->screen == SMAC_UI_SCREEN_SOCIO) return smac_ui_handle_socio_event(ui, w, &lay, ev);
+    if (ui->screen == SMAC_UI_SCREEN_WORKSHOP) return smac_ui_handle_workshop_event(ui, w, &lay, ev);
     switch (ev->cmd) {
     case SMAC_CMD_MENU: return bar_action(ui, w, seats, SMAC_UI_BAR_MENU);
     case SMAC_CMD_MAP_TOGGLE: ui->show_minimap = !ui->show_minimap; return 1;
