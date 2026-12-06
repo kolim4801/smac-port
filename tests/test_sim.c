@@ -592,8 +592,8 @@ static void test_l3_socio_economy_and_hurry(void)
     models[1].deltas[SMAC_SOCIO_POLICE] = 2;
     CHECK(!smac_world_set_alloc(&w, 1, 20, 50, 30));
     uint8_t *data = round_trip(&w, &copy, &len);
-    const uint8_t v2_header[] = {'S', 'M', 'A', 'C', 'S', 'I', 'M', 0, 2, 0, 0, 0};
-    CHECK(len >= sizeof(v2_header) && !memcmp(data, v2_header, sizeof(v2_header)));
+    const uint8_t v3_header[] = {'S', 'M', 'A', 'C', 'S', 'I', 'M', 0, 3, 0, 0, 0};
+    CHECK(len >= sizeof(v3_header) && !memcmp(data, v3_header, sizeof(v3_header)));
     uint8_t *resaved = NULL;
     size_t resaved_len;
     CHECK(!smac_world_save_native(&copy, &resaved, &resaved_len));
@@ -911,12 +911,568 @@ static void test_owner_real_world(void)
     smac_vfs_close(vfs);
 }
 
+static void test_l3_former_work_rates(smac_world *w, smac_terrain_order terrain[19])
+{
+    smac_sim_unit *u = &w->units[0];
+    smac_sim_tile *t = smac_world_tile_at(w, u->x, u->y);
+    smac_sim_proto *p = &w->protos[u->proto_id];
+    const uint32_t id = u->id;
+#define TURNS(slot) smac_world_terraform_turns(w, id, (slot))
+    t->items = SMAC_ITEM_UNIT;
+    t->rockiness = 2;
+    CHECK(TURNS(5) == 7 && TURNS(2) == 8 && TURNS(18) == 6);
+    t->rockiness = 0;
+    CHECK(TURNS(5) == 6 && TURNS(2) == 6);
+    p->ability_flags = 0x00000001u; /* SMAC_ABIL_SUPER_FORMER */
+    CHECK(TURNS(5) == 3);
+    t->items |= SMAC_ITEM_FUNGUS;
+    p->ability_flags = 0x00002000u; /* SMAC_ABIL_FUNGICIDE_TANKS */
+    CHECK(TURNS(10) == 3 && TURNS(5) == 6);
+    p->ability_flags = 0;
+
+    static const uint8_t early[] = {12, 14, 16, 17};
+    for (size_t k = 0; k < w->tile_count; ++k) w->tiles[k].altitude_level = 4;
+    for (size_t i = 0; i < sizeof(early); ++i) {
+        terrain[early[i]].preq_idx = 0;
+        CHECK(TURNS(early[i]) == -1);
+    }
+    smac_sim_base project = {.alive = 1, .faction_id = 1, .facilities_mask = {1}};
+    w->bases = &project;
+    w->base_count = 1;
+    CHECK(TURNS(10) == 6 && TURNS(5) == 4);
+    t->items &= ~SMAC_ITEM_FUNGUS;
+    CHECK(TURNS(2) == 4);
+    for (size_t i = 0; i < sizeof(early); ++i) {
+        CHECK(TURNS(early[i]) == 4);
+        terrain[early[i]].preq_idx = SMAC_PREQ_NONE;
+    }
+    w->bases = NULL;
+    w->base_count = 0;
+    for (size_t k = 0; k < w->tile_count; ++k) w->tiles[k].altitude_level = 3;
+
+    CHECK(!smac_world_start_terraform(w, id, 5));
+    advance(w, 1);
+    CHECK(u->terraform_turns == 10 && !(t->items & SMAC_ITEM_ROAD));
+    w->units[1] = *u;
+    w->units[1].id = 2;
+    w->units[1].order = SMAC_ORDER_NONE;
+    w->units[1].terraform_turns = 0;
+    w->unit_count = 2;
+    CHECK(!smac_world_start_terraform(w, 2, 5));
+    CHECK(w->units[1].terraform_turns == 10);
+    w->rules_fingerprint = smac_rules_fingerprint(w->rules);
+    check_round_trip(w);
+    uint8_t *data = NULL;
+    size_t len;
+    CHECK(!smac_world_save_native(w, &data, &len));
+    data[len - 8 - 27 + 7] = SMAC_ORDER_TERRAFORM_BASE + 19;
+    rewrite_native_checksum(data, len);
+    smac_world copy = {0};
+    CHECK(smac_world_load_native(data, len, w->rules, &copy) != 0);
+    free(data);
+    advance(w, 2);
+    CHECK(u->terraform_turns == 2 && w->units[1].terraform_turns == 2);
+    advance(w, 1);
+    CHECK((t->items & SMAC_ITEM_ROAD) && !u->order && !w->units[1].order);
+#undef TURNS
+}
+
+static void test_l3_terraforming_and_rates(void)
+{
+    smac_terrain_order terrain[19] = {0};
+    smac_facility project = {.name = "Weather Paradigm", .is_project = 1};
+    smac_faction faction = {.file_stem = "former", .mods = {{.kind = "TERRAFORM"}}};
+    smac_rules rules = {.terrain = terrain, .terrain_count = 19,
+                       .facilities = &project, .facility_count = 1,
+                       .factions = &faction, .faction_count = 1};
+    smac_sim_tile tiles[32] = {0};
+    smac_sim_proto former = {.active = 1, .plan = 9};
+    smac_sim_unit units[2] = {{.id = 1, .alive = 1, .faction_id = 1, .x = 4, .y = 4,
+                             .hp = 10, .max_hp = 10, .home_base_id = -1,
+                             .moves_thirds = 3, .max_moves_thirds = 3}};
+    smac_world w = {.rules = &rules, .rng = {.s = {1}}, .axis_x = 8, .axis_y = 8,
+                    .tile_count = 32,
+                    .tiles = tiles, .protos = &former, .proto_count = 1, .units = units,
+                    .unit_count = 1, .unit_cap = 2, .active_faction = 1, .next_unit_id = 3,
+                    .next_base_id = 1, .factions = {[1] = {.active = 1, .alloc_econ = 50,
+                                                           .alloc_labs = 50,
+                                                           .file_stem = "former"}}};
+    for (size_t i = 0; i < 32; ++i) tiles[i].altitude_level = 3;
+    for (size_t i = 0; i < 19; ++i)
+        terrain[i] = (smac_terrain_order){.preq_idx = SMAC_PREQ_NONE,
+                                        .sea_preq_idx = SMAC_PREQ_NONE, .turns = 6};
+    smac_sim_tile *t = smac_world_tile_at(&w, 4, 4);
+    smac_sim_tile *east = smac_world_tile_at(&w, 6, 4);
+    t->items = SMAC_ITEM_UNIT;
+    t->owner = -1;
+#define DENY(slot) do { \
+    CHECK(!smac_world_can_terraform(&w, 1, (slot))); \
+    CHECK(smac_world_start_terraform(&w, 1, (slot)) != 0); \
+} while (0)
+#define START(slot) do { \
+    int32_t cost = smac_world_terraform_cost(&w, 1, (slot)); \
+    int32_t credits = w.factions[1].energy_credits; \
+    CHECK(cost >= 0); \
+    CHECK(smac_world_can_terraform(&w, 1, (slot))); \
+    CHECK(!smac_world_start_terraform(&w, 1, (slot))); \
+    CHECK(w.factions[1].energy_credits == credits - cost); \
+} while (0)
+#define FINISH(slot) do { \
+    START(slot); \
+    advance(&w, 6); \
+    CHECK(!units[0].order && !units[0].terraform_turns); \
+} while (0)
+    units[0].hp = 5;
+    START(5);
+    for (unsigned turn = 0; turn < 5; ++turn) {
+        advance(&w, 1);
+        CHECK(units[0].terraform_turns > 0 && units[0].hp == 5);
+    }
+    advance(&w, 1);
+    CHECK((t->items & SMAC_ITEM_ROAD) && !units[0].order && units[0].hp == 5);
+    advance(&w, 1);
+    CHECK(units[0].hp == 6);
+    units[0].hp = units[0].max_hp;
+    t->items &= ~SMAC_ITEM_ROAD;
+
+    DENY(19); DENY(255); DENY(1); DENY(6); DENY(10); DENY(17); DENY(18);
+    t->rockiness = 2;
+    DENY(0);
+    FINISH(18); CHECK(t->rockiness == 1 && smac_world_can_terraform(&w, 1, 0));
+    FINISH(18); CHECK(t->rockiness == 0);
+    static const struct { uint8_t slot; uint32_t item; } orders[] = {
+        {0, SMAC_ITEM_FARM}, {1, SMAC_ITEM_ENRICHER}, {2, SMAC_ITEM_MINE},
+        {3, SMAC_ITEM_SOLAR}, {4, SMAC_ITEM_FOREST}, {5, SMAC_ITEM_ROAD},
+        {6, SMAC_ITEM_MAGTUBE}, {7, SMAC_ITEM_BUNKER}, {8, SMAC_ITEM_AIRBASE},
+        {9, SMAC_ITEM_SENSOR}, {11, SMAC_ITEM_FUNGUS}, {13, SMAC_ITEM_MIRROR},
+        {15, SMAC_ITEM_RIVER | SMAC_ITEM_RIVER_SRC},
+    };
+    for (size_t i = 0; i < sizeof(orders) / sizeof(*orders); ++i) {
+        FINISH(orders[i].slot);
+        CHECK((t->items & orders[i].item) == orders[i].item);
+        DENY(orders[i].slot);
+        if (orders[i].slot == 3) CHECK(!(t->items & SMAC_ITEM_MINE));
+        if (orders[i].slot == 9) {
+            CHECK(t->owner == 1);
+            w.unit_count = 0;
+            CHECK(smac_world_tile_in_sight(&w, 6, 4, 1));
+            w.unit_count = 1;
+        }
+        if (orders[i].slot == 11) {
+            FINISH(10);
+            CHECK(!(t->items & SMAC_ITEM_FUNGUS));
+        }
+    }
+    FINISH(2); CHECK((t->items & SMAC_ITEM_MINE) && !(t->items & SMAC_ITEM_MIRROR));
+    FINISH(3); CHECK(!(t->items & SMAC_ITEM_MINE));
+    FINISH(2); CHECK(!(t->items & (SMAC_ITEM_SOLAR | SMAC_ITEM_MIRROR)));
+    FINISH(13); CHECK(!(t->items & (SMAC_ITEM_MINE | SMAC_ITEM_SOLAR)));
+    FINISH(3); CHECK(!(t->items & SMAC_ITEM_MIRROR));
+    FINISH(13); CHECK(!(t->items & (SMAC_ITEM_MINE | SMAC_ITEM_SOLAR)));
+    east->items = SMAC_ITEM_ROAD | SMAC_ITEM_MAGTUBE;
+    CHECK(!smac_world_move_unit(&w, 1, SMAC_DIR_E, NULL) && units[0].x == 6);
+    CHECK(units[0].moves_thirds == 3);
+    CHECK(!smac_world_move_unit(&w, 1, SMAC_DIR_W, NULL) && units[0].x == 4);
+
+    t->items = SMAC_ITEM_UNIT | SMAC_ITEM_FOREST | SMAC_ITEM_FARM;
+    t->rainfall_raw = 0x40;
+    FINISH(12);
+    CHECK(!(t->items & SMAC_ITEM_FOREST) && (t->items & SMAC_ITEM_CONDENSER));
+    CHECK(t->rainfall_raw == 0x80);
+    for (smac_dir dir = SMAC_DIR_N; dir < SMAC_DIR_COUNT; ++dir) {
+        int32_t x, y;
+        CHECK(!smac_world_step(&w, 4, 4, dir, &x, &y));
+        CHECK(smac_world_tile_at(&w, x, y)->rainfall_raw == 0x40);
+    }
+    smac_tile_yield yield;
+    CHECK(!smac_world_tile_yield(&w, 4, 4, 1, &yield) && yield.nutrients == 4);
+
+    east->items = SMAC_ITEM_BOREHOLE;
+    DENY(14);
+    east->items = 0;
+    t->altitude_level = 4;
+    DENY(14);
+    w.factions[1].energy_credits = 0;
+    CHECK(smac_world_terraform_cost(&w, 1, 16) > 0);
+    CHECK(!smac_world_can_terraform(&w, 1, 16));
+    REJECT(w, smac_world_start_terraform(&w, 1, 16));
+    int32_t lower_cost = smac_world_terraform_cost(&w, 1, 17);
+    CHECK(lower_cost > 0);
+    CHECK(!smac_world_can_terraform(&w, 1, 17));
+    REJECT(w, smac_world_start_terraform(&w, 1, 17));
+    w.factions[1].energy_credits = lower_cost;
+    FINISH(17); CHECK(t->altitude_level == 3);
+    FINISH(14); CHECK(t->items & SMAC_ITEM_BOREHOLE);
+    int32_t base_cost = smac_world_terraform_cost(&w, 1, 16);
+    CHECK(base_cost > 0);
+    faction.mod_count = 1;
+    int32_t discounted_cost = smac_world_terraform_cost(&w, 1, 16);
+    CHECK(discounted_cost == (base_cost + 1) / 2);
+    w.factions[1].energy_credits = discounted_cost;
+    units[1] = units[0];
+    units[1].id = 2;
+    w.unit_count = 2;
+    START(16);
+    CHECK(smac_world_terraform_cost(&w, 2, 16) == 0);
+    CHECK(smac_world_can_terraform(&w, 2, 16));
+    CHECK(!smac_world_start_terraform(&w, 2, 16));
+    CHECK(w.factions[1].energy_credits == 0);
+    advance(&w, 6);
+    CHECK(t->altitude_level == 4 && !units[0].order && !units[1].order);
+    w.unit_count = 1;
+    faction.mod_count = 0;
+
+    former.triad = 1;
+    t->items = SMAC_ITEM_UNIT;
+    t->altitude_level = east->altitude_level = 2;
+    FINISH(0); CHECK(t->items & SMAC_ITEM_FARM);
+    units[1] = units[0];
+    units[1].id = 2;
+    units[1].order = SMAC_ORDER_HOLD;
+    w.unit_count = 2;
+    w.factions[1].energy_credits = smac_world_terraform_cost(&w, 1, 16);
+    CHECK(w.factions[1].energy_credits > 0);
+    FINISH(16);
+    CHECK(t->altitude_level == 3 && !(t->items & SMAC_ITEM_UNIT));
+    CHECK(units[0].x == 6 && units[0].y == 4 && (east->items & SMAC_ITEM_UNIT));
+    CHECK(units[1].x == 6 && units[1].y == 4 && units[1].order == SMAC_ORDER_NONE);
+    w.unit_count = 1;
+    w.factions[1].energy_credits = smac_world_terraform_cost(&w, 1, 17);
+    CHECK(w.factions[1].energy_credits > 0);
+    FINISH(17); CHECK(east->altitude_level == 1);
+
+    former.triad = 0;
+    east->altitude_level = 3;
+    test_l3_former_work_rates(&w, terrain);
+#undef FINISH
+#undef START
+#undef DENY
+}
+
+static void test_imported_sensor_visibility(void)
+{
+    smac_map_tile sav_tiles[72] = {0};
+    smac_sav sav = {
+        .map = {.axis_x = 12, .axis_y = 12, .tiles = sav_tiles, .tile_count = COUNT(sav_tiles)},
+        .factions = {{.active = 1}},
+        .human_players_mask = 0x02
+    };
+    for (size_t i = 0; i < COUNT(sav_tiles); ++i) {
+        sav_tiles[i].raw[0] = 3u << 5;
+        sav_tiles[i].raw[7] = (uint8_t)(int8_t)-1;
+    }
+    size_t owned, unowned;
+    CHECK(!smac_map_tile_index(&sav.map, 4, 4, &owned));
+    CHECK(!smac_map_tile_index(&sav.map, 10, 10, &unowned));
+    sav_tiles[owned].raw[7] = 1;
+    sav_tiles[owned].raw[10] = (uint8_t)(SMAC_ITEM_SENSOR >> 16);
+    sav_tiles[unowned].raw[10] = (uint8_t)(SMAC_ITEM_SENSOR >> 16);
+
+    smac_world svw = {0};
+    CHECK(!smac_world_init_from_sav(&svw, &rules, &sav, seed, 0x02));
+    CHECK(smac_world_tile_in_sight(&svw, 4, 4, 1));
+    CHECK(smac_world_tile_visible(&svw, 4, 4, 1));
+    CHECK(smac_world_tile_in_sight(&svw, 4, 0, 1));
+    CHECK(smac_world_tile_visible(&svw, 4, 0, 1));
+    CHECK(!smac_world_tile_in_sight(&svw, 10, 10, 1));
+    CHECK(!smac_world_tile_visible(&svw, 10, 10, 1));
+    smac_world_free(&svw);
+}
+
+static void test_captured_sensor_visibility(void)
+{
+    smac_sim_tile tiles[72] = {0};
+    smac_sim_proto proto = {.active = 1, .offense = 1, .preq_tech = SMAC_PREQ_NONE};
+    smac_sim_unit unit = {.id = 1, .alive = 1, .faction_id = 1, .x = 2, .y = 6,
+                          .hp = 10, .max_hp = 10, .moves_thirds = 3, .max_moves_thirds = 3,
+                          .home_base_id = -1};
+    smac_sim_base base = {.id = 1, .alive = 1, .faction_id = 2, .x = 4, .y = 6,
+                          .pop_size = 1, .worked_mask = 1};
+    smac_world w = {.rules = &rules, .axis_x = 12, .axis_y = 12,
+                    .tile_count = COUNT(tiles), .tiles = tiles,
+                    .protos = &proto, .proto_count = 1, .units = &unit, .unit_count = 1,
+                    .bases = &base, .base_count = 1, .active_faction = 1,
+                    .factions = {[1] = {.active = 1}, [2] = {.active = 1}}};
+    for (size_t i = 0; i < COUNT(tiles); ++i) {
+        tiles[i].altitude_level = 3;
+        tiles[i].owner = -1;
+    }
+    smac_sim_tile *center = smac_world_tile_at(&w, 4, 6);
+    center->owner = 2;
+    center->items = SMAC_ITEM_BASE;
+    /* The (1, -3) base-radius offset puts the sensor within reach of (4, 0). */
+    smac_sim_tile *sensor = smac_world_tile_at(&w, 5, 3);
+    sensor->owner = 2;
+    sensor->items = SMAC_ITEM_SENSOR | SMAC_ITEM_BASE_RADIUS;
+    CHECK(!smac_world_tile_visible(&w, 4, 0, 1));
+    CHECK(!smac_world_tile_in_sight(&w, 4, 0, 1));
+
+    smac_combat_result result;
+    CHECK(!smac_world_move_unit(&w, 1, SMAC_DIR_E, &result));
+    CHECK(result.base_captured && smac_world_tile_at_const(&w, 5, 3)->owner == 1);
+    CHECK(smac_world_tile_visible(&w, 4, 0, 1));
+    CHECK(smac_world_tile_in_sight(&w, 4, 0, 1));
+}
+
+static void test_l3_orders_pods_ecology_and_v3(void)
+{
+    test_imported_sensor_visibility();
+    test_captured_sensor_visibility();
+
+    enum { ROAD_SLOT = 5, HEADER_BYTES = 105, TILE_BYTES = 13, TILE_ITEMS = 9,
+           UNIT_BYTES = 27, UNIT_ORDER = 7, UNIT_STATE_FLAGS = 26, CHECKSUM_BYTES = 8 };
+    smac_terrain_order terrain[ROAD_SLOT + 1] = {
+        [ROAD_SLOT] = {.preq_idx = SMAC_PREQ_NONE, .turns = 6}
+    };
+    smac_resource_info resources[9] = {
+        [1] = {.nutrients = 2, .minerals = 1, .energy = 1},
+        [8] = {.minerals = 240, .energy = 6}
+    };
+    smac_rules rules = {.terrain = terrain, .terrain_count = ROAD_SLOT + 1,
+                       .resources = resources, .resource_count = 9};
+    smac_sim_proto protos[] = {
+        {.active = 1, .plan = 9, .speed = 1, .offense = 1, .defense = 4,
+         .cost = 100, .preq_tech = SMAC_PREQ_NONE},
+        {.active = 1, .speed = 1, .is_psi_weapon = 1, .name = "Mind Worms"}
+    };
+    smac_sim_tile tiles[32] = {0};
+    const smac_sim_unit attacker = {.id = 1, .alive = 1, .faction_id = 1,
+                                    .x = 4, .y = 4, .hp = 10, .max_hp = 10,
+                                    .moves_thirds = 3, .max_moves_thirds = 3,
+                                    .home_base_id = -1};
+    smac_sim_unit defender = attacker;
+    defender.id = 2;
+    defender.faction_id = 2;
+    defender.x = 6;
+    smac_sim_unit units[3];
+    smac_world w = {.rules = &rules, .rng = {.s = {1}}, .axis_x = 8, .axis_y = 8,
+                    .tile_count = 32, .tiles = tiles, .protos = protos, .proto_count = 2,
+                    .units = units, .unit_count = 2, .unit_cap = 3, .active_faction = 1,
+                    .next_unit_id = 3, .next_base_id = 1,
+                    .factions = {[1] = {.active = 1, .alloc_econ = 50, .alloc_labs = 50},
+                                 [2] = {.active = 1, .alloc_econ = 50, .alloc_labs = 50}}};
+    for (size_t i = 0; i < w.tile_count; ++i) tiles[i].altitude_level = 3;
+    smac_sim_tile *center = smac_world_tile_at(&w, 4, 4);
+    smac_sim_tile *east = smac_world_tile_at(&w, 6, 4);
+    east->owner = 2;
+
+    const uint32_t defenses[] = {0, SMAC_ITEM_BUNKER, SMAC_ITEM_SENSOR};
+    uint32_t strengths[3];
+    smac_combat_result combat_out = {0};
+    for (size_t i = 0; i < sizeof(defenses) / sizeof(*defenses); ++i) {
+        units[0] = attacker;
+        units[1] = defender;
+        center->items = SMAC_ITEM_UNIT;
+        east->items = SMAC_ITEM_UNIT | defenses[i];
+        w.rng = (smac_rng){.s = {1}};
+        CHECK(smac_world_tile_in_sight(&w, 6, 0, 2) == (defenses[i] == SMAC_ITEM_SENSOR));
+        CHECK(!smac_world_move_unit(&w, 1, SMAC_DIR_E, &combat_out));
+        CHECK(combat_out.happened);
+        strengths[i] = combat_out.defender_strength;
+    }
+    CHECK(strengths[0] > 0);
+    CHECK(strengths[1] * 2u == strengths[0] * 3u);
+    CHECK(strengths[2] * 4u == strengths[0] * 5u);
+
+    units[0] = attacker;
+    units[1] = defender;
+    units[1].x = 0;
+    smac_sim_tile *far = smac_world_tile_at(&w, 0, 4);
+    far->items = SMAC_ITEM_UNIT;
+    east->items = 0;
+    CHECK(!smac_world_tile_in_sight(&w, 4, 0, 1));
+    protos[0].ability_flags = SMAC_ABIL_DEEP_RADAR;
+    CHECK(smac_world_tile_in_sight(&w, 4, 0, 1));
+    CHECK(!smac_world_set_unit_order(&w, 1, SMAC_ORDER_HOLD));
+    const uint32_t healing_sites[] = {0, SMAC_ITEM_AIRBASE, SMAC_ITEM_MONOLITH};
+    for (size_t i = 0; i < sizeof(healing_sites) / sizeof(*healing_sites); ++i) {
+        center->items = SMAC_ITEM_UNIT | healing_sites[i];
+        units[0].hp = 5;
+        CHECK(!smac_world_end_turn(&w));
+        CHECK(units[0].hp == (i == 0 ? 6 : 7));
+        CHECK(!smac_world_end_turn(&w));
+        CHECK(units[0].order == SMAC_ORDER_HOLD);
+    }
+
+    CHECK(!smac_world_set_unit_order(&w, 1, SMAC_ORDER_SENTRY));
+    CHECK(!smac_world_end_turn(&w));
+    CHECK(units[0].order == SMAC_ORDER_SENTRY);
+    CHECK(!smac_world_move_unit(&w, 2, SMAC_DIR_W, NULL));
+    CHECK(units[0].order == SMAC_ORDER_NONE && units[0].terraform_turns == 0);
+    CHECK(!smac_world_end_turn(&w));
+    CHECK(!smac_world_set_unit_order(&w, 1, SMAC_ORDER_SENTRY));
+    advance(&w, 2);
+    CHECK(units[0].order == SMAC_ORDER_NONE && units[0].terraform_turns == 0);
+
+    w.unit_count = 1;
+    w.factions[2].active = 0;
+    east->items = 0;
+    smac_sim_tile *monolith = smac_world_tile_at(&w, 4, 2);
+    monolith->items = SMAC_ITEM_MONOLITH;
+    units[0].hp = 5;
+    CHECK(units[0].morale == 0);
+    CHECK(!smac_world_move_unit(&w, 1, SMAC_DIR_N, NULL));
+    CHECK(units[0].x == 4 && units[0].y == 2);
+    CHECK(units[0].hp == units[0].max_hp && units[0].morale == 1);
+    CHECK((units[0].state_flags & SMAC_UNIT_FLAG_MONOLITH) != 0);
+
+    CHECK(east->items == 0);
+    CHECK(!(center->items & (SMAC_ITEM_BASE | SMAC_ITEM_SUPPLY_POD)));
+    advance(&w, 1);
+    CHECK(!smac_world_move_unit(&w, 1, SMAC_DIR_S, NULL));
+    CHECK(units[0].x == 4 && units[0].y == 4);
+    advance(&w, 1);
+    units[0].hp = 5;
+    CHECK(!smac_world_move_unit(&w, 1, SMAC_DIR_N, NULL));
+    CHECK(units[0].hp == units[0].max_hp && units[0].morale == 1);
+    CHECK((units[0].state_flags & SMAC_UNIT_FLAG_MONOLITH) != 0);
+
+    advance(&w, 1);
+    CHECK(!smac_world_move_unit(&w, 1, SMAC_DIR_S, NULL));
+    advance(&w, 1);
+    units[0].state_flags &= (uint8_t)~SMAC_UNIT_FLAG_MONOLITH;
+    units[0].morale = 5;
+    CHECK(!smac_world_move_unit(&w, 1, SMAC_DIR_N, NULL));
+    CHECK(units[0].morale == 6);
+    CHECK((units[0].state_flags & SMAC_UNIT_FLAG_MONOLITH) != 0);
+
+    advance(&w, 1);
+    CHECK(!smac_world_move_unit(&w, 1, SMAC_DIR_S, NULL));
+    advance(&w, 1);
+    units[0].state_flags &= (uint8_t)~SMAC_UNIT_FLAG_MONOLITH;
+    units[0].hp = 5;
+    CHECK(!smac_world_move_unit(&w, 1, SMAC_DIR_N, NULL));
+    CHECK(units[0].hp == units[0].max_hp && units[0].morale == 6);
+    CHECK((units[0].state_flags & SMAC_UNIT_FLAG_MONOLITH) == 0);
+
+    CHECK(units[0].x == 4 && units[0].y == 2);
+    units[0].morale = 1;
+    units[0].state_flags |= SMAC_UNIT_FLAG_MONOLITH;
+    advance(&w, 1);
+
+    smac_sim_tile *pod = smac_world_tile_at(&w, 6, 2);
+    pod->items = SMAC_ITEM_SUPPLY_POD;
+    smac_world_tile_at(&w, 0, 2)->items = SMAC_ITEM_SUPPLY_POD;
+    w.rng = (smac_rng){.s = {1}};
+    CHECK(!smac_world_move_unit(&w, 1, SMAC_DIR_E, &combat_out));
+    CHECK(!(pod->items & SMAC_ITEM_SUPPLY_POD) && combat_out.pod_outcome != SMAC_POD_NONE);
+    w.rules_fingerprint = smac_rules_fingerprint(&rules);
+    uint8_t *data = NULL;
+    size_t len;
+    smac_world copy = {0};
+    CHECK(!smac_world_save_native(&w, &data, &len));
+    CHECK(!smac_world_load_native(data, len, &rules, &copy));
+    CHECK((copy.units[0].state_flags & SMAC_UNIT_FLAG_MONOLITH) != 0);
+    free(data);
+    CHECK(smac_world_hash(&w) == smac_world_hash(&copy));
+    advance(&w, 1);
+    advance(&copy, 1);
+    smac_combat_result replay_out = {0};
+    CHECK(!smac_world_move_unit(&w, 1, SMAC_DIR_E, &combat_out));
+    CHECK(!smac_world_move_unit(&copy, 1, SMAC_DIR_E, &replay_out));
+    CHECK(combat_out.pod_outcome != SMAC_POD_NONE &&
+          replay_out.pod_outcome == combat_out.pod_outcome);
+    CHECK(smac_world_hash(&w) == smac_world_hash(&copy));
+
+    advance(&w, 1);
+    CHECK(!smac_world_start_terraform(&w, 1, ROAD_SLOT));
+    CHECK(!smac_world_save_native(&w, &data, &len));
+    /* With no base records, the unit records end immediately before the checksum. */
+    const size_t order = len - CHECKSUM_BYTES - w.unit_count * UNIT_BYTES + UNIT_ORDER;
+    CHECK(data[order] == SMAC_ORDER_TERRAFORM_BASE + ROAD_SLOT && data[order + 1] > 0);
+    CHECK(!smac_world_load_native(data, len, &rules, &copy));
+#ifndef REJECT
+#define REJECT(world, load) do { \
+    uint64_t before = smac_world_hash(&(world)); \
+    CHECK((load) != 0); \
+    CHECK(smac_world_hash(&(world)) == before); \
+} while (0)
+#define UNDEF_L3_REJECT
+#endif
+    data[order] = 3;
+    rewrite_native_checksum(data, len);
+    REJECT(copy, smac_world_load_native(data, len, &rules, &copy));
+    data[order] = SMAC_ORDER_NONE;
+    rewrite_native_checksum(data, len);
+    REJECT(copy, smac_world_load_native(data, len, &rules, &copy));
+    data[order] = SMAC_ORDER_TERRAFORM_BASE + ROAD_SLOT;
+    const size_t flags = len - CHECKSUM_BYTES - w.unit_count * UNIT_BYTES + UNIT_STATE_FLAGS;
+    const uint8_t saved_flags = data[flags];
+    data[flags] = 0x04u;
+    rewrite_native_checksum(data, len);
+    REJECT(copy, smac_world_load_native(data, len, &rules, &copy));
+    data[flags] = saved_flags;
+    uint8_t saved_morale = data[order - 1];
+    data[order - 1] = 7;
+    rewrite_native_checksum(data, len);
+    REJECT(copy, smac_world_load_native(data, len, &rules, &copy));
+    data[order - 1] = saved_morale;
+    size_t tile_idx;
+    CHECK(!smac_world_tile_index(&w, units[0].x, units[0].y, &tile_idx));
+    data[HEADER_BYTES + tile_idx * TILE_BYTES + TILE_ITEMS + 1] |= SMAC_ITEM_ROAD >> 8;
+    rewrite_native_checksum(data, len);
+    REJECT(copy, smac_world_load_native(data, len, &rules, &copy));
+#ifdef UNDEF_L3_REJECT
+#undef UNDEF_L3_REJECT
+#undef REJECT
+#endif
+    free(data);
+    smac_world_free(&copy);
+    CHECK(!smac_world_set_unit_order(&w, 1, SMAC_ORDER_NONE));
+
+    const smac_sim_unit saved_unit = units[0];
+    const uint32_t center_items = center->items, east_items = east->items;
+    place(&w, 0, 4, 4);
+    center->items = SMAC_ITEM_UNIT | SMAC_ITEM_MAGTUBE;
+    east->items = SMAC_ITEM_MAGTUBE;
+    units[0].hp = 5;
+    units[0].moves_thirds = units[0].max_moves_thirds;
+    CHECK(!smac_world_move_unit(&w, 1, SMAC_DIR_E, NULL));
+    CHECK(units[0].x == 6 && units[0].y == 4);
+    CHECK(units[0].moves_thirds == units[0].max_moves_thirds &&
+          (units[0].state_flags & SMAC_UNIT_FLAG_MOVED) != 0);
+    CHECK(!smac_world_save_native(&w, &data, &len));
+    CHECK(!smac_world_load_native(data, len, &rules, &copy));
+    free(data);
+    CHECK(smac_world_hash(&w) == smac_world_hash(&copy));
+    CHECK(copy.units[0].state_flags & SMAC_UNIT_FLAG_MOVED);
+    smac_world_free(&copy);
+    advance(&w, 1);
+    CHECK(units[0].hp == 5 && !(units[0].state_flags & SMAC_UNIT_FLAG_MOVED));
+    advance(&w, 1);
+    CHECK(units[0].hp == 6);
+    place(&w, 0, saved_unit.x, saved_unit.y);
+    units[0] = saved_unit;
+    center->items = center_items;
+    east->items = east_items;
+
+    /* Leave exactly one eligible bloom tile, worked by the active base. */
+    smac_sim_base base = {.id = 1, .alive = 1, .faction_id = 1, .pop_size = 1,
+                          .worked_mask = 1};
+    w.bases = &base;
+    w.base_count = w.base_cap = 1;
+    w.next_base_id = 2;
+    for (size_t i = 0; i < w.tile_count; ++i) tiles[i].items |= SMAC_ITEM_MONOLITH;
+    smac_world_tile_at(&w, 0, 0)->items = SMAC_ITEM_BASE;
+    smac_sim_tile *worked = smac_world_tile_at(&w, 2, 0);
+    worked->items = SMAC_ITEM_BOREHOLE;
+    CHECK(!smac_world_toggle_worked(&w, 1, SMAC_DIR_E + 1));
+    CHECK(base.eco_damage >= 200 && base.minerals_net == 241 && base.energy_net == 7);
+    CHECK(!smac_world_end_turn(&w));
+    CHECK((worked->items & SMAC_ITEM_FUNGUS) && !(worked->items & SMAC_ITEM_BOREHOLE));
+    CHECK(base.minerals_net == 1 && base.energy_net == 1 && base.eco_damage == 0);
+    CHECK(w.unit_count == 2 && units[1].alive && units[1].faction_id == 0);
+    CHECK(units[1].proto_id == 1 && units[1].x == 2 && units[1].y == 0);
+}
+
 int main(void)
 {
     test_hotseat_and_topology();
     test_found_move_zoc_combat_and_growth();
     test_faction_calibration();
     test_l3_socio_economy_and_hurry();
+    test_l3_terraforming_and_rates();
+    test_l3_orders_pods_ecology_and_v3();
     test_native_save_reload_and_corruption();
     test_owner_real_world();
     return EXIT_SUCCESS;

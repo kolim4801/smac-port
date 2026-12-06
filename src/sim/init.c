@@ -290,6 +290,7 @@ int smac_world_init_from_map(smac_world *w, const smac_rules *r, const smac_map 
         if (spawn_start(&tmp, f)) goto fail;
     }
     if ((mask & ~active_mask) != 0) goto fail;
+    smac_sim_reveal_owned_sensors(&tmp);
     tmp.active_faction = 1;
     smac_sim_sync_active_seat(&tmp);
     smac_world_free(w);
@@ -479,8 +480,11 @@ int smac_world_init_from_sav(smac_world *w, const smac_rules *r, const smac_sav 
     }
     for (size_t i = 0; i < tmp.unit_count; ++i) {
         if (!tmp.units[i].alive || tmp.units[i].faction_id == 0) continue;
-        smac_sim_reveal_around(&tmp, tmp.units[i].x, tmp.units[i].y, 1, tmp.units[i].faction_id);
+        smac_sim_reveal_around(&tmp, tmp.units[i].x, tmp.units[i].y,
+                               smac_sim_unit_sight_radius(&tmp, &tmp.units[i]),
+                               tmp.units[i].faction_id);
     }
+    smac_sim_reveal_owned_sensors(&tmp);
     for (size_t i = 0; i < tmp.base_count; ++i) tmp.bases[i].worked_mask = 1u;
     for (size_t i = 0; i < tmp.base_count; ++i) {
         smac_sim_auto_assign_workers(&tmp, i);

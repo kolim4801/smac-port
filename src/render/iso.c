@@ -192,6 +192,30 @@ static void improvement_pixel(const canvas *c, const point m[4], int x, int y, u
         !point_in_mesh(m, x, py - c->sy)) return;
     c->fb[(size_t)py * c->vw + (size_t)px] = color;
 }
+static void draw_magtube(const canvas *c, const point m[4], const smac_world *w,
+                         int32_t x, int32_t y, uint8_t viewer_faction, int light) {
+    uint32_t rail = shade_rgb(0xB9F6FFFFu, light, 100);
+    int connected = 0;
+    for (int dir = SMAC_DIR_N; dir < SMAC_DIR_COUNT; ++dir) {
+        int32_t nx, ny;
+        if (smac_world_step(w, x, y, (smac_dir)dir, &nx, &ny)) continue;
+        const smac_sim_tile *neighbor = smac_world_tile_at_const(w, nx, ny);
+        if (!neighbor || !(neighbor->items & SMAC_ITEM_MAGTUBE) ||
+            (viewer_faction && (!smac_world_tile_visible(w, nx, ny, viewer_faction) ||
+                                !smac_world_tile_in_sight(w, nx, ny, viewer_faction)))) continue;
+        connected = 1;
+        /* Cardinal links meet at a corner, diagonal links at an edge midpoint. */
+        int a = dir / 2, b = (a + (dir % 2)) % 4;
+        int end_x = (m[a].x + m[b].x) / 2;
+        int end_y = (m[a].y + m[b].y) / 2 + (int)(c->sy - c->cy);
+        int length = (int)max(abs(end_x), abs(end_y));
+        for (int i = 1; i <= length; ++i)
+            improvement_pixel(c, m, end_x * i / length, end_y * i / length, rail);
+    }
+    int half_width = connected ? 0 : 1;
+    for (int dx = -half_width; dx <= half_width; ++dx)
+        improvement_pixel(c, m, dx, 0, rail);
+}
 static const struct {
     uint32_t flag;
     enum smac_iso_ter_sprite land, sea;
@@ -204,6 +228,9 @@ static const struct {
     {SMAC_ITEM_SOLAR, SMAC_TER_SOLAR_LAND, SMAC_TER_SOLAR_SEA, {{0xFFD269FFu, 4, -1, 2, 1}}},
     {SMAC_ITEM_MIRROR, SMAC_TER_MIRROR, SMAC_TER_MIRROR, {{0xFFD269FFu, 4, -1, 2, 1}}},
     {SMAC_ITEM_BOREHOLE, SMAC_TER_BOREHOLE, SMAC_TER_BOREHOLE, {{0xEF8039FFu, 1, 1, 3, 2}, {0x43251FFFu, 1, 1, 1, 1}}},
+    {SMAC_ITEM_BUNKER, SMAC_TER_COUNT, SMAC_TER_COUNT, {{0x555F67FFu, -6, 3, 2, 1}, {0xC0C8CBFFu, -6, 2, 1, 1}}},
+    {SMAC_ITEM_AIRBASE, SMAC_TER_COUNT, SMAC_TER_COUNT, {{0x555A65FFu, 6, 3, 3, 1}, {0xFFE5A1FFu, 6, 3, 1, 1}}},
+    {SMAC_ITEM_SENSOR, SMAC_TER_COUNT, SMAC_TER_COUNT, {{0x34645EFFu, 0, -4, 1, 2}, {0x80FFC7FFu, 0, -6, 2, 1}}},
     {SMAC_ITEM_FOREST, SMAC_TER_COUNT, SMAC_TER_COUNT, {{0x24492FFFu, -4, 1, 2, 2}, {0x305F38FFu, -2, 0, 2, 2}}},
     {SMAC_ITEM_MONOLITH, SMAC_TER_MONOLITH, SMAC_TER_MONOLITH, {{0x94F4FFFFu, 0, -2, 2, 3}}},
     {SMAC_ITEM_SUPPLY_POD, SMAC_TER_POD_LAND, SMAC_TER_POD_SEA, {{0xDAE0E7FFu, -3, 1, 1, 1}}},
@@ -480,6 +507,8 @@ int smac_iso_render_world(const smac_world *w, smac_iso_assets *assets, const sm
                 draw_tri(&c, p[0], p[1], p[3], s, fill, edges[0], edges[1], light, tx, ty);
                 draw_tri(&c, p[2], p[3], p[1], s, fill, edges[2], edges[3], light, tx, ty);
                 draw_improvements(&c, p, assets, t, vis_items, light);
+                if (vis_items & SMAC_ITEM_MAGTUBE)
+                    draw_magtube(&c, p, w, tx, ty, viewer_faction, light);
             }
     free(tile_unit);
     free(tile_base);

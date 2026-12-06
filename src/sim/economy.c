@@ -508,6 +508,16 @@ void smac_sim_recalc_base(smac_world *w, size_t base_idx)
     b->eco_damage = raw_eco > 0 ? clamp_i32(raw_eco) : 0;
 }
 
+void smac_sim_recalc_bases_near_tile(smac_world *w, int32_t x, int32_t y)
+{
+    if (!w) return;
+    for (size_t i = 0; i < w->base_count; ++i) {
+        const smac_sim_base *b = &w->bases[i];
+        if (b->alive && smac_sim_distance(w, b->x, b->y, x, y) <= 4)
+            smac_sim_recalc_base(w, i);
+    }
+}
+
 static void mix_text(struct smac_replay *h, const char *s, size_t capacity)
 {
     size_t n = 0;
@@ -560,6 +570,7 @@ uint64_t smac_world_hash(const smac_world *w)
     for (size_t i = 0; i < w->unit_count; ++i) {
         const smac_sim_unit *u = &w->units[i];
         MIX(u->id); MIX(u->alive); MIX(u->faction_id); MIX(u->morale); MIX(u->order);
+        MIX(u->state_flags); MIX(u->terraform_turns);
         MIX(u->proto_id); MIX(u->x); MIX(u->y); MIX(u->hp); MIX(u->max_hp);
         MIX(u->moves_thirds); MIX(u->max_moves_thirds); MIX(u->home_base_id);
     }

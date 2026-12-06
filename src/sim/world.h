@@ -20,7 +20,7 @@ enum {
     SMAC_SIM_BASE_RADIUS_TILES = 21,
     SMAC_SIM_NAME_BYTES = 32,
     SMAC_SIM_NATIVE_MAGIC_LEN = 8,
-    SMAC_SIM_NATIVE_VERSION = 2,
+    SMAC_SIM_NATIVE_VERSION = 3,
     SMAC_SIM_MAX_NATIVE_BYTES = 16 * 1024 * 1024
 };
 
@@ -32,10 +32,15 @@ enum {
 #define SMAC_ITEM_FUNGUS      0x00000020u
 #define SMAC_ITEM_SOLAR       0x00000040u
 #define SMAC_ITEM_RIVER       0x00000080u
+#define SMAC_ITEM_RIVER_SRC   0x00000100u
 #define SMAC_ITEM_MONOLITH    0x00000800u
 #define SMAC_ITEM_BASE_RADIUS 0x00001000u
+#define SMAC_ITEM_BUNKER      0x00002000u
+#define SMAC_ITEM_AIRBASE     0x00004000u
 #define SMAC_ITEM_ROAD        0x00008000u
 #define SMAC_ITEM_FOREST      0x00020000u
+#define SMAC_ITEM_SENSOR      0x00040000u
+#define SMAC_ITEM_MAGTUBE     0x00080000u
 #define SMAC_ITEM_SUPPLY_POD  0x00100000u
 #define SMAC_ITEM_BOREHOLE    0x00200000u
 #define SMAC_ITEM_MIRROR      0x00400000u
@@ -48,6 +53,8 @@ enum {
 #define SMAC_BASE_FLAG_RIOT       0x01u
 #define SMAC_BASE_FLAG_GOLDEN_AGE 0x02u
 #define SMAC_BASE_FLAG_HURRIED    0x04u
+#define SMAC_UNIT_FLAG_MOVED      0x01u
+#define SMAC_UNIT_FLAG_MONOLITH   0x02u
 
 typedef enum smac_dir {
     SMAC_DIR_N = 0,
@@ -60,6 +67,23 @@ typedef enum smac_dir {
     SMAC_DIR_NW,
     SMAC_DIR_COUNT
 } smac_dir;
+
+typedef enum smac_unit_order {
+    SMAC_ORDER_NONE = 0,
+    SMAC_ORDER_HOLD = 1,
+    SMAC_ORDER_SENTRY = 2,
+    SMAC_ORDER_TERRAFORM_BASE = 16
+} smac_unit_order;
+
+typedef enum smac_pod_outcome {
+    SMAC_POD_NONE = 0,
+    SMAC_POD_ENERGY,
+    SMAC_POD_MINERALS,
+    SMAC_POD_TECH,
+    SMAC_POD_RESOURCE,
+    SMAC_POD_UNIT,
+    SMAC_POD_WORMS
+} smac_pod_outcome;
 
 typedef struct smac_sim_tile {
     uint8_t altitude_level;
@@ -140,6 +164,8 @@ typedef struct smac_sim_unit {
     uint8_t faction_id;
     uint8_t morale;
     uint8_t order;
+    uint8_t state_flags;
+    uint16_t terraform_turns;
     uint16_t proto_id;
     int16_t x;
     int16_t y;
@@ -183,6 +209,7 @@ typedef struct smac_combat_result {
     uint8_t happened;
     uint8_t attacker_won;
     uint8_t base_captured;
+    uint8_t pod_outcome;
     uint32_t attacker_id;
     uint32_t defender_id;
     uint32_t rounds;
@@ -277,6 +304,11 @@ int smac_world_base_can_build(const smac_world *w, uint32_t base_id,
 
 int smac_world_move_unit(smac_world *w, uint32_t unit_id, smac_dir dir,
                          smac_combat_result *combat_out);
+int smac_world_can_terraform(const smac_world *w, uint32_t unit_id, uint8_t terrain_idx);
+int32_t smac_world_terraform_turns(const smac_world *w, uint32_t unit_id, uint8_t terrain_idx);
+int32_t smac_world_terraform_cost(const smac_world *w, uint32_t unit_id, uint8_t terrain_idx);
+int smac_world_start_terraform(smac_world *w, uint32_t unit_id, uint8_t terrain_idx);
+int smac_world_set_unit_order(smac_world *w, uint32_t unit_id, smac_unit_order order);
 int smac_world_found_base(smac_world *w, uint32_t unit_id, const char *name_opt,
                           uint32_t *out_base_id);
 int smac_world_set_base_prod(smac_world *w, uint32_t base_id,

@@ -190,6 +190,30 @@ int smac_world_tile_visible(const smac_world *w, int32_t x, int32_t y, uint8_t f
            (t->visibility_mask & (1u << faction_id)) != 0;
 }
 
+int32_t smac_sim_unit_sight_radius(const smac_world *w, const smac_sim_unit *u)
+{
+    return (w && u && u->proto_id < w->proto_count &&
+            (w->protos[u->proto_id].ability_flags & SMAC_ABIL_DEEP_RADAR)) ? 2 : 1;
+}
+
+int smac_sim_tile_has_friendly_sensor(const smac_world *w, int32_t x, int32_t y, uint8_t faction_id)
+{
+    if (!w || !w->axis_x || !faction_id || faction_id >= SMAC_SIM_MAX_FACTIONS) return 0;
+    x = smac_world_wrap_x(w, x);
+    for (int32_t dy = -4; dy <= 4; ++dy) {
+        int64_t ny = (int64_t)y + dy;
+        if (ny < 0 || ny >= w->axis_y || ny > INT32_MAX) continue;
+        for (int32_t dx = -4; dx <= 4; ++dx) {
+            int64_t wx = ((int64_t)x + dx) % w->axis_x;
+            int32_t nx = (int32_t)(wx < 0 ? wx + w->axis_x : wx);
+            const smac_sim_tile *nt = smac_world_tile_at_const(w, nx, (int32_t)ny);
+            if (nt && (nt->items & SMAC_ITEM_SENSOR) && nt->owner == (int8_t)faction_id &&
+                smac_sim_distance(w, x, y, nx, (int32_t)ny) <= 2) return 1;
+        }
+    }
+    return 0;
+}
+
 int smac_world_tile_in_sight(const smac_world *w, int32_t x, int32_t y, uint8_t faction_id)
 {
     const smac_sim_tile *t = smac_world_tile_at_const(w, x, y);
@@ -198,7 +222,7 @@ int smac_world_tile_in_sight(const smac_world *w, int32_t x, int32_t y, uint8_t 
     for (size_t i = 0; i < w->unit_count; ++i) {
         const smac_sim_unit *u = &w->units[i];
         if (u->alive && u->faction_id == faction_id &&
-            smac_sim_distance(w, x, y, u->x, u->y) <= 1) return 1;
+            smac_sim_distance(w, x, y, u->x, u->y) <= smac_sim_unit_sight_radius(w, u)) return 1;
     }
     for (size_t i = 0; i < w->base_count; ++i) {
         const smac_sim_base *b = &w->bases[i];
@@ -209,7 +233,7 @@ int smac_world_tile_in_sight(const smac_world *w, int32_t x, int32_t y, uint8_t 
             if (t == smac_world_tile_at_const(w, b->x + dx, b->y + dy)) return 1;
         }
     }
-    return 0;
+    return smac_sim_tile_has_friendly_sensor(w, x, y, faction_id);
 }
 
 void smac_sim_reveal_base_radius(smac_world *w, int32_t x, int32_t y, uint8_t faction_id)
@@ -240,6 +264,22 @@ void smac_sim_reveal_around(smac_world *w, int32_t x, int32_t y, int32_t radius,
             if (t && smac_sim_distance(w, wx, y, nx, (int32_t)ny) <= radius)
                 t->visibility_mask |= (uint8_t)(1u << faction_id);
         }
+    }
+}
+
+void smac_sim_reveal_owned_sensors(smac_world *w)
+{
+    if (!w || !w->axis_x) return;
+    size_t half_x = w->axis_x / 2u;
+    if (!half_x) return;
+    for (size_t i = 0; i < w->tile_count; ++i) {
+        const smac_sim_tile *t = &w->tiles[i];
+        if (!(t->items & SMAC_ITEM_SENSOR) || t->owner <= 0 ||
+            t->owner >= SMAC_SIM_MAX_FACTIONS || !w->factions[t->owner].active)
+            continue;
+        int32_t ty = (int32_t)(i / half_x);
+        int32_t tx = 2 * (int32_t)(i % half_x) + (ty & 1);
+        smac_sim_reveal_around(w, tx, ty, 2, (uint8_t)t->owner);
     }
 }
 
@@ -348,7 +388,7 @@ int smac_sim_add_unit(smac_world *w, uint8_t faction_id, uint16_t proto_id,
         .max_moves_thirds = (int16_t)moves, .home_base_id = home_base_id
     };
     t->items |= SMAC_ITEM_UNIT;
-    smac_sim_reveal_around(w, x, y, 1, faction_id);
+    smac_sim_reveal_around(w, x, y, smac_sim_unit_sight_radius(w, &w->units[slot]), faction_id);
     if (out_id) *out_id = id;
     return 0;
 }
@@ -440,6 +480,9 @@ int smac_sim_add_base(smac_world *w, uint8_t faction_id, int32_t x, int32_t y,
         t->items |= SMAC_ITEM_BASE_RADIUS;
         if (slot == 0 || t->owner < 0) {
             t->owner = (int8_t)faction_id;
+            if (t->items & SMAC_ITEM_SENSOR)
+                smac_sim_reveal_around(w, x + radius_offsets[slot][0], y + radius_offsets[slot][1],
+                                       2, faction_id);
             claimed[claimed_count++] = t;
         }
     }

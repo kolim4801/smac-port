@@ -107,8 +107,10 @@ static void records(codec *c, smac_world *w)
     for (size_t i = 0; i < w->unit_count; ++i) {
         smac_sim_unit *u = &w->units[i];
         U(4, u->id); U(1, u->alive); U(1, u->faction_id); U(1, u->morale); U(1, u->order);
+        U(2, u->terraform_turns);
         U(2, u->proto_id); S(2, u->x); S(2, u->y); S(2, u->hp); S(2, u->max_hp);
         S(2, u->moves_thirds); S(2, u->max_moves_thirds); S(2, u->home_base_id);
+        U(1, u->state_flags);
     }
     for (size_t i = 0; i < w->base_count; ++i) {
         smac_sim_base *b = &w->bases[i];
@@ -135,7 +137,7 @@ static size_t native_size(const smac_world *w)
         w->base_count > SMAC_SIM_MAX_BASES) return 0;
     uint64_t size = HEADER_BYTES + CHECKSUM_BYTES + SMAC_SIM_MAX_FACTIONS * FACTION_BYTES
         + w->landmark_count * 40u + w->tile_count * UINT64_C(13) + w->proto_count * 54u
-        + w->unit_count * 24u + w->base_count * (78u + SMAC_SIM_MAX_BASE_SPECS + SMAC_SIM_NAME_BYTES);
+        + w->unit_count * 27u + w->base_count * (78u + SMAC_SIM_MAX_BASE_SPECS + SMAC_SIM_NAME_BYTES);
     return size <= SMAC_SIM_MAX_NATIVE_BYTES && size <= SIZE_MAX ? (size_t)size : 0;
 }
 
@@ -284,11 +286,19 @@ static int valid_records(const smac_world *w)
             u->hp <= 0 || u->max_hp <= 0 || u->hp > u->max_hp ||
             u->moves_thirds < 0 || u->max_moves_thirds < 0 ||
             u->moves_thirds > u->max_moves_thirds ||
+            (u->state_flags & ~(SMAC_UNIT_FLAG_MOVED | SMAC_UNIT_FLAG_MONOLITH)) != 0u ||
+            u->morale > 6 ||
             !w->protos[u->proto_id].active || u->home_base_id < -1 ||
             (u->home_base_id >= 0 &&
              ((size_t)u->home_base_id >= w->base_count ||
               !w->bases[u->home_base_id].alive ||
               w->bases[u->home_base_id].faction_id != u->faction_id))) goto invalid;
+        if (u->order < SMAC_ORDER_TERRAFORM_BASE) {
+            if ((u->order != SMAC_ORDER_NONE && u->order != SMAC_ORDER_HOLD &&
+                 u->order != SMAC_ORDER_SENTRY) || u->terraform_turns != 0) goto invalid;
+        } else if (u->order > SMAC_ORDER_TERRAFORM_BASE + 18 || !u->terraform_turns ||
+                   !smac_sim_terraform_tile_legal(w, u,
+                       (uint8_t)(u->order - SMAC_ORDER_TERRAFORM_BASE))) goto invalid;
         unit_occ[idx / 8] |= (uint8_t)(1u << (idx % 8));
         size_t slot = u->id & mask;
         while (seen[slot] && seen[slot] != u->id) slot = (slot + 1) & mask;

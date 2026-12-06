@@ -4,7 +4,10 @@
 
 #include "sim/world.h"
 
-#define SMAC_ABIL_CLEAN_REACTOR 0x00010000u
+#define SMAC_ABIL_SUPER_FORMER    0x00000001u
+#define SMAC_ABIL_DEEP_RADAR      0x00000002u
+#define SMAC_ABIL_FUNGICIDE_TANKS 0x00002000u
+#define SMAC_ABIL_CLEAN_REACTOR   0x00010000u
 
 int smac_sim_valid_rules_ptrs(const smac_rules *r);
 int smac_sim_rules_has_hq(const smac_rules *r);
@@ -12,7 +15,10 @@ int32_t smac_sim_rule_i32(const smac_rules *r, size_t idx, size_t col, int32_t f
 int32_t smac_sim_distance(const smac_world *w, int32_t x1, int32_t y1, int32_t x2, int32_t y2);
 int smac_sim_base_radius_offset(uint8_t slot, int32_t *out_dx, int32_t *out_dy);
 void smac_sim_reveal_around(smac_world *w, int32_t x, int32_t y, int32_t radius, uint8_t faction_id);
+void smac_sim_reveal_owned_sensors(smac_world *w);
 void smac_sim_reveal_base_radius(smac_world *w, int32_t x, int32_t y, uint8_t faction_id);
+int32_t smac_sim_unit_sight_radius(const smac_world *w, const smac_sim_unit *u);
+int smac_sim_tile_has_friendly_sensor(const smac_world *w, int32_t x, int32_t y, uint8_t faction_id);
 void smac_sim_refresh_unit_tile_flag(smac_world *w, int32_t x, int32_t y);
 int smac_sim_find_unit_index(const smac_world *w, uint32_t unit_id, size_t *out_idx);
 int smac_sim_find_base_index(const smac_world *w, uint32_t base_id, size_t *out_idx);
@@ -23,6 +29,7 @@ int smac_sim_add_base(smac_world *w, uint8_t faction_id, int32_t x, int32_t y,
 int smac_sim_grant_faction_facilities(smac_world *w, size_t base_idx, int only_freefac);
 void smac_sim_recalc_base(smac_world *w, size_t base_idx);
 void smac_sim_recalc_faction_bases(smac_world *w, uint8_t faction_id);
+void smac_sim_recalc_bases_near_tile(smac_world *w, int32_t x, int32_t y);
 int32_t smac_sim_alloc_cap(const smac_world *w, uint8_t faction_id);
 void smac_sim_auto_assign_workers(smac_world *w, size_t base_idx);
 void smac_sim_adjust_workers(smac_world *w, size_t base_idx);
@@ -43,5 +50,9 @@ int smac_sim_unit_needs_support(const smac_world *w, const smac_sim_unit *u);
 int smac_sim_base_has_facility(const smac_sim_base *b, uint16_t id);
 int smac_sim_populate_protos_from_rules(smac_world *w, const smac_rules *rules);
 void smac_sim_sync_active_seat(smac_world *w);
+int smac_sim_terraform_tile_legal(const smac_world *w, const smac_sim_unit *u, uint8_t terrain_idx);
+void smac_sim_cancel_illegal_terraforms(smac_world *w, int32_t x, int32_t y);
+void smac_sim_advance_terraforming(smac_world *w, uint8_t faction_id);
+void smac_sim_check_base_ecology(smac_world *w, size_t base_idx);
 
 #endif
