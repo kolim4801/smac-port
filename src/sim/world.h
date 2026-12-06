@@ -451,6 +451,55 @@ int smac_world_convene_council(smac_world *w, uint8_t proposal_idx);
 int smac_world_cast_council_vote(smac_world *w, uint8_t vote);
 int smac_world_obliterate_base(smac_world *w, uint32_t base_id);
 
+typedef enum smac_probe_mission {
+    SMAC_PROBE_INFILTRATE = 0,
+    SMAC_PROBE_STEAL_TECH,
+    SMAC_PROBE_SABOTAGE,
+    SMAC_PROBE_DRAIN_ENERGY,
+    SMAC_PROBE_INCITE_RIOTS,
+    SMAC_PROBE_ASSASSINATE,
+    SMAC_PROBE_MIND_CONTROL,
+    SMAC_PROBE_GENETIC_PLAGUE,
+    SMAC_PROBE_SUBVERT_UNIT,
+    SMAC_PROBE_MISSION_COUNT
+} smac_probe_mission;
+
+typedef struct smac_probe_order {
+    uint8_t mission;
+    int32_t target_x;
+    int32_t target_y;
+    int16_t target_tech;
+    int16_t target_facility;
+    uint8_t frame_faction;
+    uint8_t high_security;
+} smac_probe_order;
+
+typedef struct smac_probe_result {
+    uint8_t executed;
+    uint8_t succeeded;
+    uint8_t probe_survived;
+    uint8_t promoted;
+    uint8_t exposed;
+    uint8_t intercepted;
+    uint8_t interception_won;
+    uint8_t framed_faction;
+    uint8_t atrocity;
+    int32_t energy_spent;
+    int32_t energy_stolen;
+    int32_t research_lost;
+    int16_t stolen_tech;
+    int16_t destroyed_facility;
+    uint32_t subverted_id;
+} smac_probe_result;
+
+int32_t smac_world_probe_cost(const smac_world *w, uint32_t unit_id,
+                              const smac_probe_order *order);
+int smac_world_can_probe(const smac_world *w, uint32_t unit_id,
+                         const smac_probe_order *order);
+int smac_world_probe_action(smac_world *w, uint32_t unit_id,
+                            const smac_probe_order *order,
+                            smac_probe_result *result_out);
+
 int32_t smac_world_wrap_x(const smac_world *w, int32_t x);
 int smac_world_step(const smac_world *w, int32_t x, int32_t y, smac_dir dir,
                     int32_t *out_x, int32_t *out_y);

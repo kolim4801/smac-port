@@ -157,12 +157,10 @@ static int land_zoc_applies(const smac_world *w, const smac_sim_proto *p)
 {
     if (p->triad != 0 || (p->ability_flags & SMAC_ABIL_CLOAKING)) return 0;
     if (p->offense != 0) return 1;
-    if (p->plan == 11) return 0;
-    return !w->rules || !w->rules->weapons || p->weapon_id >= w->rules->weapon_count ||
-           w->rules->weapons[p->weapon_id].mode != 11;
+    return !smac_sim_is_probe(w, p);
 }
 
-static void recalc_commerce_group(smac_world *w, uint8_t fac)
+void smac_sim_recalc_commerce_group(smac_world *w, uint8_t fac)
 {
     if (!fac || fac >= SMAC_SIM_MAX_FACTIONS) return;
     smac_sim_recalc_faction_bases(w, fac);
@@ -226,8 +224,8 @@ void smac_sim_transfer_base(smac_world *w, size_t bi, uint8_t new_fac)
         smac_sim_set_default_production(w, base);
     smac_sim_auto_assign_workers(w, bi);
     sync_datalinks_for_faction(w, new_fac);
-    recalc_commerce_group(w, new_fac);
-    recalc_commerce_group(w, old_fac);
+    smac_sim_recalc_commerce_group(w, new_fac);
+    smac_sim_recalc_commerce_group(w, old_fac);
     smac_sim_reveal_around(w, x, y, 2, new_fac);
 }
 
@@ -520,7 +518,7 @@ int smac_world_found_base(smac_world *w, uint32_t unit_id, const char *name_opt,
     smac_sim_base *b = &w->bases[w->base_count - 1];
     smac_sim_set_default_production(w, b);
     smac_sim_update_contacts_near(w, fac, b->x, b->y, 2);
-    recalc_commerce_group(w, fac);
+    smac_sim_recalc_commerce_group(w, fac);
     if (out_base_id) *out_base_id = id;
     return 0;
 }
@@ -1289,7 +1287,7 @@ int smac_world_end_turn(smac_world *w)
         }
         if (!b->alive || b->pop_size != prev_pop) pop_changed = 1;
     }
-    if (pop_changed) recalc_commerce_group(w, fac);
+    if (pop_changed) smac_sim_recalc_commerce_group(w, fac);
     smac_sim_update_contacts(w);
     if (w->rules && w->rules->tech_count > 0 && w->rules->techs) {
         smac_sim_faction *f = &w->factions[fac];

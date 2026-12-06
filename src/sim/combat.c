@@ -124,7 +124,13 @@ void smac_sim_apply_base_morale(smac_world *w, const smac_sim_base *b, smac_sim_
     int bio = base_has_facility_named(w, b, "Bioenhancement Center") ||
               smac_sim_faction_has_project(w, fac, "Cyborg Factory");
 
-    if (!p->is_psi_weapon) {
+    if (smac_sim_is_probe(w, p)) {
+        int32_t probe_soc = smac_world_faction_social(w, fac, SMAC_SOCIO_PROBE);
+        soc_delta = probe_soc > 0 ? clamp_combat_value(probe_soc, 0, 3) : 0;
+        fac_bonus = (base_has_facility_named(w, b, "Covert Ops Center") ? 2 : 0) +
+                    (smac_sim_faction_has_project(w, fac, "Nethack Terminus") ? 1 : 0) +
+                    (bio ? 2 : 0);
+    } else if (!p->is_psi_weapon) {
         if (p->triad == 0 && (base_has_facility_named(w, b, "Command Center") ||
             smac_sim_faction_has_project(w, fac, "Command Nexus"))) fac_bonus += 2;
         if (p->triad == 1 && has_naval_yard(w, b, fac)) fac_bonus += 2;

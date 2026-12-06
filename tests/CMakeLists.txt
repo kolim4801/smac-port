@@ -210,6 +210,11 @@ target_include_directories(test_diplomacy PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(test_diplomacy PRIVATE smac_sim smac_rules smac_fmt smac_vfs smac_core)
 add_test(NAME diplomacy COMMAND test_diplomacy)
 set_tests_properties(diplomacy PROPERTIES TIMEOUT 180)
+add_executable(test_probe test_probe.c)
+target_include_directories(test_probe PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(test_probe PRIVATE smac_sim smac_rules smac_fmt smac_vfs smac_core)
+add_test(NAME probe COMMAND test_probe)
+set_tests_properties(probe PROPERTIES TIMEOUT 180)
 
 # L2-ISO: isometric map + CVR voxel renderer bit-exact across soft and gles2, fog-of-war, and picking.
 add_executable(test_iso_render test_iso_render.c)

@@ -124,7 +124,7 @@ family, screen or command batch per dispatch; run boundary and interaction probe
 | L3-05 | P-16: one terraforming family and automation command | Completion timing, costs and resulting terrain validated (Slice 13 landed) |
 | L3-06 | P-25/26: one component/movement/order family | Workshop legality, route and transport probes pass (Slice 13–14 landed) |
 | L3-07 | P-27/28: one conventional/psi/native combat family | Deterministic resolution and reference observation matrix passes (Slice 15 landed) |
-| L3-08 | P-18–20: one diplomacy/probe/council family | Relationships, trades/votes, consequences and delayed human responses persist (Slice 16a diplomacy/council landed; probe teams next) |
+| L3-08 | P-18–20: one diplomacy/probe/council family | Relationships, trades/votes, consequences and delayed human responses persist (Slice 16a diplomacy/council + Slice 16b probe teams landed) |
 | L3-09 | P-24: one AI decision family | Deterministic trace, original behavioral acceptance; no unofficial AI adoption |
 | L3-10 | P-23: one ending/score/retirement flow | Trigger, state and report verified |
 | L3-11 | P-33–36/43: one screen or dialog family across all inputs | Every action reachable; focus and text-entry paths complete |

@@ -98,5 +98,9 @@ void smac_sim_resolve_combat(smac_world *w, size_t att_idx, size_t def_idx,
                              int32_t dx, int32_t dy, int use_nerve_gas,
                              smac_combat_result *out);
 void smac_sim_apply_base_morale(smac_world *w, const smac_sim_base *b, smac_sim_unit *u);
+int smac_sim_is_probe(const smac_world *w, const smac_sim_proto *p);
+void smac_sim_recalc_commerce_group(smac_world *w, uint8_t faction_id);
+void smac_sim_evacuate_base_tile(smac_world *w, size_t base_idx, uint8_t prev_owner);
+void smac_sim_establish_contact(smac_world *w, uint8_t faction_a, uint8_t faction_b);
 
 #endif

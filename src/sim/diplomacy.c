@@ -426,6 +426,16 @@ static void evacuate_transferred_base(smac_world *w, size_t bi, uint8_t prev_own
     }
 }
 
+void smac_sim_evacuate_base_tile(smac_world *w, size_t base_idx, uint8_t prev_owner)
+{
+    if (w && active(w, prev_owner)) evacuate_transferred_base(w, base_idx, prev_owner);
+}
+
+void smac_sim_establish_contact(smac_world *w, uint8_t faction_a, uint8_t faction_b)
+{
+    if (pair(w, faction_a, faction_b)) contact(w, faction_a, faction_b);
+}
+
 static void declare_war(smac_world *w, uint8_t a, uint8_t b)
 {
     int pact = smac_sim_is_pact(w, a, b);
