@@ -11,7 +11,8 @@ static int32_t max_i32(int32_t a, int32_t b)
     return a > b ? a : b;
 }
 
-void smac_ui_compute_layout(unsigned vw, unsigned vh, smac_ui_layout *out)
+void smac_ui_compute_layout_for_ui(const smac_ui_state *ui, unsigned vw, unsigned vh,
+                                    smac_ui_layout *out)
 {
     if (!out) return;
     *out = (smac_ui_layout){0};
@@ -90,6 +91,27 @@ void smac_ui_compute_layout(unsigned vw, unsigned vh, smac_ui_layout *out)
     int32_t hy = (H - hh) / 2;
     out->handover_panel = (smac_ui_rect){hx, hy, hw, hh};
     out->handover_ready_btn = (smac_ui_rect){hx + (hw - 160) / 2, hy + hh - 52, 160, 40};
+
+    if (ui && ui->console_bezel_w && ui->console_bezel_h && W >= 640 && H >= 480) {
+        uint32_t bh = (uint32_t)((uint64_t)ui->console_bezel_h * (uint32_t)W / ui->console_bezel_w);
+        if (bh > (uint32_t)H / 2u) bh = (uint32_t)H / 2u;
+        int32_t by = H - (int32_t)bh;
+        int32_t console_top = by + (int32_t)((int64_t)57 * (int32_t)bh / SMAC_UI_CONSOLE_REF_H);
+        out->has_console = 1;
+        out->console_panel = (smac_ui_rect){0, by, W, (int32_t)bh};
+        out->top_bar = (smac_ui_rect){0, 0, W, 0};
+        out->bottom_bar = (smac_ui_rect){0, console_top, W, H - console_top};
+        int32_t mx0 = (int32_t)((int64_t)788 * W / SMAC_UI_CONSOLE_REF_W);
+        int32_t mx1 = (int32_t)((int64_t)1010 * W / SMAC_UI_CONSOLE_REF_W);
+        int32_t my0 = by + (int32_t)((int64_t)84 * (int32_t)bh / SMAC_UI_CONSOLE_REF_H);
+        int32_t my1 = by + (int32_t)((int64_t)192 * (int32_t)bh / SMAC_UI_CONSOLE_REF_H);
+        out->minimap = (smac_ui_rect){mx0, my0, mx1 - mx0, my1 - my0};
+    }
+}
+
+void smac_ui_compute_layout(unsigned vw, unsigned vh, smac_ui_layout *out)
+{
+    smac_ui_compute_layout_for_ui(NULL, vw, vh, out);
 }
 
 int smac_ui_rect_contains(const smac_ui_rect *r, int32_t px, int32_t py)

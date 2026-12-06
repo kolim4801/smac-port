@@ -179,6 +179,8 @@ typedef struct smac_faction {
     smac_faction_pref aversion;
     size_t base_name_count;
     size_t water_base_name_count;
+    char (*base_names)[SMAC_RULES_MAX_NAME];
+    char (*water_base_names)[SMAC_RULES_MAX_NAME];
 } smac_faction;
 
 typedef struct smac_terrain_order {

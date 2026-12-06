@@ -80,12 +80,18 @@ int smac_sim_populate_protos_from_rules(smac_world *w, const smac_rules *r)
                         r->defenses[j].short_name, sizeof(r->defenses[j].short_name))) break;
         if (r->defense_count && (j == r->defense_count || j > UINT8_MAX)) return -1;
         p->armor_id = (uint8_t)j;
+        resolve_stats(p, r);
         int64_t cost = u->cost;
         if (cost <= 0) {
-            cost = p->chassis_id < r->chassis_count ? r->chassis[p->chassis_id].cost : 0;
-            if (p->weapon_id < r->weapon_count) cost += r->weapons[p->weapon_id].cost;
-            if (p->armor_id < r->defense_count) cost += r->defenses[p->armor_id].cost;
-            if (cost < 2) cost = 2;
+            int64_t wc = p->weapon_id < r->weapon_count ? r->weapons[p->weapon_id].cost : 1;
+            int64_t ac = p->armor_id < r->defense_count ? r->defenses[p->armor_id].cost : 1;
+            int64_t cc = p->chassis_id < r->chassis_count ? r->chassis[p->chassis_id].cost : 1;
+            int64_t ceff = (p->triad > 0 && cc >= 2) ? (cc / 2) : cc;
+            if (wc < 1) wc = 1;
+            if (ac < 1) ac = 1;
+            if (ceff < 1) ceff = 1;
+            cost = ((wc + 2 * ac) * ceff + 2) / 4;
+            if (cost < 1) cost = 1;
         }
         snprintf(p->name, sizeof(p->name), "%.32s", u->name);
         p->carry_capacity = clamp_u8(u->carry);
@@ -93,7 +99,6 @@ int smac_sim_populate_protos_from_rules(smac_world *w, const smac_rules *r)
         p->plan = clamp_u8(u->plan);
         p->preq_tech = u->preq_idx < INT16_MIN ? INT16_MIN : u->preq_idx > INT16_MAX ? INT16_MAX : (int16_t)u->preq_idx;
         p->ability_flags = u->ability_bits;
-        resolve_stats(p, r);
     }
     return 0;
 }
@@ -104,6 +109,31 @@ static int validate_human_mask(uint8_t mask)
     unsigned count = 0;
     for (; mask; mask &= (uint8_t)(mask - 1u)) ++count;
     return count <= SMAC_SIM_MAX_HUMANS;
+}
+
+static uint32_t rd_u32le(const uint8_t *p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+           ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static int32_t floor_div2(int32_t v) { return v >= 0 ? v / 2 : (v - 1) / 2; }
+static int32_t floor_div3(int32_t v) { return v >= 0 ? v / 3 : (v - 2) / 3; }
+static int32_t mod3(int32_t v) { int32_t m = v % 3; return m < 0 ? m + 3 : m; }
+
+static uint32_t procedural_bonus_item(int32_t tx, int32_t ty, uint32_t seed)
+{
+    if (seed == 0u) return 0u;
+    int32_t u = (tx + ty) / 2;
+    int32_t v = (tx - ty) / 2;
+    int32_t ua = u + (int32_t)(seed % 3u);
+    int32_t vb = v + (int32_t)((seed >> 3u) % 3u);
+    if (mod3(ua) != 0 || mod3(vb) != 0) return 0u;
+    int32_t bu = floor_div3(ua), bv = floor_div3(vb);
+    if (((bu + bv) & 1) != (int32_t)(seed & 1u)) return 0u;
+    int32_t kind = mod3(2 * floor_div2(bu + bv) + (int32_t)(seed % 3u)) + 1;
+    return kind == 1 ? SMAC_ITEM_NUTRIENT_RES
+         : kind == 2 ? SMAC_ITEM_MINERAL_RES : SMAC_ITEM_ENERGY_RES;
 }
 
 static int copy_map_into_world(smac_world *dst, const smac_map *map)
@@ -121,14 +151,29 @@ static int copy_map_into_world(smac_world *dst, const smac_map *map)
     dst->tile_count = map->tile_count;
     dst->tiles = calloc(dst->tile_count, sizeof(*dst->tiles));
     if (!dst->tiles) return -1;
+    const uint32_t clear_raw = SMAC_ITEM_BASE | SMAC_ITEM_UNIT | SMAC_ITEM_BASE_RADIUS |
+        (map->seed != 0 ? (SMAC_ITEM_SUPPLY_POD | SMAC_ITEM_BONUS_RES) : 0u);
     for (size_t i = 0; i < dst->tile_count; ++i) {
         const smac_map_tile *t = &map->tiles[i];
+        uint32_t raw_items = smac_tile_items(t);
+        uint32_t items = raw_items & ~clear_raw;
+        uint8_t alt = smac_tile_altitude_level(t);
+        if (map->seed != 0) {
+            if ((raw_items & 0x10000000u) && !(raw_items & 0x00100000u))
+                items |= SMAC_ITEM_SUPPLY_POD;
+            int32_t ty = (int32_t)(i / (dst->axis_x / 2u));
+            int32_t tx = 2 * (int32_t)(i % (dst->axis_x / 2u)) + (ty & 1);
+            if (!(items & (SMAC_ITEM_MONOLITH | SMAC_ITEM_BOREHOLE)) &&
+                (alt <= SMAC_MAP_SEA_LEVEL_MAX || !(items & SMAC_ITEM_FUNGUS))) {
+                items |= procedural_bonus_item(tx, ty, map->seed);
+            }
+        }
         dst->tiles[i] = (smac_sim_tile){
-            .altitude_level = smac_tile_altitude_level(t), .contour = smac_tile_contour(t),
+            .altitude_level = alt, .contour = smac_tile_contour(t),
             .region = smac_tile_region(t), .rockiness = smac_tile_rockiness(t),
             .rainfall_raw = smac_tile_rainfall_raw(t), .visibility_mask = smac_tile_visibility_mask(t),
             .owner = smac_tile_owner(t), .landmarks = smac_tile_landmarks(t),
-            .items = smac_tile_items(t) & ~(SMAC_ITEM_BASE | SMAC_ITEM_UNIT | SMAC_ITEM_BASE_RADIUS),
+            .items = items,
         };
     }
     return 0;
@@ -269,13 +314,25 @@ int smac_world_init_from_sav(smac_world *w, const smac_rules *r, const smac_sav 
 {
     smac_world tmp = {0};
     uint8_t seat = 0;
-    uint8_t active_mask = 0;
+    uint8_t sav_active_mask = 0;
+    uint8_t first_active = 0;
     if (!w || !smac_sim_valid_rules_ptrs(r) || !sav || !sav->map.tiles || !sav->map.tile_count ||
-        sav->is_smax != (r->is_expansion ? 1u : 0u) || !validate_human_mask(mask) ||
+        sav->is_smax != (r->is_expansion ? 1u : 0u) ||
         sav->turn_current >= UINT32_MAX - 2100u || sav->year_current == UINT32_MAX ||
         sav->base_count > SMAC_SIM_MAX_BASES ||
         (sav->prototype_count && !sav->prototypes) || (sav->base_count && !sav->bases) ||
         (sav->vehicle_count && !sav->vehicles)) return -1;
+    for (uint8_t f = 1; f < SMAC_SIM_MAX_FACTIONS; ++f) {
+        if (!sav->factions[f - 1].active) continue;
+        if (!sav_active_mask) first_active = f;
+        sav_active_mask |= (uint8_t)(1u << f);
+    }
+    if (!sav_active_mask) return -1;
+    if (!mask) {
+        mask = (uint8_t)(sav->human_players_mask & sav_active_mask);
+        if (!mask) mask = (uint8_t)(1u << first_active);
+    }
+    if (!validate_human_mask(mask) || (mask & ~sav_active_mask)) return -1;
     init_common(&tmp, r, seed);
     tmp.turn = sav->turn_current ? sav->turn_current : 1;
     tmp.year = sav->year_current ? sav->year_current : 2100u + tmp.turn;
@@ -305,11 +362,20 @@ int smac_world_init_from_sav(smac_world *w, const smac_rules *r, const smac_sav 
         activate(&tmp, f, mask, &seat, p->filename,
                  p->formal_name, (int)sizeof(p->formal_name) - 1,
                  p->leader_name, (int)sizeof(p->leader_name) - 1);
-        active_mask |= (uint8_t)(1u << f);
+        const smac_faction *match = NULL;
+        for (size_t j = 0; j < r->faction_count; ++j) {
+            const smac_faction *rf = &r->factions[j];
+            if (ci_eq_n(p->filename, sizeof p->filename, rf->file_stem, sizeof rf->file_stem)) {
+                match = rf;
+                break;
+            }
+            if (!match && ci_eq_n(tmp.factions[f].formal_name, sizeof tmp.factions[f].formal_name,
+                                  rf->formal_name, sizeof rf->formal_name))
+                match = rf;
+        }
+        if (match) grant_starting_techs(&tmp, f, match);
         if (!tmp.active_faction) tmp.active_faction = f;
     }
-    if ((mask & ~active_mask) != 0) goto fail;
-    if (!tmp.active_faction) goto fail;
     size_t prod_by_triad[] = {tmp.proto_count, tmp.proto_count, tmp.proto_count};
     for (size_t i = 0; i < sav->prototype_count; ++i) {
         const smac_sim_proto *p = &tmp.protos[i];
@@ -342,13 +408,48 @@ int smac_world_init_from_sav(smac_world *w, const smac_rules *r, const smac_sav 
             prod = facility_prod;
             prod_is_facility = 1;
         }
+        int32_t ns = 0, ms = 0;
+        uint32_t fac0 = 0, fac1 = 0;
+        if (b->raw_len >= 148) {
+            ns = (int32_t)rd_u32le(b->raw + 60);
+            ms = (int32_t)rd_u32le(b->raw + 64);
+            int32_t q0 = (int32_t)rd_u32le(b->raw + 68);
+            fac0 = rd_u32le(b->raw + 140);
+            fac1 = rd_u32le(b->raw + 144);
+            if (q0 >= 0 && (size_t)q0 < tmp.proto_count && tmp.protos[q0].active) {
+                prod_is_facility = 0;
+                prod = (size_t)q0;
+            } else if (q0 < 0 && (uint32_t)(-(int64_t)q0 - 1) < r->facility_count) {
+                prod_is_facility = 1;
+                prod = (size_t)(-(int64_t)q0 - 1);
+            }
+        }
         char bname[SMAC_SAV_BASE_NAME_BYTES + 1];
         snprintf(bname, sizeof(bname), "%.*s", (int)SMAC_SAV_BASE_NAME_BYTES, b->name);
         if (smac_sim_add_base(&tmp, b->faction_id, b->x, b->y, bname,
                               b->pop_size ? b->pop_size : 1, NULL)) goto fail;
         tmp.factions[b->faction_id].bases_founded++;
-        tmp.bases[tmp.base_count - 1].prod_id = (uint16_t)prod;
-        tmp.bases[tmp.base_count - 1].prod_is_facility = prod_is_facility;
+        smac_sim_base *base = &tmp.bases[tmp.base_count - 1];
+        base->prod_id = (uint16_t)prod;
+        base->prod_is_facility = prod_is_facility;
+        if (b->raw_len >= 148) {
+            /* Legacy base records store an 8-byte 1-based bitmap at raw[140..147]
+             * covering regular per-base facilities (slots 0..62); slots >= 64
+             * (orbital items and Secret Projects) are tracked outside per-base
+             * records and deferred to L4 save interchange. */
+            uint64_t raw_mask = (((uint64_t)fac1 << 32) | (uint64_t)fac0) >> 1u;
+            uint64_t fmask = 0;
+            for (uint16_t fid = 0; fid < 63 && (size_t)fid < r->facility_count; ++fid) {
+                uint64_t bit = UINT64_C(1) << fid;
+                if ((raw_mask & bit) && !r->facilities[fid].is_project)
+                    fmask |= bit;
+            }
+            base->nutrients_stored = ns > 0 ? ns : 0;
+            base->minerals_stored = ms > 0 ? ms : 0;
+            base->facilities_mask[0] = fmask;
+            base->facilities_mask[1] = 0;
+            smac_sim_recalc_base(&tmp, tmp.base_count - 1);
+        }
     }
     for (size_t i = 0; i < sav->vehicle_count; ++i) {
         const smac_sav_vehicle *v = &sav->vehicles[i];
@@ -370,7 +471,7 @@ int smac_world_init_from_sav(smac_world *w, const smac_rules *r, const smac_sav 
     }
     for (size_t i = 0; i < tmp.base_count; ++i) {
         if (!tmp.bases[i].alive) continue;
-        smac_sim_reveal_around(&tmp, tmp.bases[i].x, tmp.bases[i].y, 2, tmp.bases[i].faction_id);
+        smac_sim_reveal_base_radius(&tmp, tmp.bases[i].x, tmp.bases[i].y, tmp.bases[i].faction_id);
     }
     for (size_t i = 0; i < tmp.unit_count; ++i) {
         if (!tmp.units[i].alive || tmp.units[i].faction_id == 0) continue;

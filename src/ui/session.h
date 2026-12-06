@@ -14,7 +14,7 @@ typedef struct smac_session_cfg {
     const char *scenario_rel;   /* optional relative .SC/.sav path inside data_dir (or absolute path if starts with '/') */
     const char *save_path;      /* optional disk path for Save/Load checkpoints */
     uint8_t use_expansion;      /* 0 = base ruleset, 1 = expansion ruleset */
-    uint8_t human_mask;         /* bitmask of human factions (1..7, default 0x02) */
+    uint8_t human_mask;         /* bitmask of human factions (bits 1..7; 0 = auto from save or 0x02 for maps) */
     uint8_t has_seed;
     uint64_t seed;              /* deterministic RNG seed */
     unsigned vw;

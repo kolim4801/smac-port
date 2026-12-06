@@ -2,6 +2,7 @@
 #include "sim/internal.h"
 #include "core/replay.h"
 
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -191,8 +192,8 @@ int smac_world_tile_visible(const smac_world *w, int32_t x, int32_t y, uint8_t f
 
 int smac_world_tile_in_sight(const smac_world *w, int32_t x, int32_t y, uint8_t faction_id)
 {
-    if (!smac_world_tile_at_const(w, x, y) || !faction_id ||
-        faction_id >= SMAC_SIM_MAX_FACTIONS) return 0;
+    const smac_sim_tile *t = smac_world_tile_at_const(w, x, y);
+    if (!t || !faction_id || faction_id >= SMAC_SIM_MAX_FACTIONS) return 0;
 
     for (size_t i = 0; i < w->unit_count; ++i) {
         const smac_sim_unit *u = &w->units[i];
@@ -201,10 +202,27 @@ int smac_world_tile_in_sight(const smac_world *w, int32_t x, int32_t y, uint8_t 
     }
     for (size_t i = 0; i < w->base_count; ++i) {
         const smac_sim_base *b = &w->bases[i];
-        if (b->alive && b->faction_id == faction_id &&
-            smac_sim_distance(w, x, y, b->x, b->y) <= 2) return 1;
+        if (!b->alive || b->faction_id != faction_id) continue;
+        for (uint8_t slot = 0; slot < SMAC_SIM_BASE_RADIUS_TILES; ++slot) {
+            int32_t dx, dy;
+            smac_sim_base_radius_offset(slot, &dx, &dy);
+            if (t == smac_world_tile_at_const(w, b->x + dx, b->y + dy)) return 1;
+        }
     }
     return 0;
+}
+
+void smac_sim_reveal_base_radius(smac_world *w, int32_t x, int32_t y, uint8_t faction_id)
+{
+    if (!smac_world_tile_at_const(w, x, y) || !faction_id ||
+        faction_id >= SMAC_SIM_MAX_FACTIONS) return;
+    x = smac_world_wrap_x(w, x);
+    for (uint8_t slot = 0; slot < SMAC_SIM_BASE_RADIUS_TILES; ++slot) {
+        int32_t dx, dy;
+        smac_sim_base_radius_offset(slot, &dx, &dy);
+        smac_sim_tile *t = smac_world_tile_at(w, x + dx, y + dy);
+        if (t) t->visibility_mask |= (uint8_t)(1u << faction_id);
+    }
 }
 
 void smac_sim_reveal_around(smac_world *w, int32_t x, int32_t y, int32_t radius, uint8_t faction_id)
@@ -335,6 +353,54 @@ int smac_sim_add_unit(smac_world *w, uint8_t faction_id, uint16_t proto_id,
     return 0;
 }
 
+static int mod_kind_equal(const char *kind, const char *expected)
+{
+    while (*expected) {
+        if (toupper((unsigned char)*kind) != *expected) return 0;
+        ++kind;
+        ++expected;
+    }
+    return *kind == '\0';
+}
+
+static int faction_has_preq(const smac_world *w, uint8_t faction_id, int16_t preq)
+{
+    if (preq == SMAC_PREQ_NONE) return 1;
+    if (preq < 0 || preq >= 128 || faction_id >= SMAC_SIM_MAX_FACTIONS) return 0;
+    return (w->factions[faction_id].tech_mask[preq / 64] & (UINT64_C(1) << (preq % 64))) != 0;
+}
+
+int smac_sim_grant_faction_facilities(smac_world *w, size_t base_idx, int only_freefac)
+{
+    if (!w || !w->rules || !w->rules->facilities ||
+        base_idx >= w->base_count || !w->bases[base_idx].alive)
+        return 0;
+
+    smac_sim_base *b = &w->bases[base_idx];
+    const smac_faction *f = smac_sim_faction_rules(w, b->faction_id);
+    int added = 0;
+    for (size_t m = 0; f && m < f->mod_count && m < SMAC_RULES_MAX_MODS; ++m) {
+        const smac_faction_mod *mod = &f->mods[m];
+        int is_freefac = mod_kind_equal(mod->kind, "FREEFAC");
+        if (only_freefac ? !is_freefac : (!is_freefac && !mod_kind_equal(mod->kind, "FACILITY")))
+            continue;
+        int raw_fid = atoi(mod->value);
+        if (raw_fid >= 1 && raw_fid <= 128) {
+            uint16_t fid = (uint16_t)(raw_fid - 1);
+            if (fid < 128 && (size_t)fid < w->rules->facility_count &&
+                !w->rules->facilities[fid].is_project &&
+                (!is_freefac || faction_has_preq(w, b->faction_id, w->rules->facilities[fid].preq_idx))) {
+                uint64_t bit = UINT64_C(1) << (fid % 64);
+                if (!(b->facilities_mask[fid / 64] & bit)) {
+                    b->facilities_mask[fid / 64] |= bit;
+                    added = 1;
+                }
+            }
+        }
+    }
+    return added;
+}
+
 int smac_sim_add_base(smac_world *w, uint8_t faction_id, int32_t x, int32_t y,
                       const char *name, uint8_t pop_size, uint32_t *out_id)
 {
@@ -368,9 +434,16 @@ int smac_sim_add_base(smac_world *w, uint8_t faction_id, int32_t x, int32_t y,
             claimed[claimed_count++] = t;
         }
     }
+    int grant_hq = w->rules && w->rules->facilities && w->rules->facility_count > 0 &&
+                   !w->rules->facilities[0].is_project &&
+                   w->rules->facilities[0].preq_idx == SMAC_PREQ_NONE &&
+                   w->rules->facilities[0].maint == 0 &&
+                   w->rules->facilities[0].cost == 5;
     for (size_t other_idx = 0; other_idx < i; ++other_idx) {
         smac_sim_base *other = &w->bases[other_idx];
         if (!other->alive) continue;
+        if (grant_hq && other->faction_id == faction_id && smac_sim_base_has_facility(other, 0))
+            grant_hq = 0;
         uint32_t previous_mask = other->worked_mask;
         for (size_t slot = 1; slot < SMAC_SIM_BASE_RADIUS_TILES; ++slot) {
             if (!(previous_mask & (1u << slot))) continue;
@@ -394,7 +467,10 @@ int smac_sim_add_base(smac_world *w, uint8_t faction_id, int32_t x, int32_t y,
             smac_sim_recalc_base(w, other_idx);
         }
     }
-    smac_sim_reveal_around(w, x, y, 2, faction_id);
+    smac_sim_base *b = &w->bases[i];
+    if (grant_hq) b->facilities_mask[0] |= UINT64_C(1);
+    smac_sim_grant_faction_facilities(w, i, 0);
+    smac_sim_reveal_base_radius(w, x, y, faction_id);
     smac_sim_auto_assign_workers(w, i);
     smac_sim_recalc_base(w, i);
     if (out_id) *out_id = base.id;

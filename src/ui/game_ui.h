@@ -55,6 +55,8 @@ typedef struct smac_ui_state {
     uint8_t quit_requested;
     uint32_t viewport_w;
     uint32_t viewport_h;
+    uint16_t console_bezel_w;
+    uint16_t console_bezel_h;
     int32_t pointer_x;
     int32_t pointer_y;
     int pointer_device;         /* seat device owning pointer mode, -1 = none */

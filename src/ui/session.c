@@ -8,6 +8,9 @@ static const uint64_t BASE_RULES_HASH = 0xe1161c9015027a4dULL;
 static const uint64_t EXP_RULES_HASH = 0x1685918632c7e40fULL;
 static const uint64_t DEFAULT_MAP_HASH = 0xbe37d52f6712c58cULL;
 static const uint64_t TERRAIN_PCX_HASH = 0x132112a6d33b1799ULL;
+static const uint64_t TER1_PCX_HASH = 0xf2d1957bb36954feULL;
+static const uint64_t CONSOLE2_PCX_HASH = 0x783d069409b6a8e5ULL;
+static const uint64_t CONSOLE_PCX_HASH = 0x61d87bee369df9d7ULL;
 static const uint64_t UI_FONT_HASH = 0x6c0b013a45b13ad2ULL;
 static const uint64_t model_hashes[SMAC_ISO_MODEL_COUNT] = {
     0xbfb6b95810e10e32ULL, 0x5f579af48779e187ULL, 0x6d8b97facfee39cfULL,
@@ -29,6 +32,38 @@ static const char *find_by_hash(const smac_vfs *vfs, uint64_t want)
             hash *= 1099511628211ULL;
         }
         if (hash == want) return path;
+    }
+    return NULL;
+}
+
+static const char *find_faction_pcx(const smac_vfs *vfs, const char *stem)
+{
+    if (!vfs || !stem || !*stem) return NULL;
+
+    char want[64];
+    int len = snprintf(want, sizeof(want), "%s.pcx", stem);
+    if (len < 0 || (size_t)len >= sizeof(want)) return NULL;
+
+    for (size_t i = 0; i < (size_t)len; ++i) {
+        unsigned char c = (unsigned char)want[i];
+        if (c >= 0x41 && c <= 0x5a) want[i] = (char)(c + 0x20);
+    }
+
+    size_t count = smac_vfs_count(vfs);
+    for (size_t i = 0; i < count; ++i) {
+        const char *path = smac_vfs_entry_path(vfs, i);
+        const char *base = path;
+        for (const char *p = path; *p; ++p) {
+            if (*p == '/' || *p == '\\') base = p + 1;
+        }
+
+        size_t j = 0;
+        for (; base[j] && want[j]; ++j) {
+            unsigned char c = (unsigned char)base[j];
+            if (c >= 0x41 && c <= 0x5a) c += 0x20;
+            if (c != (unsigned char)want[j]) break;
+        }
+        if (!base[j] && !want[j]) return path;
     }
     return NULL;
 }
@@ -60,7 +95,6 @@ static int read_external_file(const char *path, size_t max_bytes,
 
 static int load_world(smac_session *s, const smac_session_cfg *cfg)
 {
-    uint8_t human_mask = cfg->human_mask ? cfg->human_mask : 0x02u;
     uint64_t seed = cfg->has_seed ? cfg->seed : 0x534d4143ULL;
     uint8_t *buf = NULL;
     size_t len = 0;
@@ -78,11 +112,12 @@ static int load_world(smac_session *s, const smac_session_cfg *cfg)
         rc = smac_sav_decode(buf, len, variant, &sav);
         free(buf);
         if (rc == 0)
-            rc = smac_world_init_from_sav(&s->world, &s->rules, &sav, seed, human_mask);
+            rc = smac_world_init_from_sav(&s->world, &s->rules, &sav, seed, cfg->human_mask);
         smac_sav_free(&sav);
         return rc;
     }
 
+    uint8_t human_mask = cfg->human_mask ? cfg->human_mask : 0x02u;
     const char *path = cfg->map_rel && *cfg->map_rel
         ? cfg->map_rel : find_by_hash(s->vfs, DEFAULT_MAP_HASH);
     if (!path || smac_vfs_read_file(s->vfs, path, 8u * 1024u * 1024u, &buf, &len) != 0)
@@ -108,6 +143,33 @@ static void load_assets(smac_session *s)
     if (path && smac_vfs_read_file(s->vfs, path, 2u * small_limit, &buf, &len) == 0) {
         smac_iso_assets_load_terrain_pcx(&s->assets, buf, len);
         free(buf);
+    }
+
+    path = find_by_hash(s->vfs, TER1_PCX_HASH);
+    if (path && smac_vfs_read_file(s->vfs, path, 4u * small_limit, &buf, &len) == 0) {
+        smac_iso_assets_load_ter_pcx(&s->assets, buf, len);
+        free(buf);
+    }
+
+    const uint64_t console_hashes[] = {CONSOLE2_PCX_HASH, CONSOLE_PCX_HASH};
+    for (size_t i = 0; i < sizeof(console_hashes) / sizeof(console_hashes[0]); ++i) {
+        path = find_by_hash(s->vfs, console_hashes[i]);
+        if (path && smac_vfs_read_file(s->vfs, path, 4u * small_limit, &buf, &len) == 0) {
+            int rc = smac_iso_assets_load_console_pcx(&s->assets, buf, len);
+            free(buf);
+            if (rc == 0) break;
+        }
+    }
+
+    for (size_t faction_id = 1; faction_id < SMAC_SIM_MAX_FACTIONS; ++faction_id) {
+        if (!s->world.factions[faction_id].active ||
+            !s->world.factions[faction_id].file_stem[0])
+            continue;
+        path = find_faction_pcx(s->vfs, s->world.factions[faction_id].file_stem);
+        if (path && smac_vfs_read_file(s->vfs, path, 4u * small_limit, &buf, &len) == 0) {
+            smac_iso_assets_load_faction_pcx(&s->assets, (uint8_t)faction_id, buf, len);
+            free(buf);
+        }
     }
 
     for (unsigned slot = SMAC_ISO_MODEL_COLONY; slot < SMAC_ISO_MODEL_COUNT; ++slot) {
@@ -148,6 +210,11 @@ int smac_session_open(smac_session *s, const smac_session_cfg *cfg, smac_seats *
     tmp.vh = cfg->vh;
     tmp.loaded = 1;
     smac_ui_init(&tmp.ui, &tmp.world, seats_opt, tmp.vw, tmp.vh);
+    if (tmp.assets.console_bezel.rgba && tmp.assets.console_bezel.w && tmp.assets.console_bezel.h) {
+        tmp.ui.console_bezel_w = tmp.assets.console_bezel.w;
+        tmp.ui.console_bezel_h = tmp.assets.console_bezel.h;
+        tmp.ui.show_minimap = 1;
+    }
     if (smac_ui_advance_ai_and_handover(&tmp.ui, &tmp.world, seats_opt) != 0) goto fail;
     if (cfg->save_path && *cfg->save_path &&
         smac_ui_set_save_path(&tmp.ui, cfg->save_path) != 0) goto fail;

@@ -34,6 +34,12 @@ void smac_rules_free(smac_rules *r)
     free(r->abilities);
     free(r->units);
     free(r->facilities);
+    if (r->factions) {
+        for (size_t i = 0; i < r->faction_count; ++i) {
+            free(r->factions[i].base_names);
+            free(r->factions[i].water_base_names);
+        }
+    }
     free(r->factions);
     free(r->terrain);
     free(r->resources);
@@ -884,6 +890,36 @@ static int read_doc(const smac_vfs *vfs, const char *path, uint8_t **buf,
     return smac_txt_parse(*buf, len, doc);
 }
 
+static int copy_base_list(const smac_txt_section *sec,
+                          char (**out_names)[SMAC_RULES_MAX_NAME], size_t *out_count)
+{
+    if (!sec || !sec->line_count) {
+        *out_names = NULL;
+        *out_count = 0;
+        return 0;
+    }
+
+    char (*names)[SMAC_RULES_MAX_NAME] = calloc(sec->line_count, sizeof *names);
+    if (!names)
+        return -1;
+
+    const char whitespace[] = " \t\r\n\v\f";
+    for (size_t i = 0; i < sec->line_count; ++i) {
+        const char *name = sec->lines[i] + strspn(sec->lines[i], whitespace);
+        size_t len = strlen(name);
+        while (len && strchr(whitespace, name[len - 1]))
+            --len;
+        if (len >= sizeof names[i])
+            len = sizeof names[i] - 1;
+        memcpy(names[i], name, len);
+        names[i][len] = '\0';
+    }
+
+    *out_names = names;
+    *out_count = sec->line_count;
+    return 0;
+}
+
 static int parse_faction_doc(smac_faction *row, const smac_txt_doc *doc)
 {
     const smac_txt_section *sec;
@@ -910,8 +946,14 @@ static int parse_faction_doc(smac_faction *row, const smac_txt_doc *doc)
             return -1;
     }
 
-    row->base_name_count = bases->line_count;
-    row->water_base_name_count = water ? water->line_count : 0u;
+    if (copy_base_list(bases, &row->base_names, &row->base_name_count))
+        return -1;
+    if (copy_base_list(water, &row->water_base_names, &row->water_base_name_count)) {
+        free(row->base_names);
+        row->base_names = NULL;
+        row->base_name_count = 0;
+        return -1;
+    }
     return 0;
 }
 
@@ -1383,6 +1425,14 @@ static int valid_faction(const smac_rules *r, const smac_faction *row)
         !row->base_name_count || !row->mod_count || row->mod_count > SMAC_RULES_MAX_MODS)
         return 0;
 
+    for (size_t i = 0; row->base_names && i < row->base_name_count; ++i) {
+        if (!valid_str(row->base_names[i], sizeof row->base_names[i]))
+            return 0;
+    }
+    for (size_t i = 0; row->water_base_names && i < row->water_base_name_count; ++i) {
+        if (!valid_str(row->water_base_names[i], sizeof row->water_base_names[i]))
+            return 0;
+    }
     for (size_t i = 0; i < row->mod_count; ++i) {
         const smac_faction_mod *mod = &row->mods[i];
         if (!valid_str(mod->kind, sizeof mod->kind) ||

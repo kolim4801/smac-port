@@ -134,6 +134,10 @@ static uint64_t combat_and_growth(smac_combat_result *normal, smac_combat_result
     CHECK(w.base_count == 1 && w.bases[0].id == base && w.bases[0].pop_size == 1);
     CHECK(smac_world_tile_at(&w, 0, 4)->items & SMAC_ITEM_BASE);
     CHECK(w.bases[0].nutrients_net > 0 && w.bases[0].minerals_net > 0 && w.bases[0].energy_net > 0);
+    CHECK(!smac_world_tile_in_sight(&w, 0, 0, 1));
+    CHECK(smac_world_tile_in_sight(&w, 1, 1, 1));
+    CHECK(w.bases[0].energy_net == 3 && w.bases[0].labs_out == 2 &&
+          w.bases[0].economy_out == 1);
     REJECT(w, smac_world_found_base(&w, scout, NULL, &sentinel));
     w.units[1].proto_id = 0;
     REJECT(w, smac_world_found_base(&w, scout, NULL, &sentinel));
@@ -210,6 +214,84 @@ static void test_found_move_zoc_combat_and_growth(void)
     CHECK(combat_and_growth(&c, &d) == first);
     same_combat(a, c);
     same_combat(b, d);
+}
+
+static void test_faction_calibration(void)
+{
+    smac_chassis test_chassis[] = {{.name = "Infantry", .cost = 1, .speed = 1, .triad = 0}};
+    smac_reactor test_reactors[] = {{.power = 1}};
+    smac_weapon test_weapons[] = {{.name = "Gun", .short_name = "Gun", .offense = 1, .cost = 1}};
+    smac_defense test_defenses[] = {{.name = "Scout", .short_name = "Scout", .defense = 1, .cost = 1}};
+    smac_unit_proto test_units[] = {
+        {.name = "Colony Pod", .chassis_name = "Infantry", .weapon_name = "Gun",
+         .defense_name = "Scout", .plan = 8, .cost = 0, .preq_idx = SMAC_PREQ_NONE},
+        {.name = "Scout", .chassis_name = "Infantry", .weapon_name = "Gun",
+         .defense_name = "Scout", .cost = 0, .preq_idx = SMAC_PREQ_NONE}
+    };
+    smac_facility test_facilities[] = {
+        {.name = "HQ", .cost = 5, .maint = 0, .preq_idx = SMAC_PREQ_NONE},
+        {.preq_idx = SMAC_PREQ_NONE}, {.preq_idx = SMAC_PREQ_NONE},
+        {.name = "Perimeter", .preq_idx = SMAC_PREQ_NONE}
+    };
+    smac_tech test_techs[] = {
+        {.name = "Test Tech", .preq1_idx = SMAC_PREQ_NONE, .preq2_idx = SMAC_PREQ_NONE}
+    };
+    char names[][SMAC_RULES_MAX_NAME] = {"First City", "Second City"};
+    smac_faction test_factions[] = {
+        {.file_stem = "TESTO", .mods = {{"FACILITY", "4"}, {"SOCIAL", "+GROWTH"},
+                                       {"SOCIAL", "+INDUSTRY"}},
+         .mod_count = 3, .base_names = names, .base_name_count = COUNT(names)}
+    };
+    const smac_rules test_rules = {
+        .chassis = test_chassis, .chassis_count = COUNT(test_chassis),
+        .reactors = test_reactors, .reactor_count = COUNT(test_reactors),
+        .weapons = test_weapons, .weapon_count = COUNT(test_weapons),
+        .defenses = test_defenses, .defense_count = COUNT(test_defenses),
+        .units = test_units, .unit_count = COUNT(test_units),
+        .facilities = test_facilities, .facility_count = COUNT(test_facilities),
+        .techs = test_techs, .tech_count = COUNT(test_techs),
+        .factions = test_factions, .faction_count = COUNT(test_factions)
+    };
+    smac_map_tile tiles[12];
+    for (size_t i = 0; i < COUNT(tiles); ++i)
+        tiles[i] = (smac_map_tile){{4u << 5, 0, 0, 1, 0, 0, 0x80, 0xff}};
+    smac_map map = {.axis_x = 4, .axis_y = 6, .tiles = tiles, .tile_count = COUNT(tiles)};
+    smac_world w = {0};
+    CHECK(!smac_world_init_from_map(&w, &test_rules, &map, seed, 0x02));
+    CHECK(w.protos[0].cost == 1 && w.protos[1].cost == 1);
+    place(&w, 0, 0, 0);
+    CHECK(!smac_world_found_base(&w, w.units[0].id, NULL, NULL));
+    smac_sim_base *b = &w.bases[0];
+    const uint64_t hq = UINT64_C(1), perimeter = UINT64_C(1) << 3;
+    CHECK(!strcmp(b->name, "First City"));
+    CHECK((b->facilities_mask[0] & (hq | perimeter)) == (hq | perimeter));
+    CHECK(b->energy_net == 1 && b->labs_out == 1 && b->economy_out == 0);
+
+    CHECK(!smac_world_set_base_prod(&w, b->id, 0, 1));
+    uint32_t scout = w.next_unit_id;
+    /* A size-one base needs two nutrient rows. A Scout needs one mineral row. */
+    b->nutrients_stored = 17 - b->nutrients_net;
+    b->minerals_stored = 8 - b->minerals_net;
+    advance(&w, 1);
+    CHECK(b->pop_size == 1 && b->nutrients_stored == 17);
+    CHECK(w.next_unit_id == scout && b->minerals_stored == 8);
+    b->nutrients_stored = 18 - b->nutrients_net;
+    b->minerals_stored = 9 - b->minerals_net;
+    advance(&w, 1);
+    CHECK(b->pop_size == 2 && b->nutrients_stored == 0);
+    CHECK(w.next_unit_id == scout + 1 && b->minerals_stored == 0);
+
+    CHECK(!smac_world_set_base_prod(&w, b->id, 0, 0));
+    b->minerals_stored = 9 - b->minerals_net;
+    uint32_t colony = w.next_unit_id;
+    advance(&w, 1);
+    CHECK(w.next_unit_id == colony + 1);
+    CHECK(w.units[w.unit_count - 1].id == colony);
+    place(&w, w.unit_count - 1, 0, 4);
+    CHECK(!smac_world_found_base(&w, colony, NULL, NULL));
+    CHECK(w.base_count == 2 && !strcmp(w.bases[1].name, "Second City"));
+    CHECK((w.bases[1].facilities_mask[0] & (hq | perimeter)) == perimeter);
+    smac_world_free(&w);
 }
 
 static uint8_t *round_trip(const smac_world *w, smac_world *copy, size_t *len)
@@ -323,6 +405,23 @@ static void test_owner_real_world(void)
     if (fixture && *fixture) {
         smac_vfs *fixtures = smac_vfs_open(fixture, NULL);
         CHECK(fixtures);
+        CHECK(!smac_vfs_read_file(fixtures, path_for_hash(fixtures, UINT64_C(0x60062f525328191f)),
+                                  SMAC_SAV_MAX_FILE_BYTES, &data, &len));
+        CHECK(!smac_sav_decode(data, len, SMAC_SAV_VARIANT_SMAC, &sav));
+        free(data);
+        CHECK(sav.human_players_mask == 0x04);
+        CHECK(!smac_world_init_from_sav(&w, &base, &sav, seed, 0));
+        CHECK(w.factions[2].is_human == 1 && w.factions[1].is_human == 0);
+        CHECK(w.base_count > 0 && w.bases[0].faction_id == 2);
+        CHECK((w.bases[0].facilities_mask[0] & UINT64_C(0x09)) == UINT64_C(0x09));
+        CHECK(w.factions[2].tech_count >= 1);
+        CHECK(!smac_world_tile_in_sight(&w, 24, 10, 2));
+        CHECK(w.bases[0].prod_is_facility == 0 && w.bases[0].prod_id == 0);
+        CHECK(w.bases[0].nutrients_stored == 1 && w.bases[0].minerals_stored == 15);
+        CHECK((smac_world_tile_at_const(&w, 21, 5)->items & SMAC_ITEM_MINERAL_RES) != 0);
+        CHECK((smac_world_tile_at_const(&w, 27, 5)->items & SMAC_ITEM_NUTRIENT_RES) != 0);
+        CHECK((smac_world_tile_at_const(&w, 25, 5)->items & SMAC_ITEM_ENERGY_RES) == 0);
+
         CHECK(!smac_rules_load(vfs, path_for_hash(vfs, UINT64_C(0x1685918632c7e40f)), &expansion));
         CHECK(!smac_vfs_read_file(fixtures, path_for_hash(fixtures, UINT64_C(0x9fbd887fe1cb8e20)),
                                   SMAC_SAV_MAX_FILE_BYTES, &data, &len));
@@ -347,6 +446,7 @@ int main(void)
 {
     test_hotseat_and_topology();
     test_found_move_zoc_combat_and_growth();
+    test_faction_calibration();
     test_native_save_reload_and_corruption();
     test_owner_real_world();
     return EXIT_SUCCESS;

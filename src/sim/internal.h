@@ -11,6 +11,7 @@ int32_t smac_sim_rule_i32(const smac_rules *r, size_t idx, size_t col, int32_t f
 int32_t smac_sim_distance(const smac_world *w, int32_t x1, int32_t y1, int32_t x2, int32_t y2);
 int smac_sim_base_radius_offset(uint8_t slot, int32_t *out_dx, int32_t *out_dy);
 void smac_sim_reveal_around(smac_world *w, int32_t x, int32_t y, int32_t radius, uint8_t faction_id);
+void smac_sim_reveal_base_radius(smac_world *w, int32_t x, int32_t y, uint8_t faction_id);
 void smac_sim_refresh_unit_tile_flag(smac_world *w, int32_t x, int32_t y);
 int smac_sim_find_unit_index(const smac_world *w, uint32_t unit_id, size_t *out_idx);
 int smac_sim_find_base_index(const smac_world *w, uint32_t base_id, size_t *out_idx);
@@ -18,9 +19,12 @@ int smac_sim_add_unit(smac_world *w, uint8_t faction_id, uint16_t proto_id,
                       int32_t x, int32_t y, int16_t home_base_id, uint32_t *out_id);
 int smac_sim_add_base(smac_world *w, uint8_t faction_id, int32_t x, int32_t y,
                       const char *name, uint8_t pop_size, uint32_t *out_id);
+int smac_sim_grant_faction_facilities(smac_world *w, size_t base_idx, int only_freefac);
 void smac_sim_recalc_base(smac_world *w, size_t base_idx);
 void smac_sim_auto_assign_workers(smac_world *w, size_t base_idx);
 void smac_sim_adjust_workers(smac_world *w, size_t base_idx);
+const smac_faction *smac_sim_faction_rules(const smac_world *w, uint8_t faction_id);
+int32_t smac_sim_faction_social_rating(const smac_world *w, uint8_t faction_id, const char *stat_name);
 int32_t smac_sim_base_free_support(const smac_world *w, uint8_t faction_id);
 int smac_sim_unit_needs_support(const smac_world *w, const smac_sim_unit *u);
 int smac_sim_base_has_facility(const smac_sim_base *b, uint16_t id);

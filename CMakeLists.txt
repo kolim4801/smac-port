@@ -350,7 +350,7 @@ target_sources(smac_core PRIVATE src/core/version.c src/core/log.c
 target_sources(smac_platform PRIVATE src/platform/settings.c src/platform/tickloop.c)
 # L0-3: render gains the deterministic scene builder + both present backends.
 target_sources(smac_render PRIVATE src/render/scene.c src/render/gles2.c src/render/soft.c
-  src/render/voxel.c src/render/iso_text.c src/render/iso.c)
+  src/render/voxel.c src/render/iso_text.c src/render/iso_assets.c src/render/iso.c)
 # L0-4: input gains the seat registry, data-driven bindings, pure touch
 # recognizer and the SDL2 event adapter (input.c keeps the module identity).
 target_sources(smac_input PRIVATE src/input/seats.c src/input/bindings.c

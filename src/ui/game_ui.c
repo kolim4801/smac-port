@@ -155,8 +155,11 @@ static int activate_tile(smac_ui_state *ui, smac_world *w, int32_t x, int32_t y)
     ui->cursor_x = x;
     ui->cursor_y = y;
     smac_tile_yield yield;
-    if (!smac_world_tile_visible(w, x, y, ui->viewer_faction) ||
-        smac_world_tile_yield(w, x, y, ui->viewer_faction, &yield)) return status(ui, "Unexplored");
+    if (!smac_world_tile_visible(w, x, y, ui->viewer_faction))
+        return status(ui, "Unexplored");
+    if (!smac_world_tile_in_sight(w, x, y, ui->viewer_faction) ||
+        smac_world_tile_yield(w, x, y, ui->viewer_faction, &yield))
+        return status(ui, "Explored (fog)");
     snprintf(ui->status_msg, sizeof ui->status_msg, "Nutrients %" PRId32 "  Minerals %" PRId32
              "  Energy %" PRId32, yield.nutrients, yield.minerals, yield.energy);
     return 1;
@@ -214,7 +217,7 @@ int smac_ui_handle_event(smac_ui_state *ui, smac_world *w, smac_seats *seats, co
         ui->pointer_device = -1;
     }
     smac_ui_layout lay;
-    smac_ui_compute_layout(ui->viewport_w, ui->viewport_h, &lay);
+    smac_ui_compute_layout_for_ui(ui, ui->viewport_w, ui->viewport_h, &lay);
     if (ui->screen == SMAC_UI_SCREEN_BASE) return smac_ui_handle_base_event(ui, w, &lay, ev);
     if (ui->screen == SMAC_UI_SCREEN_MENU) return smac_ui_handle_menu_event(ui, w, seats, &lay, ev);
     switch (ev->cmd) {
@@ -261,6 +264,22 @@ int smac_ui_handle_event(smac_ui_state *ui, smac_world *w, smac_seats *seats, co
         int32_t px = ui->pointer_x, py = ui->pointer_y, x, y;
         for (unsigned i = 0; i < SMAC_UI_BAR_COUNT; ++i)
             if (smac_ui_rect_contains(&lay.bar_buttons[i], px, py)) return bar_action(ui, w, seats, i);
+        if (ui->show_minimap && smac_ui_rect_contains(&lay.minimap, px, py)) {
+            int32_t width = lay.minimap.w - 2, height = lay.minimap.h - 2;
+            uint32_t cols = w->axis_x / 2u, rows = w->axis_y;
+            if (width > 0 && height > 0 && cols && rows) {
+                int32_t mx = px - (lay.minimap.x + 1);
+                int32_t my = py - (lay.minimap.y + 1);
+                if (mx < 0) mx = 0;
+                else if (mx >= width) mx = width - 1;
+                if (my < 0) my = 0;
+                else if (my >= height) my = height - 1;
+                int32_t ty = (int32_t)((uint64_t)my * rows / (uint32_t)height);
+                int32_t tx = (int32_t)(2u * ((uint64_t)mx * cols / (uint32_t)width)) + (ty & 1);
+                smac_ui_center_on(ui, w, tx, ty);
+            }
+            return 1;
+        }
         if (py < lay.top_bar.h || py >= lay.bottom_bar.y ||
             smac_iso_pick_tile(w, &ui->cam, ui->viewer_faction, ui->viewport_w,
                                ui->viewport_h, px, py, &x, &y)) return 0;

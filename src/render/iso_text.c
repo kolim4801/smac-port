@@ -18,6 +18,7 @@ void smac_iso_assets_free(smac_iso_assets *a)
     for (unsigned i = 0; i < SMAC_ISO_MODEL_COUNT; ++i) smac_cvr_free(&a->models[i]);
     smac_voxel_cache_free(&a->voxel_cache);
     if (a->has_font) smac_ttf_close(&a->font);
+    smac_iso_assets_free_extra(a);
     memset(a, 0, sizeof(*a));
 }
 
@@ -139,7 +140,7 @@ int smac_iso_assets_load_font_ttf(smac_iso_assets *a, const uint8_t *data,
 uint32_t smac_iso_faction_color(uint8_t f)
 {
     static const uint32_t colors[] = {
-        0xCC2244, 0x38B860, 0xD44838, 0xF0F4F8, 0x3888E0, 0xE8B830, 0xE07828, 0x58B8C8
+        0x808088, 0x20B030, 0x2058F0, 0xD0DCE8, 0xE8C820, 0x788C90, 0xE87820, 0x48B8E8
     };
     return colors[f < 8 ? f : 0];
 }

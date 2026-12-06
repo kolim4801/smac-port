@@ -22,8 +22,24 @@ void smac_ui_center_on(smac_ui_state *ui, const smac_world *w, int32_t tx, int32
     if ((uint32_t)ty >= w->axis_y) ty = (int32_t)(w->axis_y - 1);
     tx = smac_world_wrap_x(w, tx);
     if (((int64_t)tx + ty) & 1) tx = smac_world_wrap_x(w, tx + 1);
-    ui->cam.center_x = ui->cursor_x = tx;
-    ui->cam.center_y = ui->cursor_y = ty;
+    ui->cursor_x = tx;
+    ui->cursor_y = ty;
+    int32_t cy = ty;
+    if (w->axis_y >= 24 && ui->viewport_h >= 480) {
+        int32_t hh = (ui->cam.tile_h ? ui->cam.tile_h : SMAC_ISO_DEFAULT_TILE_H) / 2;
+        int32_t min_cy = hh > 0 ? (int32_t)(ui->viewport_h / 2) / hh - 2 : 0;
+        if (min_cy < 0) min_cy = 0;
+        if (min_cy >= (int32_t)(w->axis_y / 2)) min_cy = (int32_t)(w->axis_y / 2) - 1;
+        int32_t max_cy = (int32_t)w->axis_y - 1 - min_cy;
+        if (cy < min_cy) cy = min_cy;
+        else if (cy > max_cy) cy = max_cy;
+        if (((int64_t)tx + cy) & 1) {
+            if (cy < (int32_t)w->axis_y - 1) ++cy;
+            else --cy;
+        }
+    }
+    ui->cam.center_x = tx;
+    ui->cam.center_y = cy;
     ui->cam.pan_px_x = ui->cam.pan_px_y = 0;
 }
 

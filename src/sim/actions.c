@@ -2,6 +2,7 @@
 #include "sim/internal.h"
 
 #include <stdio.h>
+#include <string.h>
 
 static int coords_is_coastal(const smac_world *w, int32_t x, int32_t y)
 {
@@ -316,6 +317,30 @@ static void set_default_production(const smac_world *w, smac_sim_base *b)
     b->prod_id = 0;
 }
 
+static int pick_faction_base_name(const smac_world *w, uint8_t fac, int is_sea,
+                                  char *out, size_t cap)
+{
+    const smac_faction *rf = smac_sim_faction_rules(w, fac);
+    if (!rf) return 0;
+    for (int water = is_sea; water >= 0; --water) {
+        char (*candidates)[SMAC_RULES_MAX_NAME] =
+            water ? rf->water_base_names : rf->base_names;
+        size_t count = water ? rf->water_base_name_count : rf->base_name_count;
+        if (!candidates) continue;
+        for (size_t k = 0; k < count; ++k) {
+            if (!candidates[k][0]) continue;
+            snprintf(out, cap, "%s", candidates[k]);
+            size_t j = 0;
+            for (; j < w->base_count; ++j) {
+                if (w->bases[j].alive && strcmp(out, w->bases[j].name) == 0)
+                    break;
+            }
+            if (j == w->base_count) return 1;
+        }
+    }
+    return 0;
+}
+
 int smac_world_found_base(smac_world *w, uint32_t unit_id, const char *name_opt,
                           uint32_t *out_base_id)
 {
@@ -328,8 +353,9 @@ int smac_world_found_base(smac_world *w, uint32_t unit_id, const char *name_opt,
         u->proto_id >= w->proto_count) return -1;
     const smac_sim_proto *p = &w->protos[u->proto_id];
     const smac_sim_tile *t = smac_world_tile_at_const(w, u->x, u->y);
-    if (!t || u->moves_thirds <= 0 || p->plan != 8 || p->triad > 1 ||
-        (t->altitude_level <= SMAC_MAP_SEA_LEVEL_MAX) != p->triad)
+    if (!t) return -1;
+    int is_sea = t->altitude_level <= SMAC_MAP_SEA_LEVEL_MAX;
+    if (u->moves_thirds <= 0 || p->plan != 8 || p->triad > 1 || is_sea != p->triad)
         return -1;
     if (strongest_enemy(w, u->x, u->y, fac, NULL) != w->unit_count) return -1;
     for (size_t j = 0; j < w->base_count; ++j) {
@@ -337,10 +363,11 @@ int smac_world_found_base(smac_world *w, uint32_t unit_id, const char *name_opt,
         if (b->alive && smac_sim_distance(w, u->x, u->y, b->x, b->y) <= 1) return -1;
     }
     smac_sim_faction *f = &w->factions[fac];
-    char name[SMAC_RULES_MAX_ID + 16];
+    char name[SMAC_SIM_NAME_BYTES];
     if (!name_opt || !*name_opt) {
-        snprintf(name, sizeof(name), "%s Base %u", f->file_stem,
-                 (unsigned)(f->bases_founded + 1));
+        if (!pick_faction_base_name(w, fac, is_sea, name, sizeof(name)))
+            snprintf(name, sizeof(name), "%s Base %u", f->file_stem,
+                     (unsigned)(f->bases_founded + 1));
         name_opt = name;
     }
     uint32_t id;
@@ -490,14 +517,24 @@ int smac_world_end_turn(smac_world *w)
 {
     if (!w || !w->active_faction || w->active_faction >= SMAC_SIM_MAX_FACTIONS) return -1;
     uint8_t fac = w->active_faction;
-    int32_t growth = smac_sim_rule_i32(w->rules, 5, 0, 10);
+    int32_t base_growth = smac_sim_rule_i32(w->rules, 5, 0, 10);
+    int32_t base_mult = smac_sim_rule_i32(w->rules, 6, 0, 10);
+    int32_t growth_rating = smac_sim_faction_social_rating(w, fac, "GROWTH");
+    int32_t industry_rating = smac_sim_faction_social_rating(w, fac, "INDUSTRY");
+    if (base_growth < 1) base_growth = 1;
+    if (base_mult < 1) base_mult = 1;
+    if (growth_rating < -3) growth_rating = -3;
+    if (growth_rating > 5) growth_rating = 5;
+    if (industry_rating < -3) industry_rating = -3;
+    if (industry_rating > 5) industry_rating = 5;
+    int32_t growth = (int32_t)(((int64_t)base_growth * (10 - growth_rating) + 5) / 10);
+    int32_t mult = (int32_t)(((int64_t)base_mult * (10 - industry_rating) + 5) / 10);
+    if (growth < 1) growth = 1;
+    if (mult < 1) mult = 1;
     int32_t limit = smac_sim_rule_i32(w->rules, 12, 0, 7);
     int32_t limit_mid = smac_sim_rule_i32(w->rules, 13, 0, 14);
-    int32_t mult = smac_sim_rule_i32(w->rules, 6, 0, 10);
-    if (growth < 1) growth = 1;
     if (limit < 1) limit = 1;
     if (limit_mid < limit) limit_mid = limit;
-    if (mult < 1) mult = 1;
     for (size_t i = 0; i < w->base_count; ++i) {
         smac_sim_base *b = &w->bases[i];
         if (!b->alive || b->faction_id != fac) continue;
@@ -619,6 +656,8 @@ int smac_world_end_turn(smac_world *w)
             for (size_t i = 0; i < w->base_count; ++i) {
                 smac_sim_base *b = &w->bases[i];
                 if (!b->alive || b->faction_id != fac) continue;
+                if (smac_sim_grant_faction_facilities(w, i, 1))
+                    smac_sim_recalc_base(w, i);
                 if (!valid_production(w, b, b->prod_is_facility, b->prod_id))
                     set_default_production(w, b);
             }

@@ -2,6 +2,8 @@
 #include "sim/internal.h"
 #include "core/replay.h"
 
+#include <string.h>
+
 static smac_tile_yield resource(const smac_rules *r, size_t i, smac_tile_yield fallback)
 {
     if (!r || !r->resources || i >= r->resource_count) return fallback;
@@ -210,29 +212,41 @@ static int ci_equal(const char *a, const char *b, size_t limit)
     return 1;
 }
 
+const smac_faction *smac_sim_faction_rules(const smac_world *w, uint8_t faction_id)
+{
+    if (!w || !w->rules || !w->rules->factions ||
+        !faction_id || faction_id >= SMAC_SIM_MAX_FACTIONS) return NULL;
+    const char *stem = w->factions[faction_id].file_stem;
+    for (size_t i = 0; i < w->rules->faction_count; ++i) {
+        const smac_faction *f = &w->rules->factions[i];
+        if (ci_equal(f->file_stem, stem, sizeof f->file_stem)) return f;
+    }
+    return NULL;
+}
+
+int32_t smac_sim_faction_social_rating(const smac_world *w, uint8_t faction_id, const char *stat_name)
+{
+    const smac_faction *f = smac_sim_faction_rules(w, faction_id);
+    if (!f || !stat_name || !*stat_name) return 0;
+    size_t stat_size = strlen(stat_name) + 1;
+    int32_t rating = 0;
+    for (size_t m = 0; m < f->mod_count && m < SMAC_RULES_MAX_MODS; ++m) {
+        const smac_faction_mod *mod = &f->mods[m];
+        if (!ci_equal(mod->kind, "SOCIAL", sizeof "SOCIAL")) continue;
+        char sign = mod->value[0];
+        if (sign != '+' && sign != '-') continue;
+        int32_t count = 1;
+        while (count < 5 && mod->value[count] == sign) ++count;
+        if (stat_size <= sizeof mod->value - (size_t)count &&
+            ci_equal(mod->value + count, stat_name, stat_size))
+            rating += sign == '+' ? count : -count;
+    }
+    return rating;
+}
+
 int32_t smac_sim_base_free_support(const smac_world *w, uint8_t faction_id)
 {
-    int32_t support_rating = 0;
-    if (w && w->rules && w->rules->factions &&
-        faction_id > 0 && faction_id < SMAC_SIM_MAX_FACTIONS) {
-        const char *stem = w->factions[faction_id].file_stem;
-        for (size_t i = 0; i < w->rules->faction_count; ++i) {
-            const smac_faction *f = &w->rules->factions[i];
-            if (!ci_equal(f->file_stem, stem, sizeof f->file_stem)) continue;
-            for (size_t m = 0; m < f->mod_count && m < SMAC_RULES_MAX_MODS; ++m) {
-                const smac_faction_mod *mod = &f->mods[m];
-                if (!ci_equal(mod->kind, "SOCIAL", sizeof "SOCIAL")) continue;
-                char sign = mod->value[0];
-                if (sign != '+' && sign != '-') continue;
-                int32_t count = 1;
-                while (count < 4 && mod->value[count] == sign) ++count;
-                if (ci_equal(mod->value + count, "SUPPORT", sizeof "SUPPORT" - 1))
-                    support_rating += sign == '+' ? count : -count;
-            }
-            break;
-        }
-    }
-    int32_t free_units = 2 + support_rating;
+    int32_t free_units = 2 + smac_sim_faction_social_rating(w, faction_id, "SUPPORT");
     if (free_units < 0) return 0;
     if (free_units > 4) return 4;
     return free_units;
@@ -272,8 +286,8 @@ void smac_sim_recalc_base(smac_world *w, size_t base_idx)
 
     int64_t min_pct = 100;
     int64_t econ_pct = 100, labs_pct = 100;
-    int64_t econ = total_e > 0 ? total_e / 2 + total_e % 2 : 0;
-    int64_t labs = total_e > 0 ? total_e / 2 : 0;
+    int64_t labs = total_e > 0 ? (total_e + 1) / 2 : 0;
+    int64_t econ = total_e > 0 ? total_e - labs : 0;
     for (uint16_t slot = 6; slot <= 22 && slot < facility_count; ++slot) {
         if (!smac_sim_base_has_facility(b, slot)) continue;
         if (slot >= 18 && slot <= 21) min_pct += 50;

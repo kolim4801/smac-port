@@ -105,6 +105,7 @@ typedef struct smac_sav_header {
     uint8_t is_obfuscated_multiplayer;
     uint8_t has_scenario_path;
     uint8_t has_history_block;
+    uint8_t human_players_mask;
     uint32_t game_flags;
     uint32_t game_rules;
     uint32_t game_more_rules;
@@ -124,6 +125,7 @@ typedef struct smac_sav {
     uint8_t is_smax;
     uint8_t has_scenario_path;
     uint8_t has_history_block;
+    uint8_t human_players_mask;
     uint32_t game_flags;
     uint32_t game_rules;
     uint32_t game_more_rules;

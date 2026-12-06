@@ -7,7 +7,9 @@
 enum {
     SMAC_UI_TOP_BAR_H = 28,
     SMAC_UI_BOTTOM_BAR_H = 44,
-    SMAC_UI_PROD_VISIBLE_ROWS = 10
+    SMAC_UI_PROD_VISIBLE_ROWS = 10,
+    SMAC_UI_CONSOLE_REF_W = 1024,
+    SMAC_UI_CONSOLE_REF_H = 257,
 };
 
 typedef struct smac_ui_rect {
@@ -37,9 +39,13 @@ typedef struct smac_ui_layout {
     smac_ui_rect menu_items[SMAC_UI_MENU_COUNT];
     smac_ui_rect handover_panel;
     smac_ui_rect handover_ready_btn;
+    uint8_t has_console;
+    smac_ui_rect console_panel;
 } smac_ui_layout;
 
 void smac_ui_compute_layout(unsigned vw, unsigned vh, smac_ui_layout *out);
+void smac_ui_compute_layout_for_ui(const smac_ui_state *ui, unsigned vw, unsigned vh,
+                                    smac_ui_layout *out);
 int smac_ui_rect_contains(const smac_ui_rect *r, int32_t px, int32_t py);
 const smac_sim_unit *smac_ui_find_unit(const smac_world *w, uint32_t unit_id);
 const smac_sim_base *smac_ui_find_base(const smac_world *w, uint32_t base_id);

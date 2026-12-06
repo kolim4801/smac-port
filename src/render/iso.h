@@ -12,9 +12,9 @@
 #include <stdint.h>
 
 enum {
-    SMAC_ISO_DEFAULT_TILE_W = 64,
-    SMAC_ISO_DEFAULT_TILE_H = 32,
-    SMAC_ISO_DEFAULT_ELEV_PX = 8
+    SMAC_ISO_DEFAULT_TILE_W = 80,
+    SMAC_ISO_DEFAULT_TILE_H = 40,
+    SMAC_ISO_DEFAULT_ELEV_PX = 10
 };
 
 enum smac_iso_biome {
@@ -47,6 +47,54 @@ typedef struct smac_iso_swatch {
     uint32_t *rgba;
 } smac_iso_swatch;
 
+typedef struct smac_iso_sprite {
+    uint32_t *rgba;
+    uint16_t w;
+    uint16_t h;
+    int16_t anchor_x;
+    int16_t anchor_y;
+} smac_iso_sprite;
+
+enum smac_iso_ter_sprite {
+    SMAC_TER_MONOLITH = 0,
+    SMAC_TER_NUTRIENT_SEA,
+    SMAC_TER_NUTRIENT_LAND,
+    SMAC_TER_MINERAL_SEA,
+    SMAC_TER_MINERAL_LAND,
+    SMAC_TER_ENERGY_SEA,
+    SMAC_TER_ENERGY_LAND,
+    SMAC_TER_MINE_SEA,
+    SMAC_TER_MINE_LAND,
+    SMAC_TER_SOLAR_SEA,
+    SMAC_TER_SOLAR_LAND,
+    SMAC_TER_KELP,
+    SMAC_TER_CONDENSER,
+    SMAC_TER_MIRROR,
+    SMAC_TER_BOREHOLE,
+    SMAC_TER_POD_SEA,
+    SMAC_TER_POD_LAND,
+    SMAC_TER_FARM,
+    SMAC_TER_ENRICHER,
+    SMAC_TER_COUNT
+};
+
+enum smac_iso_color_role {
+    SMAC_ISO_COLOR_PRIMARY = 0,
+    SMAC_ISO_COLOR_TEXT = 1,
+    SMAC_ISO_COLOR_BORDER = 2,
+    SMAC_ISO_COLOR_VEHICLE = 3
+};
+
+typedef struct smac_iso_faction_art {
+    smac_iso_sprite base_sprites[6][4];
+    smac_iso_sprite logo;
+    uint32_t primary_rgb;
+    uint32_t text_rgb;
+    uint32_t border_rgb;
+    uint32_t vehicle_rgb;
+    uint8_t loaded;
+} smac_iso_faction_art;
+
 typedef struct smac_iso_assets {
     smac_iso_swatch biomes[SMAC_ISO_BIOME_COUNT];
     uint8_t has_biome[SMAC_ISO_BIOME_COUNT];
@@ -55,6 +103,9 @@ typedef struct smac_iso_assets {
     smac_voxel_cache voxel_cache;
     smac_ttf font;
     uint8_t has_font;
+    smac_iso_sprite ter_sprites[SMAC_TER_COUNT];
+    smac_iso_faction_art faction_art[8];
+    smac_iso_sprite console_bezel;
 } smac_iso_assets;
 
 typedef struct smac_iso_camera {
@@ -69,6 +120,13 @@ typedef struct smac_iso_camera {
 
 void smac_iso_assets_init(smac_iso_assets *a);
 void smac_iso_assets_free(smac_iso_assets *a);
+int smac_iso_assets_load_ter_pcx(smac_iso_assets *a, const uint8_t *pcx,
+                                 size_t len);
+int smac_iso_assets_load_faction_pcx(smac_iso_assets *a, uint8_t faction_id,
+                                     const uint8_t *pcx, size_t len);
+int smac_iso_assets_load_console_pcx(smac_iso_assets *a, const uint8_t *pcx,
+                                     size_t len);
+void smac_iso_assets_free_extra(smac_iso_assets *a);
 int smac_iso_assets_load_terrain_pcx(smac_iso_assets *a, const uint8_t *data,
                                      size_t len);
 int smac_iso_assets_load_model_cvr(smac_iso_assets *a, unsigned slot,
@@ -78,6 +136,8 @@ int smac_iso_assets_load_font_ttf(smac_iso_assets *a, const uint8_t *data,
 
 /* Returns the faction color as 0x00RRGGBB. */
 uint32_t smac_iso_faction_color(uint8_t faction_id);
+uint32_t smac_iso_faction_color_ex(const smac_iso_assets *a, uint8_t faction_id,
+                                   int role);
 int smac_iso_tile_to_screen(const smac_world *w, const smac_iso_camera *cam,
                             uint8_t viewer_faction, int32_t tx, int32_t ty,
                             unsigned vw, unsigned vh, int32_t *out_sx,
@@ -96,6 +156,9 @@ int smac_iso_render_world(const smac_world *w, smac_iso_assets *assets,
 
 void smac_iso_draw_rect(uint32_t *fb, unsigned vw, unsigned vh, int32_t x,
                         int32_t y, int32_t w, int32_t h, uint32_t rgba);
+void smac_iso_blit_sprite(uint32_t *fb, unsigned vw, unsigned vh,
+                          const smac_iso_sprite *sp, int32_t dx, int32_t dy,
+                          uint32_t dst_w, uint32_t dst_h);
 void smac_iso_draw_text(smac_iso_assets *assets, uint32_t *fb, unsigned vw,
                         unsigned vh, int32_t x, int32_t y, const char *text,
                         uint32_t rgba);

@@ -240,6 +240,7 @@ static int probe_prefix(const uint8_t *data, size_t len, int is_smax,
     }
 
     h.has_history_block = (h.game_rules & SMAC_SAV_RULES_HISTORY_FLAG) != 0u;
+    h.human_players_mask = (len > hshift + 100u) ? (uint8_t)(header[100] & 0xfeu) : 0u;
     h.has_scenario_path = (uint8_t)((h.scenario_flags & (uint32_t)SMAC_SAV_SCENARIO_PATH_FLAG) != 0u);
     h.is_obfuscated_multiplayer = (h.scenario_flags & SMAC_SAV_MP_OBFUSCATED_FLAG) != 0u;
     if (h.is_obfuscated_multiplayer && !is_smax) {
@@ -403,6 +404,7 @@ int smac_sav_decode(const uint8_t *data, size_t len, smac_sav_variant variant,
     tmp->is_smax = hdr.is_smax;
     tmp->has_scenario_path = hdr.has_scenario_path;
     tmp->has_history_block = hdr.has_history_block;
+    tmp->human_players_mask = hdr.human_players_mask;
     tmp->game_flags = hdr.game_flags;
     tmp->game_rules = hdr.game_rules;
     tmp->game_more_rules = hdr.game_more_rules;

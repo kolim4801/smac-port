@@ -293,9 +293,7 @@ int main(int argc, char **argv)
   int have_seed = 0;
   const char *settings_path = "smacport.ini";
   const char *save_path = "smacport-save.smac";
-  smac_session_cfg scfg = {
-    .human_mask = 0x02,
-  };
+  smac_session_cfg scfg = {0};
   const char *screenshot_path = NULL;
   smac_log_level lvl = SMAC_LOG_INFO;
   enum smac_render_path path = SMAC_RENDER_AUTO;
