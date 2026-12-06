@@ -294,6 +294,7 @@ void smac_sim_recalc_base(smac_world *w, size_t base_idx)
 {
     if (!w || base_idx >= w->base_count) return;
     smac_sim_base *b = &w->bases[base_idx];
+    int64_t commerce = smac_sim_base_commerce(w, base_idx);
     int64_t total_n = 0, total_m = 0, total_e = 0;
     int32_t eco_tiles = 0;
     const smac_sim_tile *seen[SMAC_SIM_BASE_RADIUS_TILES];
@@ -455,7 +456,7 @@ void smac_sim_recalc_base(smac_world *w, size_t base_idx)
                 }
             }
         }
-        int64_t usable_e = total_e - ineff;
+        int64_t usable_e = total_e - ineff + commerce;
         psych = (usable_e * ap + 50) / 100;
         int64_t rem = usable_e - psych;
         labs = el_sum > 0 ? (rem * al + el_sum / 2) / el_sum : 0;
@@ -481,7 +482,8 @@ void smac_sim_recalc_base(smac_world *w, size_t base_idx)
         if (drones > workers_pop) drones = workers_pop;
         if (talents > workers_pop - drones) talents = workers_pop - drones;
         flags = b->state_flags & SMAC_BASE_FLAG_HURRIED;
-        if (drones > talents && !no_riots) flags |= SMAC_BASE_FLAG_RIOT;
+        if (!no_riots && (drones > talents || b->probe_riot_turns > 0))
+            flags |= SMAC_BASE_FLAG_RIOT;
         if (!drones && b->pop_size >= 3 && talents >= (b->pop_size + 1) / 2)
             flags |= SMAC_BASE_FLAG_GOLDEN_AGE;
         if (pass == 0 && !(flags & SMAC_BASE_FLAG_GOLDEN_AGE)) break;
@@ -503,7 +505,7 @@ void smac_sim_recalc_base(smac_world *w, size_t base_idx)
     int64_t net_m = total_m - (int64_t)support_cost;
     b->nutrients_net = clamp_i32(net_n);
     b->minerals_net = clamp_i32(net_m);
-    b->energy_net = clamp_i32(total_e);
+    b->energy_net = clamp_i32(total_e + commerce);
     b->economy_out = clamp_i32(econ);
     b->labs_out = clamp_i32(labs);
     b->psych_out = clamp_i32(psych);
@@ -563,6 +565,12 @@ uint64_t smac_world_hash(const smac_world *w)
         for (size_t j = 0; j < SMAC_RULES_SOCIO_CATEGORIES; ++j) MIX(f->socio[j]);
         MIX(f->alloc_econ); MIX(f->alloc_psych); MIX(f->alloc_labs); MIX(f->difficulty);
         MIX(f->tried_chassis_mask); WIDE(f->tried_weapon_mask); MIX(f->tried_armor_mask);
+        for (size_t j = 0; j < SMAC_SIM_MAX_FACTIONS; ++j) {
+            MIX(f->diplo_flags[j]); MIX(f->truce_turns[j]); MIX(f->loan_turns[j]);
+            MIX(f->loan_payment[j]); MIX(f->attitude[j]);
+        }
+        MIX(f->integrity); MIX(f->minor_atrocities); MIX(f->major_atrocities);
+        MIX(f->sanctions_turns); MIX(f->council_expelled);
     }
     WIDE(w->proto_count);
     for (size_t i = 0; i < w->proto_count; ++i) {
@@ -597,8 +605,27 @@ uint64_t smac_world_hash(const smac_world *w)
         for (size_t j = 0; j < SMAC_SIM_MAX_BASE_SPECS; ++j) MIX(b->specialist_types[j]);
         MIX(b->drones); MIX(b->talents); MIX(b->state_flags);
         MIX(b->energy_ineff); MIX(b->eco_damage);
+        MIX(b->probe_riot_turns);
     }
     MIX(w->next_unit_id); MIX(w->next_base_id);
+    MIX(w->next_offer_id);
+    for (size_t i = 0; i < SMAC_SIM_MAX_OFFERS; ++i) {
+        const smac_diplo_offer *o = &w->offers[i];
+        MIX(o->id); MIX(o->active); MIX(o->kind); MIX(o->from_faction); MIX(o->to_faction);
+        MIX(o->give_maps); MIX(o->want_maps); MIX(o->give_commlink); MIX(o->want_commlink);
+        MIX(o->give_tech); MIX(o->want_tech); MIX(o->give_energy); MIX(o->want_energy);
+        MIX(o->give_loan_payment); MIX(o->give_loan_turns);
+        MIX(o->give_base_id); MIX(o->want_base_id); MIX(o->created_turn);
+    }
+    const smac_council_state *c = &w->council;
+    MIX(c->governor_faction); MIX(c->global_trade_pact); MIX(c->charter_repealed);
+    MIX(c->core_salvaged); MIX(c->solar_shade_level); MIX(c->polar_caps_melted);
+    MIX(c->last_council_turn); MIX(c->session_active); MIX(c->caller_faction);
+    MIX(c->proposal_idx); MIX(c->candidate_a); MIX(c->candidate_b);
+    MIX(c->eligible_mask); MIX(c->voted_mask);
+    for (size_t i = 0; i < SMAC_SIM_MAX_FACTIONS; ++i) MIX(c->votes[i]);
+    MIX(c->last_passed); MIX(c->last_proposal_idx);
+    MIX(w->victory_type); MIX(w->victory_faction);
 #undef TEXT
 #undef WIDE
 #undef MIX

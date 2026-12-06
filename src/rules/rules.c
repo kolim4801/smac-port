@@ -47,6 +47,7 @@ void smac_rules_free(smac_rules *r)
     free(r->citizens);
     free(r->socio_models);
     free(r->natural_landmarks);
+    free(r->proposals);
     memset(r, 0, sizeof *r);
 }
 
@@ -1244,6 +1245,17 @@ static int load_diff(const smac_txt_doc *doc, smac_rules *r)
     return 0;
 }
 
+static int parse_proposal(const smac_rules *r, const char *line, void *entry)
+{
+    rules_csv csv;
+    const char **f = csv.fields;
+    smac_proposal *row = entry;
+
+    size_t cols = trim_trailing_empty(f, split_row(&csv, line));
+    return cols != 3u || !f[0][0] || COPY(row->name, f[0]) ||
+           PREQ(row, f[1]) || COPY(row->desc, f[2]);
+}
+
 static int parse_natural_landmark(const smac_rules *r, const char *line, void *entry)
 {
     rules_csv csv;
@@ -1307,6 +1319,7 @@ static int load_tables(const smac_txt_doc *doc, smac_rules *r)
              0, parse_resource_info) ||
         LOAD(time_controls, time_control_count, "TIMECONTROLS", SMAC_RULES_TIMECONTROL_SLOTS,
              0, parse_time_control) ||
+        LOAD(proposals, proposal_count, "PROPOSALS", SMAC_RULES_MAX_PROPOSALS, 0, parse_proposal) ||
         LOAD(natural_landmarks, natural_landmark_count, "NATURAL", SMAC_RULES_MAX_NATURAL,
              0, parse_natural_landmark) ||
         load_worldbuilder(doc, r) || load_citizens(doc, r) ||
@@ -1374,6 +1387,7 @@ static int valid_tables(const smac_rules *r)
            r->time_controls && r->time_control_count == SMAC_RULES_TIMECONTROL_SLOTS &&
            r->citizens && r->citizen_count == SMAC_RULES_CITIZEN_SLOTS &&
            r->socio_models && r->socio_model_count == SMAC_RULES_SOCIO_MODELS &&
+           TABLE(proposals, proposal_count, SMAC_RULES_MAX_PROPOSALS) &&
            TABLE(natural_landmarks, natural_landmark_count, SMAC_RULES_MAX_NATURAL) &&
            TABLE(facilities, facility_count, SMAC_RULES_MAX_FACILITIES) &&
            TABLE(factions, faction_count, SMAC_RULES_MAX_FACTIONS);
@@ -1587,6 +1601,13 @@ int smac_rules_validate(const smac_rules *r)
     }
     for (size_t i = 0; i < 8u; ++i) {
         if (!valid_str(r->diff_adjectives[i], sizeof r->diff_adjectives[i]))
+            return -1;
+    }
+
+    for (size_t i = 0; i < r->proposal_count; ++i) {
+        const smac_proposal *row = &r->proposals[i];
+        if (!valid_str(row->name, sizeof row->name) ||
+            row->preq_idx < SMAC_PREQ_DISABLE || row->preq_idx >= (int32_t)r->tech_count)
             return -1;
     }
 

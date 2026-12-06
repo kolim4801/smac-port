@@ -23,6 +23,7 @@ void smac_sim_set_default_production(const smac_world *w, smac_sim_base *b);
 int32_t smac_sim_rule_tech_idx(const smac_rules *r, size_t row_idx);
 
 int smac_sim_valid_rules_ptrs(const smac_rules *r);
+uint64_t smac_sim_rules_fingerprint_v4(const smac_rules *r);
 int smac_sim_rules_has_hq(const smac_rules *r);
 int32_t smac_sim_rule_i32(const smac_rules *r, size_t idx, size_t col, int32_t fallback);
 int32_t smac_sim_distance(const smac_world *w, int32_t x1, int32_t y1, int32_t x2, int32_t y2);
@@ -67,6 +68,21 @@ int smac_sim_terraform_tile_legal(const smac_world *w, const smac_sim_unit *u, u
 void smac_sim_cancel_illegal_terraforms(smac_world *w, int32_t x, int32_t y);
 void smac_sim_advance_terraforming(smac_world *w, uint8_t faction_id);
 void smac_sim_check_base_ecology(smac_world *w, size_t base_idx);
+
+int smac_sim_is_pact(const smac_world *w, uint8_t faction_id, uint8_t other_faction);
+int smac_sim_tile_passable_for_triad(const smac_world *w, int32_t x, int32_t y,
+                                    const smac_sim_tile *t, uint8_t triad);
+void smac_sim_update_contacts(smac_world *w);
+void smac_sim_update_contacts_near(smac_world *w, uint8_t faction_id, int32_t x, int32_t y, int radius);
+void smac_sim_prune_stale_offers(smac_world *w);
+void smac_sim_on_hostile_act(smac_world *w, uint8_t attacker, uint8_t defender);
+void smac_sim_record_atrocity(smac_world *w, uint8_t offender, uint8_t victim, int major);
+int32_t smac_sim_base_commerce(const smac_world *w, size_t base_idx);
+void smac_sim_advance_diplomacy_turn(smac_world *w, uint8_t faction_id);
+void smac_sim_advance_diplomacy_round(smac_world *w);
+void smac_sim_transfer_base(smac_world *w, size_t base_idx, uint8_t new_faction);
+void smac_sim_grant_tech(smac_world *w, uint8_t faction_id, int32_t tech_idx);
+void smac_sim_destroy_base_cleanup(smac_world *w, int32_t dst_x, int32_t dst_y, int32_t blast, const uint8_t *fac_lost, const uint8_t *destroyed);
 
 int smac_sim_can_attack_unit(const smac_world *w, const smac_sim_unit *att,
                              const smac_sim_unit *def, const smac_sim_tile *dst);

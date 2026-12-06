@@ -331,7 +331,8 @@ static int write_rules_ex(int dir, const char *name, const char *preq,
     for (size_t i = 6; written >= 0 && i < 14u; ++i)
         written = fprintf(file, "Adj%zu\n", i);
     if (written >= 0)
-        written = fprintf(file, "#NATURAL\n%sSiteTwo, Two\n#FACTIONS\n%s, FAC1\n%s",
+        written = fprintf(file, "#PROPOSALS\nPropOne, None, DescOne\n"
+                          "#NATURAL\n%sSiteTwo, Two\n#FACTIONS\n%s, FAC1\n%s",
                           opts.natural_row ? opts.natural_row : "SiteOne, One\n",
                           faction_stem,
                           opts.extra_faction ? opts.extra_faction : "");
@@ -522,6 +523,7 @@ static int test_rules_synthetic_sandbox(void)
     SCHECK(base.diff_levels[0][0] != '\0');
     SCHECK(base.diff_adjectives[7][0] != '\0');
     SCHECK(base.natural_landmark_count == 2u);
+    SCHECK(base.proposal_count == 1u);
     base.citizens[0].preq_idx = SMAC_PREQ_NONE;
     SCHECK(smac_rules_validate(&base) != 0);
     base.citizens[0].preq_idx = 0;
@@ -768,7 +770,7 @@ static int test_rules_owner(void)
     SCHECK(base.terrain_count == 20u && base.resource_count == 9u &&
            base.has_worldbuilder == 1 && base.time_control_count == 6u &&
            base.citizen_count == 10u && base.socio_model_count == 16u &&
-           base.natural_landmark_count == 14u);
+           base.natural_landmark_count == 14u && base.proposal_count == 11u);
     SCHECK(base.resources[5].minerals == SMAC_RESOURCE_IGNORED);
     SCHECK(base.socio_models[5].deltas[0] == 2 && base.socio_models[5].deltas[7] == -3 &&
            base.socio_models[5].deltas[5] == -5);
@@ -787,7 +789,7 @@ static int test_rules_owner(void)
     SCHECK(expansion.terrain_count == 20u && expansion.resource_count == 9u &&
            expansion.has_worldbuilder == 1 && expansion.time_control_count == 6u &&
            expansion.citizen_count == 10u && expansion.socio_model_count == 16u &&
-           expansion.natural_landmark_count == 16u);
+           expansion.natural_landmark_count == 16u && expansion.proposal_count == 11u);
     SCHECK(expansion.facilities[68].is_project == 0 &&
            expansion.facilities[69].is_project == 1);
     SCHECK(smac_rules_validate(&expansion) == 0);

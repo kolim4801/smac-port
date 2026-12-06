@@ -7,8 +7,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define MIX(v) smac_replay_mix_u32(&hash, 'i', (uint32_t)(v))
-#define WIDE(v) smac_replay_mix_u64(&hash, 'l', (uint64_t)(v))
+#define MIX(v) smac_replay_mix_u32(hash, 'i', (uint32_t)(v))
+#define WIDE(v) smac_replay_mix_u64(hash, 'l', (uint64_t)(v))
 #define ROWS(count, table) WIDE(r->count); for (size_t i = 0; i < r->count; ++i)
 
 int smac_sim_valid_rules_ptrs(const smac_rules *r)
@@ -22,6 +22,7 @@ int smac_sim_valid_rules_ptrs(const smac_rules *r)
            (!r->facility_count || r->facilities) &&
            (!r->rule_count || r->rules) &&
            (!r->resource_count || r->resources) &&
+           (!r->proposal_count || r->proposals) &&
            (!r->tech_count || r->techs);
 }
 
@@ -33,11 +34,8 @@ static void mix_cstr(struct smac_replay *h, const char *s, size_t cap)
     smac_replay_mix_mem(h, s, n);
 }
 
-uint64_t smac_rules_fingerprint(const smac_rules *r)
+static void rules_fingerprint_v4_into(const smac_rules *r, struct smac_replay *hash)
 {
-    if (!smac_sim_valid_rules_ptrs(r)) return 0;
-    struct smac_replay hash;
-    smac_replay_init(&hash);
     MIX(r->is_expansion);
     ROWS(rule_count, rules) {
         MIX(r->rules[i].col_count);
@@ -45,54 +43,87 @@ uint64_t smac_rules_fingerprint(const smac_rules *r)
             MIX(r->rules[i].values[j]);
             MIX(r->rules[i].is_num[j]);
             if (!r->rules[i].is_num[j])
-                mix_cstr(&hash, r->rules[i].raw[j], sizeof(r->rules[i].raw[j]));
+                mix_cstr(hash, r->rules[i].raw[j], sizeof(r->rules[i].raw[j]));
         }
     }
     ROWS(tech_count, techs) {
-        mix_cstr(&hash, r->techs[i].id, sizeof(r->techs[i].id));
+        mix_cstr(hash, r->techs[i].id, sizeof(r->techs[i].id));
         MIX(r->techs[i].preq1_idx); MIX(r->techs[i].preq2_idx);
     }
     ROWS(chassis_count, chassis) {
-        mix_cstr(&hash, r->chassis[i].name, sizeof(r->chassis[i].name));
+        mix_cstr(hash, r->chassis[i].name, sizeof(r->chassis[i].name));
         MIX(r->chassis[i].speed); MIX(r->chassis[i].triad); MIX(r->chassis[i].cost);
     }
     ROWS(reactor_count, reactors) MIX(r->reactors[i].power);
     ROWS(weapon_count, weapons) {
-        mix_cstr(&hash, r->weapons[i].name, sizeof(r->weapons[i].name));
-        mix_cstr(&hash, r->weapons[i].short_name, sizeof(r->weapons[i].short_name));
+        mix_cstr(hash, r->weapons[i].name, sizeof(r->weapons[i].name));
+        mix_cstr(hash, r->weapons[i].short_name, sizeof(r->weapons[i].short_name));
         MIX(r->weapons[i].offense); MIX(r->weapons[i].mode); MIX(r->weapons[i].cost);
     }
     ROWS(defense_count, defenses) {
-        mix_cstr(&hash, r->defenses[i].name, sizeof(r->defenses[i].name));
-        mix_cstr(&hash, r->defenses[i].short_name, sizeof(r->defenses[i].short_name));
+        mix_cstr(hash, r->defenses[i].name, sizeof(r->defenses[i].name));
+        mix_cstr(hash, r->defenses[i].short_name, sizeof(r->defenses[i].short_name));
         MIX(r->defenses[i].defense); MIX(r->defenses[i].mode); MIX(r->defenses[i].cost);
     }
     ROWS(unit_count, units) {
-        mix_cstr(&hash, r->units[i].name, sizeof(r->units[i].name));
+        mix_cstr(hash, r->units[i].name, sizeof(r->units[i].name));
         MIX(r->units[i].plan); MIX(r->units[i].cost);
-        mix_cstr(&hash, r->units[i].chassis_name, sizeof(r->units[i].chassis_name));
-        mix_cstr(&hash, r->units[i].weapon_name, sizeof(r->units[i].weapon_name));
-        mix_cstr(&hash, r->units[i].defense_name, sizeof(r->units[i].defense_name));
+        mix_cstr(hash, r->units[i].chassis_name, sizeof(r->units[i].chassis_name));
+        mix_cstr(hash, r->units[i].weapon_name, sizeof(r->units[i].weapon_name));
+        mix_cstr(hash, r->units[i].defense_name, sizeof(r->units[i].defense_name));
         MIX(r->units[i].carry);
         MIX(r->units[i].preq_idx); MIX(r->units[i].ability_bits);
     }
     ROWS(facility_count, facilities) {
         MIX(r->facilities[i].cost); MIX(r->facilities[i].maint); MIX(r->facilities[i].is_project);
         MIX(r->facilities[i].preq_idx); MIX(r->facilities[i].free_tech_idx);
-        mix_cstr(&hash, r->facilities[i].name, sizeof(r->facilities[i].name));
+        mix_cstr(hash, r->facilities[i].name, sizeof(r->facilities[i].name));
     }
     ROWS(faction_count, factions) {
-        mix_cstr(&hash, r->factions[i].file_stem, sizeof(r->factions[i].file_stem));
+        mix_cstr(hash, r->factions[i].file_stem, sizeof(r->factions[i].file_stem));
         MIX(r->factions[i].mod_count);
         for (size_t j = 0; j < r->factions[i].mod_count && j < SMAC_RULES_MAX_MODS; ++j) {
-            mix_cstr(&hash, r->factions[i].mods[j].kind, sizeof(r->factions[i].mods[j].kind));
-            mix_cstr(&hash, r->factions[i].mods[j].value, sizeof(r->factions[i].mods[j].value));
+            mix_cstr(hash, r->factions[i].mods[j].kind, sizeof(r->factions[i].mods[j].kind));
+            mix_cstr(hash, r->factions[i].mods[j].value, sizeof(r->factions[i].mods[j].value));
         }
     }
     ROWS(resource_count, resources) {
         MIX(r->resources[i].nutrients); MIX(r->resources[i].minerals); MIX(r->resources[i].energy);
     }
+}
+
+uint64_t smac_sim_rules_fingerprint_v4(const smac_rules *r)
+{
+    if (!smac_sim_valid_rules_ptrs(r)) return 0;
+    struct smac_replay hash;
+    smac_replay_init(&hash);
+    rules_fingerprint_v4_into(r, &hash);
     return smac_replay_digest(&hash);
+}
+
+uint64_t smac_rules_fingerprint(const smac_rules *r)
+{
+    if (!smac_sim_valid_rules_ptrs(r)) return 0;
+    struct smac_replay state;
+    struct smac_replay *hash = &state;
+    smac_replay_init(hash);
+    rules_fingerprint_v4_into(r, hash);
+    ROWS(proposal_count, proposals) {
+        const smac_proposal *p = &r->proposals[i];
+        mix_cstr(hash, p->name, sizeof(p->name));
+        MIX(p->preq_idx);
+        mix_cstr(hash, p->desc, sizeof(p->desc));
+    }
+    ROWS(tech_count, techs) { MIX(r->techs[i].flags); }
+    ROWS(faction_count, factions) {
+        mix_cstr(hash, r->factions[i].favored.category, sizeof(r->factions[i].favored.category));
+        mix_cstr(hash, r->factions[i].favored.model, sizeof(r->factions[i].favored.model));
+        mix_cstr(hash, r->factions[i].favored.emphasis, sizeof(r->factions[i].favored.emphasis));
+        mix_cstr(hash, r->factions[i].aversion.category, sizeof(r->factions[i].aversion.category));
+        mix_cstr(hash, r->factions[i].aversion.model, sizeof(r->factions[i].aversion.model));
+        mix_cstr(hash, r->factions[i].aversion.emphasis, sizeof(r->factions[i].aversion.emphasis));
+    }
+    return smac_replay_digest(hash);
 }
 #undef ROWS
 

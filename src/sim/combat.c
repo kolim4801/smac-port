@@ -89,7 +89,9 @@ int smac_sim_can_attack_unit(const smac_world *w, const smac_sim_unit *att,
                              const smac_sim_unit *def, const smac_sim_tile *dst)
 {
     if (!w || !att || !def || !dst || !att->alive || !def->alive || def->transport_id ||
-        att->faction_id == def->faction_id || att->proto_id >= w->proto_count ||
+        att->faction_id == def->faction_id ||
+        smac_sim_is_pact(w, att->faction_id, def->faction_id) ||
+        att->proto_id >= w->proto_count ||
         def->proto_id >= w->proto_count) return 0;
 
     const smac_sim_proto *ap = &w->protos[att->proto_id];
@@ -315,7 +317,7 @@ size_t smac_sim_strongest_enemy(const smac_world *w, int32_t x, int32_t y, uint8
     for (size_t i = 0; i < w->unit_count; ++i) {
         const smac_sim_unit *u = &w->units[i];
         if (!u->alive || u->transport_id || u->faction_id == fac ||
-            u->x != x || u->y != y) continue;
+            u->x != x || u->y != y || smac_sim_is_pact(w, fac, u->faction_id)) continue;
         if (!att) return i;
         if (!smac_sim_can_attack_unit(w, att, u, dst)) continue;
         int64_t atk, dfs;
@@ -618,7 +620,7 @@ static int artillery_target(const smac_world *w, const smac_sim_unit *u, uint8_t
 {
     if (u->proto_id >= w->proto_count || is_airborne_unit(w, u, dst)) return 0;
     return u->alive && !u->transport_id && u->faction_id != faction &&
-           u->x == x && u->y == y;
+           u->x == x && u->y == y && !smac_sim_is_pact(w, faction, u->faction_id);
 }
 
 int smac_world_can_bombard(const smac_world *w, uint32_t unit_id, int32_t dst_x, int32_t dst_y)
@@ -672,7 +674,8 @@ static int64_t artillery_strength(const smac_world *w, const smac_sim_unit *shoo
 }
 
 static void bombard_stack(smac_world *w, const smac_sim_unit *att, int32_t x, int32_t y,
-                          const smac_sim_tile *dst, smac_combat_result *result)
+                          const smac_sim_tile *dst, smac_combat_result *result,
+                          uint8_t *hit_factions)
 {
     int64_t num = clamp_combat_value(smac_sim_rule_i32(w->rules, 2, 0, 3), 1, 20);
     int64_t den = clamp_combat_value(smac_sim_rule_i32(w->rules, 2, 1, 2), 1, 20);
@@ -684,6 +687,7 @@ static void bombard_stack(smac_world *w, const smac_sim_unit *att, int32_t x, in
     for (size_t i = w->unit_count; i > 0; --i) {
         smac_sim_unit *t = &w->units[i - 1];
         if (!artillery_target(w, t, att->faction_id, dst, x, y)) continue;
+        hit_factions[t->faction_id] = 1;
         int64_t dfs, unused_atk;
         smac_sim_compute_combat_strengths(w, att, t, dst, 0, &unused_atk, &dfs);
         int64_t atk = artillery_strength(w, att, &w->protos[t->proto_id], dst, 1);
@@ -739,7 +743,9 @@ int smac_world_bombard(smac_world *w, uint32_t unit_id, int32_t dst_x, int32_t d
         }
     }
 
+    uint8_t hit_factions[SMAC_SIM_MAX_FACTIONS] = {0};
     if (def) {
+        hit_factions[def->faction_id] = 1;
         int64_t atk = artillery_strength(w, att, &w->protos[def->proto_id], dst, 1);
         result.artillery_duel = 1;
         result.defender_id = def->id;
@@ -757,8 +763,10 @@ int smac_world_bombard(smac_world *w, uint32_t unit_id, int32_t dst_x, int32_t d
         result.promoted = try_promote_winner(w, result.attacker_won ? att : def);
         result.defender_hp_left = def->hp;
     } else {
-        bombard_stack(w, att, dst_x, dst_y, dst, &result);
+        bombard_stack(w, att, dst_x, dst_y, dst, &result, hit_factions);
     }
+    for (uint8_t hit_fac = 1; hit_fac < SMAC_SIM_MAX_FACTIONS; ++hit_fac)
+        if (hit_factions[hit_fac]) smac_sim_on_hostile_act(w, att->faction_id, hit_fac);
 
     if (att->alive) {
         att->moves_thirds = 0;
@@ -882,7 +890,9 @@ static void refresh_blast_territory(smac_world *w, int32_t dst_x, int32_t dst_y,
         int8_t new_owner = t->owner;
         if (nearest_fac > 0) {
             new_owner = (int8_t)nearest_fac;
-        } else if (!fac_has_base[old_owner] || smac_sim_distance(w, dst_x, dst_y, tx, ty) <= blast) {
+        } else if (blast >= 0 &&
+                   (!fac_has_base[old_owner] ||
+                    smac_sim_distance(w, dst_x, dst_y, tx, ty) <= blast)) {
             new_owner = -1;
         } else {
             for (j = 0; j < w->base_count && j < SMAC_SIM_MAX_BASES; ++j) {
@@ -936,6 +946,16 @@ static void repair_blast_workers(smac_world *w)
         if (w->factions[f].active) smac_sim_recalc_faction_bases(w, f);
 }
 
+void smac_sim_destroy_base_cleanup(smac_world *w, int32_t dst_x, int32_t dst_y,
+                                   int32_t blast, const uint8_t *fac_lost,
+                                   const uint8_t *destroyed)
+{
+    if (fac_lost && destroyed)
+        refresh_blast_territory(w, dst_x, dst_y, blast, fac_lost, destroyed);
+    repair_blast_workers(w);
+    smac_sim_prune_stale_offers(w);
+}
+
 int smac_world_launch_planet_buster(smac_world *w, uint32_t unit_id,
                                     int32_t dst_x, int32_t dst_y,
                                     smac_combat_result *combat_out)
@@ -945,6 +965,7 @@ int smac_world_launch_planet_buster(smac_world *w, uint32_t unit_id,
     smac_sim_find_unit_index(w, unit_id, &idx);
     smac_sim_unit *u = &w->units[idx];
     const smac_sim_proto *p = &w->protos[u->proto_id];
+    uint8_t att_fac = u->faction_id;
     const smac_rules *r = w->rules;
     int32_t blast = 1;
     if (r->reactors && p->reactor_id < r->reactor_count)
@@ -957,11 +978,33 @@ int smac_world_launch_planet_buster(smac_world *w, uint32_t unit_id,
         return 0;
     }
 
+    uint8_t victim_fac = 0, nearby_fac = 0;
+    for (size_t i = w->unit_count; i > 0; --i) {
+        const smac_sim_unit *target = &w->units[i - 1];
+        if (!target->alive || !target->faction_id || target->faction_id == att_fac)
+            continue;
+        if (target->x == dst_x && target->y == dst_y) {
+            victim_fac = target->faction_id;
+            break;
+        }
+        if (!nearby_fac && smac_sim_distance(w, dst_x, dst_y, target->x, target->y) <= blast)
+            nearby_fac = target->faction_id;
+    }
+    const smac_sim_base *target_base = combat_base_at(w, dst_x, dst_y);
+    if (!victim_fac && target_base && target_base->faction_id != att_fac)
+        victim_fac = target_base->faction_id;
+    if (!victim_fac) victim_fac = nearby_fac;
+
+    uint8_t hit_factions[SMAC_SIM_MAX_FACTIONS] = {0};
     smac_sim_kill_unit(w, u);
     for (size_t i = w->unit_count; i > 0; --i) {
         smac_sim_unit *target = &w->units[i - 1];
-        if (target->alive && smac_sim_distance(w, dst_x, dst_y, target->x, target->y) <= blast)
+        if (target->alive && smac_sim_distance(w, dst_x, dst_y, target->x, target->y) <= blast) {
+            if (target->faction_id > 0 && target->faction_id < SMAC_SIM_MAX_FACTIONS &&
+                target->faction_id != att_fac)
+                hit_factions[target->faction_id] = 1;
             smac_sim_kill_unit(w, target);
+        }
     }
     uint8_t destroyed[(SMAC_SIM_MAX_BASES + 7) / 8] = {0};
     uint8_t fac_lost[SMAC_SIM_MAX_FACTIONS] = {0};
@@ -971,6 +1014,10 @@ int smac_world_launch_planet_buster(smac_world *w, uint32_t unit_id,
         if (!b->alive || smac_sim_distance(w, dst_x, dst_y, b->x, b->y) > blast) continue;
         if (i < SMAC_SIM_MAX_BASES) destroyed[i / 8] |= (uint8_t)(1u << (i % 8));
         fac_lost[b->faction_id] = 1;
+        if (b->faction_id > 0 && b->faction_id < SMAC_SIM_MAX_FACTIONS &&
+            b->faction_id != att_fac)
+            hit_factions[b->faction_id] = 1;
+        if (!victim_fac && b->faction_id != att_fac) victim_fac = b->faction_id;
         any_base_destroyed = 1;
         b->alive = 0;
         smac_sim_tile *tile = smac_world_tile_at(w, b->x, b->y);
@@ -1002,8 +1049,13 @@ int smac_world_launch_planet_buster(smac_world *w, uint32_t unit_id,
         }
     }
 
-    if (any_base_destroyed) refresh_blast_territory(w, dst_x, dst_y, blast, fac_lost, destroyed);
-    repair_blast_workers(w);
+    if (any_base_destroyed)
+        smac_sim_destroy_base_cleanup(w, dst_x, dst_y, blast, fac_lost, destroyed);
+    else
+        repair_blast_workers(w);
+    for (uint8_t hit_fac = 1; hit_fac < SMAC_SIM_MAX_FACTIONS; ++hit_fac)
+        if (hit_factions[hit_fac]) smac_sim_on_hostile_act(w, att_fac, hit_fac);
+    smac_sim_record_atrocity(w, att_fac, victim_fac, 1);
     result.attacker_won = 1;
     if (combat_out) *combat_out = result;
     return 0;

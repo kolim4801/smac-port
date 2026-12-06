@@ -14,7 +14,8 @@
 #define COUNT(a) (sizeof(a) / sizeof((a)[0]))
 enum {
     HEADER_BYTES = 105, TILE_BYTES = 13, TILE_ITEMS = 9, CHECKSUM_BYTES = 8,
-    FACTION_BYTES = 63 + SMAC_RULES_MAX_ID + 2 * SMAC_RULES_MAX_NAME,
+    FACTION_BYTES = 140 + SMAC_RULES_MAX_ID + 2 * SMAC_RULES_MAX_NAME,
+    DIPLO_TAIL_BYTES = 1345,
     PROTO_BYTES = 56, UNIT_BYTES = 32, UNIT_ORDER = 7, UNIT_STATE_FLAGS = 26
 };
 #define REJECT(w, e) do { \
@@ -597,9 +598,9 @@ static void test_l3_socio_economy_and_hurry(void)
     models[1].deltas[SMAC_SOCIO_POLICE] = 2;
     CHECK(!smac_world_set_alloc(&w, 1, 20, 50, 30));
     uint8_t *data = round_trip(&w, &copy, &len);
-    const uint8_t v4_header[] = {'S', 'M', 'A', 'C', 'S', 'I', 'M', 0, 4, 0, 0, 0};
-    CHECK(SMAC_SIM_NATIVE_VERSION == 4);
-    CHECK(len >= sizeof(v4_header) && !memcmp(data, v4_header, sizeof(v4_header)));
+    const uint8_t v5_header[] = {'S', 'M', 'A', 'C', 'S', 'I', 'M', 0, 5, 0, 0, 0};
+    CHECK(SMAC_SIM_NATIVE_VERSION == 5);
+    CHECK(len >= sizeof(v5_header) && !memcmp(data, v5_header, sizeof(v5_header)));
     uint8_t *resaved = NULL;
     size_t resaved_len;
     CHECK(!smac_world_save_native(&copy, &resaved, &resaved_len));
@@ -607,8 +608,8 @@ static void test_l3_socio_economy_and_hurry(void)
     free(resaved);
 
     /* Allocation and difficulty precede the 16 bytes of tried component masks. */
-    const size_t alloc_econ = HEADER_BYTES + TILE_BYTES * w.tile_count + 2 * FACTION_BYTES - 20;
-    const size_t specialist_count = len - (CHECKSUM_BYTES + 1 + SMAC_SIM_MAX_BASE_SPECS + 3 + 8);
+    const size_t alloc_econ = HEADER_BYTES + TILE_BYTES * w.tile_count + 2 * FACTION_BYTES - 97;
+    const size_t specialist_count = len - (CHECKSUM_BYTES + DIPLO_TAIL_BYTES + 1 + SMAC_SIM_MAX_BASE_SPECS + 3 + 8 + 1);
     CHECK(alloc_econ < len && data[alloc_econ] == f->alloc_econ);
     CHECK(specialist_count < len && data[specialist_count] == b->specialist_count);
     data[alloc_econ] = 21;
@@ -1018,7 +1019,7 @@ static void test_l3_former_work_rates(smac_world *w, smac_terrain_order terrain[
     uint8_t *data = NULL;
     size_t len;
     CHECK(!smac_world_save_native(w, &data, &len));
-    data[len - CHECKSUM_BYTES - UNIT_BYTES + UNIT_ORDER] = SMAC_ORDER_TERRAFORM_BASE + 19;
+    data[len - CHECKSUM_BYTES - DIPLO_TAIL_BYTES - UNIT_BYTES + UNIT_ORDER] = SMAC_ORDER_TERRAFORM_BASE + 19;
     rewrite_native_checksum(data, len);
     smac_world copy = {0};
     CHECK(smac_world_load_native(data, len, w->rules, &copy) != 0);
@@ -1430,7 +1431,7 @@ static void test_l3_orders_pods_ecology_and_v4(void)
     CHECK(!smac_world_start_terraform(&w, 1, ROAD_SLOT));
     CHECK(!smac_world_save_native(&w, &data, &len));
     /* With no base records, the unit records end immediately before the checksum. */
-    const size_t order = len - CHECKSUM_BYTES - w.unit_count * UNIT_BYTES + UNIT_ORDER;
+    const size_t order = len - CHECKSUM_BYTES - DIPLO_TAIL_BYTES - w.unit_count * UNIT_BYTES + UNIT_ORDER;
     CHECK(order == HEADER_BYTES + 40 * w.landmark_count + TILE_BYTES * w.tile_count +
                    SMAC_SIM_MAX_FACTIONS * FACTION_BYTES + PROTO_BYTES * w.proto_count +
                    UNIT_ORDER);
@@ -1451,7 +1452,7 @@ static void test_l3_orders_pods_ecology_and_v4(void)
     rewrite_native_checksum(data, len);
     REJECT(copy, smac_world_load_native(data, len, &rules, &copy));
     data[order] = SMAC_ORDER_TERRAFORM_BASE + ROAD_SLOT;
-    const size_t flags = len - CHECKSUM_BYTES - w.unit_count * UNIT_BYTES + UNIT_STATE_FLAGS;
+    const size_t flags = len - CHECKSUM_BYTES - DIPLO_TAIL_BYTES - w.unit_count * UNIT_BYTES + UNIT_STATE_FLAGS;
     const uint8_t saved_flags = data[flags];
     data[flags] = 0x08u;
     rewrite_native_checksum(data, len);

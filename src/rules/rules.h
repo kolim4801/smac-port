@@ -44,6 +44,7 @@ enum {
     SMAC_RULES_DIFF_ADJECTIVES = 8,
     SMAC_RULES_DIFF_ROWS = 14,
     SMAC_RULES_MAX_NATURAL = 32,
+    SMAC_RULES_MAX_PROPOSALS = 16,
     SMAC_RESOURCE_IGNORED = -1,
     SMAC_PREQ_NONE = -1,
     SMAC_PREQ_DISABLE = -2
@@ -242,6 +243,13 @@ typedef struct smac_natural_landmark {
     char short_name[SMAC_RULES_MAX_ID];
 } smac_natural_landmark;
 
+typedef struct smac_proposal {
+    char name[SMAC_RULES_MAX_NAME];
+    char preq_id[SMAC_RULES_MAX_ID];
+    int32_t preq_idx;
+    char desc[SMAC_RULES_MAX_DESC];
+} smac_proposal;
+
 typedef struct smac_rules {
     int is_expansion;
 
@@ -284,6 +292,8 @@ typedef struct smac_rules {
     char diff_adjectives[SMAC_RULES_DIFF_ADJECTIVES][SMAC_RULES_MAX_NAME];
     smac_natural_landmark *natural_landmarks;
     size_t natural_landmark_count;
+    smac_proposal *proposals;
+    size_t proposal_count;
 } smac_rules;
 
 /**

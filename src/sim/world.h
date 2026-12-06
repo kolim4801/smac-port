@@ -20,7 +20,8 @@ enum {
     SMAC_SIM_BASE_RADIUS_TILES = 21,
     SMAC_SIM_NAME_BYTES = 32,
     SMAC_SIM_NATIVE_MAGIC_LEN = 8,
-    SMAC_SIM_NATIVE_VERSION = 4,
+    SMAC_SIM_NATIVE_VERSION = 5,
+    SMAC_SIM_MAX_OFFERS = 32,
     SMAC_SIM_MAX_NATIVE_BYTES = 16 * 1024 * 1024
 };
 
@@ -150,6 +151,74 @@ typedef enum smac_socio_stat {
     SMAC_SOCIO_COUNT
 } smac_socio_stat;
 
+enum {
+    SMAC_DIPLO_COMMLINK = 0x0001u,
+    SMAC_DIPLO_TRUCE = 0x0002u,
+    SMAC_DIPLO_TREATY = 0x0004u,
+    SMAC_DIPLO_PACT = 0x0008u,
+    SMAC_DIPLO_VENDETTA = 0x0010u,
+    SMAC_DIPLO_INFILTRATED = 0x0020u,
+    SMAC_DIPLO_ATROCITY_VICTIM = 0x0040u,
+    SMAC_DIPLO_SURRENDERED = 0x0080u,
+    SMAC_DIPLO_DEMAND_WITHDRAW = 0x0100u,
+    SMAC_DIPLO_VALID_MASK = 0x01FFu
+};
+
+typedef enum smac_offer_kind {
+    SMAC_OFFER_NONE = 0,
+    SMAC_OFFER_TRUCE,
+    SMAC_OFFER_TREATY,
+    SMAC_OFFER_PACT,
+    SMAC_OFFER_TRADE,
+    SMAC_OFFER_GIFT,
+    SMAC_OFFER_DEMAND,
+    SMAC_OFFER_DEMAND_WITHDRAW,
+    SMAC_OFFER_SURRENDER,
+    SMAC_OFFER_COUNT
+} smac_offer_kind;
+
+typedef struct smac_diplo_offer {
+    uint32_t id;
+    uint8_t active, kind, from_faction, to_faction;
+    uint8_t give_maps, want_maps, give_commlink, want_commlink;
+    int16_t give_tech, want_tech;
+    int32_t give_energy, want_energy, give_loan_payment;
+    uint8_t give_loan_turns;
+    uint32_t give_base_id, want_base_id, created_turn;
+} smac_diplo_offer;
+
+typedef enum smac_council_proposal_kind {
+    SMAC_PROPOSAL_ELECT_GOVERNOR = 0,
+    SMAC_PROPOSAL_SUPREME_LEADER = 1,
+    SMAC_PROPOSAL_SALVAGE_CORE = 2,
+    SMAC_PROPOSAL_GLOBAL_TRADE_PACT = 3,
+    SMAC_PROPOSAL_REPEAL_TRADE_PACT = 4,
+    SMAC_PROPOSAL_LAUNCH_SOLAR_SHADE = 5,
+    SMAC_PROPOSAL_INCREASE_SOLAR_SHADE = 6,
+    SMAC_PROPOSAL_MELT_POLAR_CAPS = 7,
+    SMAC_PROPOSAL_REPEAL_CHARTER = 8,
+    SMAC_PROPOSAL_REINSTATE_CHARTER = 9,
+    SMAC_PROPOSAL_COUNT = 10
+} smac_council_proposal_kind;
+
+typedef enum smac_victory_type {
+    SMAC_VICTORY_NONE = 0,
+    SMAC_VICTORY_CONQUEST,
+    SMAC_VICTORY_DIPLOMATIC,
+    SMAC_VICTORY_ECONOMIC,
+    SMAC_VICTORY_TRANSCENDENCE,
+    SMAC_VICTORY_COOPERATIVE
+} smac_victory_type;
+
+typedef struct smac_council_state {
+    uint8_t governor_faction, global_trade_pact, charter_repealed, core_salvaged;
+    uint8_t solar_shade_level, polar_caps_melted;
+    uint32_t last_council_turn;
+    uint8_t session_active, caller_faction, proposal_idx, candidate_a, candidate_b;
+    uint8_t eligible_mask, voted_mask, votes[SMAC_SIM_MAX_FACTIONS];
+    uint8_t last_passed, last_proposal_idx;
+} smac_council_state;
+
 typedef struct smac_sim_faction {
     uint8_t active;
     uint8_t is_human;
@@ -171,6 +240,16 @@ typedef struct smac_sim_faction {
     uint32_t tried_chassis_mask;
     uint64_t tried_weapon_mask;
     uint32_t tried_armor_mask;
+    uint16_t diplo_flags[SMAC_SIM_MAX_FACTIONS];
+    uint8_t truce_turns[SMAC_SIM_MAX_FACTIONS];
+    uint8_t loan_turns[SMAC_SIM_MAX_FACTIONS];
+    int32_t loan_payment[SMAC_SIM_MAX_FACTIONS];
+    int8_t attitude[SMAC_SIM_MAX_FACTIONS];
+    uint8_t integrity;
+    uint8_t minor_atrocities;
+    uint8_t major_atrocities;
+    uint8_t sanctions_turns;
+    uint8_t council_expelled;
 } smac_sim_faction;
 
 typedef struct smac_sim_proto {
@@ -251,6 +330,7 @@ typedef struct smac_sim_base {
     int32_t energy_ineff;
     int32_t eco_damage;
     char name[SMAC_SIM_NAME_BYTES];
+    uint8_t probe_riot_turns;
 } smac_sim_base;
 
 typedef struct smac_combat_result {
@@ -300,6 +380,11 @@ typedef struct smac_world {
     size_t base_count;
     size_t base_cap;
     uint32_t next_base_id;
+    uint32_t next_offer_id;
+    smac_diplo_offer offers[SMAC_SIM_MAX_OFFERS];
+    smac_council_state council;
+    uint8_t victory_type;
+    uint8_t victory_faction;
 } smac_world;
 
 /*
@@ -350,6 +435,21 @@ int smac_world_init_from_sav(smac_world *w, const smac_rules *rules,
                              const smac_sav *sav, uint64_t seed,
                              uint8_t human_faction_mask);
 uint64_t smac_world_hash(const smac_world *w);
+
+uint16_t smac_world_diplo_flags(const smac_world *w, uint8_t faction_a, uint8_t faction_b);
+int32_t smac_world_faction_attitude(const smac_world *w, uint8_t from_faction, uint8_t to_faction);
+int32_t smac_world_base_commerce(const smac_world *w, uint32_t base_id);
+int smac_world_has_infiltration(const smac_world *w, uint8_t viewer_faction, uint8_t target_faction);
+int smac_world_declare_vendetta(smac_world *w, uint8_t target_faction);
+int smac_world_cancel_pact(smac_world *w, uint8_t target_faction);
+int smac_world_propose_diplomacy(smac_world *w, const smac_diplo_offer *proposal, uint32_t *out_offer_id, int *out_accepted);
+int smac_world_respond_offer(smac_world *w, uint32_t offer_id, int accept);
+int smac_world_cancel_offer(smac_world *w, uint32_t offer_id);
+int32_t smac_world_council_votes(const smac_world *w, uint8_t faction_id);
+int smac_world_can_convene_council(const smac_world *w, uint8_t faction_id, uint8_t proposal_idx);
+int smac_world_convene_council(smac_world *w, uint8_t proposal_idx);
+int smac_world_cast_council_vote(smac_world *w, uint8_t vote);
+int smac_world_obliterate_base(smac_world *w, uint32_t base_id);
 
 int32_t smac_world_wrap_x(const smac_world *w, int32_t x);
 int smac_world_step(const smac_world *w, int32_t x, int32_t y, smac_dir dir,

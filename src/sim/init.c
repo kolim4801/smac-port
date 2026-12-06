@@ -189,6 +189,7 @@ static void init_common(smac_world *w, const smac_rules *r, uint64_t seed)
     w->ruleset_is_expansion = r->is_expansion ? 1u : 0u;
     w->rules_fingerprint = smac_rules_fingerprint(r);
     w->next_unit_id = w->next_base_id = 1;
+    w->next_offer_id = 1;
     smac_rng_seed(&w->rng, seed);
 }
 
@@ -198,6 +199,7 @@ static void activate(smac_world *w, unsigned f, uint8_t mask, uint8_t *seat,
 {
     smac_sim_faction *p = &w->factions[f];
     p->active = 1;
+    p->integrity = 4;
     p->is_human = (mask >> f) & 1u;
     if (p->is_human) p->hotseat_seat = ++*seat;
     p->energy_credits = smac_sim_rule_i32(w->rules, 20, 0, 10);
@@ -312,8 +314,25 @@ int smac_world_init_from_map(smac_world *w, const smac_rules *r, const smac_map 
         if (spawn_start(&tmp, f)) goto fail;
     }
     if ((mask & ~active_mask) != 0) goto fail;
+    for (uint8_t f = 1; f < SMAC_SIM_MAX_FACTIONS && f <= r->faction_count; ++f) {
+        const smac_faction *p = &r->factions[f - 1];
+        uint8_t other = 1;
+        for (size_t m = 0; m < p->mod_count && m < SMAC_RULES_MAX_MODS; ++m) {
+            if (!ci_eq_n(p->mods[m].kind, sizeof(p->mods[m].kind), "COMMFREQ", 8))
+                continue;
+            while (other < SMAC_SIM_MAX_FACTIONS &&
+                   (other == f || !tmp.factions[other].active ||
+                    (tmp.factions[f].diplo_flags[other] & SMAC_DIPLO_COMMLINK)))
+                ++other;
+            if (other == SMAC_SIM_MAX_FACTIONS) break;
+            tmp.factions[f].diplo_flags[other] |= SMAC_DIPLO_COMMLINK;
+            tmp.factions[other].diplo_flags[f] |= SMAC_DIPLO_COMMLINK;
+            ++other;
+        }
+    }
     smac_sim_reveal_owned_sensors(&tmp);
     tmp.active_faction = 1;
+    smac_sim_update_contacts(&tmp);
     smac_sim_sync_active_seat(&tmp);
     seed_faction_tried_masks(&tmp);
     smac_world_free(w);
@@ -514,6 +533,7 @@ int smac_world_init_from_sav(smac_world *w, const smac_rules *r, const smac_sav 
                                tmp.units[i].faction_id);
     }
     smac_sim_reveal_owned_sensors(&tmp);
+    smac_sim_update_contacts(&tmp);
     for (size_t i = 0; i < tmp.base_count; ++i) tmp.bases[i].worked_mask = 1u;
     for (size_t i = 0; i < tmp.base_count; ++i) {
         smac_sim_auto_assign_workers(&tmp, i);
