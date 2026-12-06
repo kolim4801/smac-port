@@ -654,7 +654,9 @@ int smac_sim_ai_automate_unit_stats(smac_world *w, uint32_t unit_id, smac_ai_tur
     size_t ui;
     if (!w || !w->rules || smac_sim_find_unit_index(w, unit_id, &ui)) return -1;
     const smac_sim_unit *u = &w->units[ui];
-    if (!u->faction_id || u->faction_id != w->active_faction || u->proto_id >= w->proto_count)
+    if (!u->faction_id || u->faction_id >= SMAC_SIM_MAX_FACTIONS ||
+        u->faction_id != w->active_faction || u->proto_id >= w->proto_count ||
+        !w->factions[u->faction_id].active || w->factions[u->faction_id].eliminated)
         return -1;
     if (u->transport_id || u->moves_thirds <= 0) return 0;
 

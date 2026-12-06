@@ -71,7 +71,7 @@ void smac_ui_compute_layout_for_ui(const smac_ui_state *ui, unsigned vw, unsigne
     }
 
     mw = min_i32(W - 24, 280);
-    mh = min_i32(H - 24, 248);
+    mh = min_i32(H - 24, 320);
     int32_t mx = (W - mw) / 2;
     int32_t my = (H - mh) / 2;
     out->menu_panel = (smac_ui_rect){mx, my, mw, mh};
@@ -91,6 +91,15 @@ void smac_ui_compute_layout_for_ui(const smac_ui_state *ui, unsigned vw, unsigne
     int32_t hy = (H - hh) / 2;
     out->handover_panel = (smac_ui_rect){hx, hy, hw, hh};
     out->handover_ready_btn = (smac_ui_rect){hx + (hw - 160) / 2, hy + hh - 52, 160, 40};
+
+    int32_t ew = min_i32(W - 24, 480);
+    int32_t eh = min_i32(H - 24, 340);
+    int32_t ex = (W - ew) / 2;
+    int32_t ey = (H - eh) / 2;
+    int32_t btn_w = min_i32((ew - 36) / 2, 160);
+    out->ending_panel = (smac_ui_rect){ex, ey, ew, eh};
+    out->ending_continue_btn = (smac_ui_rect){ex + 12, ey + eh - 46, btn_w, 34};
+    out->ending_quit_btn = (smac_ui_rect){ex + ew - btn_w - 12, ey + eh - 46, btn_w, 34};
 
     if (ui && ui->console_bezel_w && ui->console_bezel_h && W >= 640 && H >= 480) {
         uint32_t bh = (uint32_t)((uint64_t)ui->console_bezel_h * (uint32_t)W / ui->console_bezel_w);
@@ -189,7 +198,8 @@ unsigned smac_ui_count_humans(const smac_world *w)
     if (!w) return 0;
     unsigned count = 0;
     for (unsigned i = 1; i < SMAC_SIM_MAX_FACTIONS; ++i) {
-        if (w->factions[i].active && w->factions[i].is_human) ++count;
+        if (w->factions[i].active && !w->factions[i].eliminated &&
+            w->factions[i].is_human) ++count;
     }
     return count;
 }
@@ -202,6 +212,6 @@ const char *smac_ui_bar_label(unsigned idx)
 
 const char *smac_ui_menu_label(unsigned idx)
 {
-    static const char *const labels[] = {"Resume", "Save", "Load", "End Turn", "Quit"};
+    static const char *const labels[] = {"Resume", "Save", "Load", "End Turn", "Corner Market", "Retire", "Quit"};
     return idx < SMAC_UI_MENU_COUNT ? labels[idx] : NULL;
 }

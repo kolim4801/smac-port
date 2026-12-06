@@ -190,6 +190,7 @@ static void init_common(smac_world *w, const smac_rules *r, uint64_t seed)
     w->rules_fingerprint = smac_rules_fingerprint(r);
     w->next_unit_id = w->next_base_id = 1;
     w->next_offer_id = 1;
+    w->game_rules = SMAC_RULE_DEFAULT_VICTORY;
     smac_rng_seed(&w->rng, seed);
 }
 

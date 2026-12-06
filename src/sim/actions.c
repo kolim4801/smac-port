@@ -79,6 +79,8 @@ void smac_sim_kill_unit(smac_world *w, smac_sim_unit *u)
 {
     if (!u->alive) return;
     u->alive = 0;
+    int call_elim = u->faction_id > 0 && u->proto_id < w->proto_count &&
+                    w->protos[u->proto_id].plan == 8;
     u->transport_id = 0;
     const smac_sim_tile *tile = smac_world_tile_at_const(w, u->x, u->y);
     int landing = friendly_landing_site(w, u->x, u->y, u->faction_id);
@@ -101,6 +103,7 @@ void smac_sim_kill_unit(smac_world *w, smac_sim_unit *u)
         !smac_sim_find_base_index(w, bid, &bi) &&
         (home < 0 || bi != (size_t)home))
         smac_sim_recalc_base(w, bi);
+    if (call_elim) smac_sim_check_eliminations(w);
 }
 
 static int has_enemy_adjacent(const smac_world *w, int32_t x, int32_t y, uint8_t my_fac)
@@ -371,6 +374,10 @@ int smac_world_attack_unit(smac_world *w, uint32_t unit_id, smac_dir dir,
         w->factions[old_base_fac].diplo_flags[fac] |= SMAC_DIPLO_ATROCITY_VICTIM;
         w->factions[old_base_fac].attitude[fac] = -100;
     }
+    if (capture) {
+        smac_sim_check_corner_foil(w);
+        smac_sim_check_eliminations(w);
+    }
     int landing = friendly_landing_site(w, nx, ny, fac);
     if (ap->triad == 2 && (landing || boarding)) u->air_turns_out = 0;
     if (smac_sim_transport_capacity(w, u)) {
@@ -533,7 +540,7 @@ static int faction_has_tech(const smac_world *w, uint8_t fac, int32_t preq)
 static int research_target_available(const smac_world *w, uint8_t fac, int32_t t)
 {
     return t >= 0 && t < 128 && (size_t)t < w->rules->tech_count &&
-           !faction_has_tech(w, fac, t) &&
+           (!faction_has_tech(w, fac, t) || smac_sim_is_transcendent_thought(w, t)) &&
            faction_has_tech(w, fac, w->rules->techs[t].preq1_idx) &&
            faction_has_tech(w, fac, w->rules->techs[t].preq2_idx);
 }
@@ -541,6 +548,8 @@ static int research_target_available(const smac_world *w, uint8_t fac, int32_t t
 static int32_t pick_research_target(const smac_world *w, uint8_t fac)
 {
     if (!w->rules || !w->rules->techs) return -1;
+    for (int32_t t = 0; t < 128 && (size_t)t < w->rules->tech_count; ++t)
+        if (!faction_has_tech(w, fac, t) && research_target_available(w, fac, t)) return t;
     for (int32_t t = 0; t < 128 && (size_t)t < w->rules->tech_count; ++t)
         if (research_target_available(w, fac, t)) return t;
     return -1;
@@ -623,6 +632,26 @@ static void base_set_facility(smac_sim_base *b, uint16_t id)
     if (id < 128) b->facilities_mask[id / 64] |= UINT64_C(1) << (id % 64);
 }
 
+static unsigned char ascii_lower(unsigned char c)
+{
+    return c >= 'A' && c <= 'Z' ? (unsigned char)(c + ('a' - 'A')) : c;
+}
+
+static int ascii_contains(const char *hay, const char *needle)
+{
+    if (!hay || !needle) return 0;
+    for (;; ++hay) {
+        const char *h = hay;
+        const char *n = needle;
+        while (*h && *n && ascii_lower((unsigned char)*h) == ascii_lower((unsigned char)*n)) {
+            ++h;
+            ++n;
+        }
+        if (!*n) return 1;
+        if (!*hay) return 0;
+    }
+}
+
 int smac_sim_base_can_build(const smac_world *w, const smac_sim_base *b,
                             uint8_t is_facility, uint16_t item_id)
 {
@@ -642,6 +671,9 @@ int smac_sim_base_can_build(const smac_world *w, const smac_sim_base *b,
     if (smac_sim_base_has_facility(b, id) ||
         !faction_has_tech(w, b->faction_id, w->rules->facilities[id].preq_idx)) return 0;
     if (w->rules->facilities[id].is_project) {
+        if (ascii_contains(w->rules->facilities[id].name, "Ascent to Transcendence") &&
+            (!(w->game_rules & SMAC_RULE_VICTORY_TRANSCENDENCE) ||
+             !smac_sim_world_has_project(w, "Voice of Planet"))) return 0;
         for (size_t j = 0; j < w->base_count; ++j) {
             if (w->bases[j].alive && smac_sim_base_has_facility(&w->bases[j], id)) return 0;
         }
@@ -1223,6 +1255,7 @@ int smac_world_end_turn(smac_world *w)
                                 smac_sim_set_default_production(w, other);
                             }
                             sync_datalinks_for_faction(w, fac);
+                            smac_sim_on_project_completed(w, fac, id);
                         }
                         smac_sim_set_default_production(w, b);
                         minerals -= cost;
@@ -1299,8 +1332,13 @@ int smac_world_end_turn(smac_world *w)
         if (res_rating < -5) res_rating = -5;
         if (res_rating > 5) res_rating = 5;
         int64_t cost = scaled_research_cost(f, rate, res_rating);
-        while (f->research_target >= 0 && cost <= INT32_MAX && f->research_accum >= cost) {
-            smac_sim_grant_tech(w, fac, f->research_target);
+        while (f->research_target >= 0 && cost > 0 &&
+               cost <= INT32_MAX && f->research_accum >= cost) {
+            int32_t target = f->research_target;
+            int is_trant = smac_sim_is_transcendent_thought(w, target);
+            if (!faction_has_tech(w, fac, target)) smac_sim_grant_tech(w, fac, target);
+            if (is_trant && f->transcendent_thoughts < UINT16_MAX)
+                ++f->transcendent_thoughts;
             f->research_accum -= (int32_t)cost;
             f->research_target = pick_research_target(w, fac);
             cost = scaled_research_cost(f, rate, res_rating);
@@ -1310,15 +1348,20 @@ int smac_world_end_turn(smac_world *w)
     update_air_units(w, fac);
     smac_sim_advance_diplomacy_turn(w, fac);
     uint8_t next = fac;
-    do {
-        next = next % (SMAC_SIM_MAX_FACTIONS - 1) + 1;
-    } while (next != fac && !w->factions[next].active);
+    uint8_t candidate = fac;
+    for (unsigned i = 0; i < SMAC_SIM_MAX_FACTIONS - 1; ++i) {
+        candidate = candidate % (SMAC_SIM_MAX_FACTIONS - 1) + 1;
+        if (!w->factions[candidate].active || w->factions[candidate].eliminated) continue;
+        next = candidate;
+        break;
+    }
     w->active_faction = next;
-    wake_faction_sentries(w, next);
     if (next <= fac) {
         if (w->turn < UINT32_MAX) ++w->turn;
         if (w->year < UINT32_MAX) ++w->year;
         smac_sim_advance_diplomacy_round(w);
+        smac_sim_advance_victory_round(w);
+        smac_sim_repair_active_faction(w);
         for (size_t i = 0; i < w->unit_count; ++i) {
             smac_sim_unit *u = &w->units[i];
             if (!u->alive) continue;
@@ -1330,6 +1373,7 @@ int smac_world_end_turn(smac_world *w)
             u->state_flags &= (uint8_t)~(SMAC_UNIT_FLAG_MOVED | SMAC_UNIT_FLAG_DROPPED);
         }
     }
+    wake_faction_sentries(w, w->active_faction);
     smac_sim_sync_active_seat(w);
     return 0;
 }

@@ -16,14 +16,25 @@ static int active(const smac_world *w, uint8_t f)
     return w && f > 0 && f < SMAC_SIM_MAX_FACTIONS && w->factions[f].active;
 }
 
+static int live_fac(const smac_world *w, uint8_t f)
+{
+    return active(w, f) && !w->factions[f].eliminated;
+}
+
+static int is_surrendered_any(const smac_world *w, uint8_t f)
+{
+    for (uint8_t m = 1; m < SMAC_SIM_MAX_FACTIONS; ++m)
+        if (m != f && live_fac(w, m) &&
+            (w->factions[f].diplo_flags[m] & SMAC_DIPLO_SURRENDERED)) return 1;
+    return 0;
+}
+
 static int withdrawal_demand_active(const smac_world *w, uint8_t from, uint8_t to);
 
 static int pair(const smac_world *w, uint8_t a, uint8_t b)
 {
     return a != b && active(w, a) && active(w, b);
 }
-
-static void prune_expelled_from_council(smac_world *w, uint8_t offender);
 
 static void scrub_inactive_diplomacy(smac_world *w)
 {
@@ -43,7 +54,7 @@ static void scrub_inactive_diplomacy(smac_world *w)
         for (uint8_t f = 1; f < SMAC_SIM_MAX_FACTIONS && w->council.session_active; ++f) {
             if (!active(w, f) && ((w->council.eligible_mask & (1u << f)) ||
                                   w->council.caller_faction == f))
-                prune_expelled_from_council(w, f);
+                smac_sim_prune_council_faction(w, f);
         }
     }
     smac_sim_prune_stale_offers(w);
@@ -522,7 +533,7 @@ void smac_sim_record_atrocity(smac_world *w, uint8_t offender, uint8_t victim, i
     if (major) {
         f->council_expelled = 1;
         if (w->council.governor_faction == offender) w->council.governor_faction = 0;
-        prune_expelled_from_council(w, offender);
+        smac_sim_prune_council_faction(w, offender);
         if (f->sanctions_turns < 20) f->sanctions_turns = 20;
         for (uint8_t other = 1; other < SMAC_SIM_MAX_FACTIONS; ++other) {
             if (!pair(w, offender, other)) continue;
@@ -640,7 +651,8 @@ static int validate_offer_terms(const smac_world *w, const smac_diplo_offer *o)
 {
     uint8_t from = o->from_faction, to = o->to_faction;
     uint16_t flags = smac_world_diplo_flags(w, from, to);
-    if (!pair(w, from, to) || !(flags & SMAC_DIPLO_COMMLINK) ||
+    if (!pair(w, from, to) || !live_fac(w, from) || !live_fac(w, to) ||
+        !(flags & SMAC_DIPLO_COMMLINK) ||
         !o->kind || o->kind >= SMAC_OFFER_COUNT ||
         o->give_maps > 1 || o->want_maps > 1 ||
         o->give_energy < 0 || o->want_energy < 0 ||
@@ -783,6 +795,9 @@ static void apply_accepted_offer(smac_world *w, const smac_diplo_offer *o)
     }
     smac_sim_update_contacts(w);
     recalc_bases(w);
+    smac_sim_check_corner_foil(w);
+    smac_sim_check_eliminations(w);
+    (void)smac_world_check_victory(w);
 }
 
 static void apply_offer_refusal(smac_world *w, const smac_diplo_offer *o)
@@ -907,7 +922,7 @@ void smac_sim_advance_diplomacy_round(smac_world *w)
 
 static int council_eligible(const smac_world *w, uint8_t fac)
 {
-    return active(w, fac) && !w->factions[fac].council_expelled &&
+    return live_fac(w, fac) && !w->factions[fac].council_expelled &&
            !faction_mod(w, fac, "ALIEN");
 }
 
@@ -956,6 +971,9 @@ int smac_world_can_convene_council(const smac_world *w, uint8_t fac, uint8_t pro
     if (eligible_n < 2) return 0;
 
     switch (prop) {
+    case SMAC_PROPOSAL_SUPREME_LEADER:
+        return (w->game_rules & SMAC_RULE_VICTORY_DIPLOMATIC) != 0 &&
+               !w->victory_type && !w->game_continued;
     case SMAC_PROPOSAL_SALVAGE_CORE: return !s->core_salvaged;
     case SMAC_PROPOSAL_GLOBAL_TRADE_PACT: return !s->global_trade_pact;
     case SMAC_PROPOSAL_REPEAL_TRADE_PACT: return s->global_trade_pact;
@@ -1047,14 +1065,14 @@ static void melt_polar_caps(smac_world *w)
     if (any_destroyed) smac_sim_destroy_base_cleanup(w, 0, 0, -1, fac_lost, destroyed);
 }
 
-static void apply_council_policy(smac_world *w)
+static void apply_council_policy(smac_world *w, uint8_t proposal_idx, uint8_t eligible_mask)
 {
     smac_council_state *s = &w->council;
-    switch (s->proposal_idx) {
+    switch (proposal_idx) {
     case SMAC_PROPOSAL_SALVAGE_CORE:
         s->core_salvaged = 1;
         for (uint8_t f = 1; f < SMAC_SIM_MAX_FACTIONS; ++f)
-            if (s->eligible_mask & (1u << f))
+            if (eligible_mask & (1u << f))
                 w->factions[f].energy_credits =
                     clamp_i32((int64_t)w->factions[f].energy_credits + 500);
         break;
@@ -1097,49 +1115,74 @@ static void record_council_session(smac_world *w)
 
 static void finish_council_session(smac_world *w)
 {
-    smac_council_state *s = &w->council;
+    smac_council_state snap = w->council;
     record_council_session(w);
-    if (s->proposal_idx <= SMAC_PROPOSAL_SUPREME_LEADER) {
+    clear_council_session(&w->council);
+    if (snap.proposal_idx <= SMAC_PROPOSAL_SUPREME_LEADER) {
         int64_t va = 0, vb = 0, total = 0;
         for (uint8_t f = 1; f < SMAC_SIM_MAX_FACTIONS; ++f) {
-            if (!(s->eligible_mask & (1u << f))) continue;
+            if (!(snap.eligible_mask & (1u << f))) continue;
             int32_t weight = smac_world_council_votes(w, f);
             total += weight;
-            if (s->votes[f] == s->candidate_a) va += weight;
-            else if (s->votes[f] == s->candidate_b) vb += weight;
+            if (snap.votes[f] == snap.candidate_a) va += weight;
+            else if (snap.votes[f] == snap.candidate_b) vb += weight;
         }
         if (va != vb) {
-            uint8_t winner = va > vb ? s->candidate_a : s->candidate_b;
-            if (s->proposal_idx == SMAC_PROPOSAL_ELECT_GOVERNOR) {
-                s->governor_faction = winner;
-                s->last_passed = 1;
+            uint8_t winner = va > vb ? snap.candidate_a : snap.candidate_b;
+            if (snap.proposal_idx == SMAC_PROPOSAL_ELECT_GOVERNOR) {
+                w->council.governor_faction = winner;
+                w->council.last_passed = 1;
                 smac_sim_update_contacts(w);
-            } else if (total > 0 && (va > vb ? va : vb) * 4 >= total * 3) {
-                s->last_passed = 1;
-                w->victory_type = SMAC_VICTORY_DIPLOMATIC;
-                w->victory_faction = winner;
+            } else if (!w->victory_type && !w->game_continued &&
+                       (w->game_rules & SMAC_RULE_VICTORY_DIPLOMATIC) &&
+                       total > 0 && (va > vb ? va : vb) * 4 >= total * 3) {
+                uint8_t defiant_mask = 0;
+                for (uint8_t f = 1; f < SMAC_SIM_MAX_FACTIONS; ++f) {
+                    if (f == winner || !live_fac(w, f) ||
+                        is_surrendered_any(w, f) ||
+                        smac_sim_is_pact(w, winner, f)) continue;
+                    if ((w->factions[f].diplo_flags[winner] & SMAC_DIPLO_ATROCITY_VICTIM) ||
+                        smac_world_faction_attitude(w, f, winner) <= -60)
+                        defiant_mask |= (uint8_t)(1u << f);
+                }
+                w->council.last_passed = 1;
+                if (defiant_mask) {
+                    w->council_supreme_leader = winner;
+                    w->council_defied_mask = defiant_mask;
+                    for (uint8_t d = 1; d < SMAC_SIM_MAX_FACTIONS; ++d) {
+                        if (!(defiant_mask & (1u << d))) continue;
+                        for (uint8_t l = 1; l < SMAC_SIM_MAX_FACTIONS; ++l) {
+                            if (!(defiant_mask & (1u << l)) && live_fac(w, l) &&
+                                !(w->factions[l].diplo_flags[d] & SMAC_DIPLO_SURRENDERED))
+                                set_stance(w, l, d, SMAC_DIPLO_VENDETTA);
+                        }
+                    }
+                } else {
+                    w->council_supreme_leader = 0;
+                    w->council_defied_mask = 0;
+                    smac_sim_on_diplomatic_victory(w, winner);
+                }
             }
         }
     } else {
         int eligible_n = 0, yea = 0, nay = 0;
         for (uint8_t f = 1; f < SMAC_SIM_MAX_FACTIONS; ++f) {
-            if (!(s->eligible_mask & (1u << f))) continue;
+            if (!(snap.eligible_mask & (1u << f))) continue;
             ++eligible_n;
-            yea += s->votes[f] == 1;
-            nay += s->votes[f] == 2;
+            yea += snap.votes[f] == 1;
+            nay += snap.votes[f] == 2;
         }
-        uint8_t governor = s->governor_faction;
-        int vetoed = governor && (s->eligible_mask & (1u << governor)) && s->votes[governor] == 3;
+        uint8_t governor = snap.governor_faction;
+        int vetoed = governor && (snap.eligible_mask & (1u << governor)) && snap.votes[governor] == 3;
         if (vetoed ? eligible_n > 1 && yea == eligible_n - 1 : yea > nay) {
-            s->last_passed = 1;
-            apply_council_policy(w);
+            w->council.last_passed = 1;
+            apply_council_policy(w, snap.proposal_idx, snap.eligible_mask);
         }
     }
-    clear_council_session(s);
     recalc_bases(w);
 }
 
-static void prune_expelled_from_council(smac_world *w, uint8_t offender)
+void smac_sim_prune_council_faction(smac_world *w, uint8_t offender)
 {
     smac_council_state *s = &w->council;
     if (!s->session_active) return;
@@ -1213,7 +1256,7 @@ int smac_world_convene_council(smac_world *w, uint8_t prop)
 
 int smac_world_cast_council_vote(smac_world *w, uint8_t vote)
 {
-    if (!w || !active(w, w->active_faction)) return -1;
+    if (!w || !live_fac(w, w->active_faction)) return -1;
     uint8_t fac = w->active_faction;
     unsigned bit = 1u << fac;
     smac_council_state *s = &w->council;

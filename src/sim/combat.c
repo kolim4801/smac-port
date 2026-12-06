@@ -960,6 +960,8 @@ void smac_sim_destroy_base_cleanup(smac_world *w, int32_t dst_x, int32_t dst_y,
         refresh_blast_territory(w, dst_x, dst_y, blast, fac_lost, destroyed);
     repair_blast_workers(w);
     smac_sim_prune_stale_offers(w);
+    smac_sim_check_corner_foil(w);
+    smac_sim_check_eliminations(w);
 }
 
 int smac_world_launch_planet_buster(smac_world *w, uint32_t unit_id,

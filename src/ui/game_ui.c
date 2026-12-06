@@ -4,6 +4,35 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+static int live_human(const smac_world *w, unsigned f) {
+    return w && f > 0 && f < SMAC_SIM_MAX_FACTIONS && w->factions[f].active &&
+           !w->factions[f].eliminated && w->factions[f].is_human;
+}
+static unsigned count_all_humans(const smac_world *w) {
+    unsigned count = 0;
+    for (unsigned f = 1; f < SMAC_SIM_MAX_FACTIONS; ++f)
+        if (w->factions[f].active && w->factions[f].is_human) ++count;
+    return count;
+}
+static uint8_t ending_target_faction(const smac_world *w, uint8_t viewer) {
+    if (viewer > 0 && viewer < SMAC_SIM_MAX_FACTIONS && w->factions[viewer].active &&
+        (w->factions[viewer].is_human || w->victory_type == SMAC_VICTORY_RETIREMENT ||
+         w->victory_type == SMAC_VICTORY_DEFEAT)) return viewer;
+    if (live_human(w, w->active_faction)) return w->active_faction;
+    uint8_t winner = w->victory_faction;
+    if (winner > 0 && winner < SMAC_SIM_MAX_FACTIONS && w->factions[winner].active &&
+        w->factions[winner].is_human) return winner;
+    uint8_t first_human = 0;
+    for (uint8_t f = 1; f < SMAC_SIM_MAX_FACTIONS; ++f) {
+        if (live_human(w, f)) return f;
+        if (!first_human && w->factions[f].active && w->factions[f].is_human)
+            first_human = f;
+    }
+    if (first_human) return first_human;
+    if (winner > 0 && winner < SMAC_SIM_MAX_FACTIONS && w->factions[winner].active)
+        return winner;
+    return w->active_faction;
+}
 static int status(smac_ui_state *ui, const char *msg) {
     snprintf(ui->status_msg, sizeof ui->status_msg, "%s", msg);
     return 1;
@@ -37,6 +66,52 @@ static void curtain(smac_ui_state *ui, unsigned pending, smac_seats *seats) {
     ui->status_msg[0] = '\0';
     if (seats) smac_seats_set_active(seats, 0);
 }
+void smac_ui_sync_ending(smac_ui_state *ui, const smac_world *w) {
+    if (!ui || !w || !w->victory_type || w->game_continued) return;
+    ui->screen = SMAC_UI_SCREEN_ENDING;
+    ui->open_base_id = 0;
+    ui->bar_focus = 0;
+    ui->ending_cursor = smac_world_can_continue(w) ? 0 : 1;
+
+    uint8_t f = ui->viewer_faction;
+    if (f && f < SMAC_SIM_MAX_FACTIONS && w->factions[f].active &&
+        (w->factions[f].is_human || w->victory_type == SMAC_VICTORY_RETIREMENT ||
+         w->victory_type == SMAC_VICTORY_DEFEAT)) return;
+    uint8_t first_human = 0;
+    for (f = 1; f < SMAC_SIM_MAX_FACTIONS; ++f) {
+        if (w->factions[f].active && w->factions[f].is_human) {
+            if (!first_human) first_human = f;
+            if (!w->factions[f].eliminated) {
+                ui->viewer_faction = f;
+                return;
+            }
+        }
+    }
+    f = w->victory_faction;
+    if (first_human) ui->viewer_faction = first_human;
+    else if (f && f < SMAC_SIM_MAX_FACTIONS && w->factions[f].active)
+        ui->viewer_faction = f;
+    else ui->viewer_faction = w->active_faction;
+}
+
+void smac_ui_enter_ending(smac_ui_state *ui, const smac_world *w, smac_seats *seats) {
+    if (!ui || !w || !w->victory_type || w->game_continued) return;
+    uint8_t target = ending_target_faction(w, ui->viewer_faction);
+    int target_human = target > 0 && target < SMAC_SIM_MAX_FACTIONS &&
+                       w->factions[target].active && w->factions[target].is_human;
+    if (target_human && ui->viewer_faction != target &&
+        (count_all_humans(w) >= 2 ||
+         (ui->viewer_faction && ui->viewer_faction < SMAC_SIM_MAX_FACTIONS &&
+          (!w->factions[ui->viewer_faction].is_human ||
+           w->factions[ui->viewer_faction].eliminated)))) {
+        curtain(ui, target, seats);
+        return;
+    }
+    ui->viewer_faction = target;
+    smac_ui_sync_ending(ui, w);
+    if (seats) smac_seats_set_active(seats, target_human ? w->factions[target].hotseat_seat : 0);
+}
+
 void smac_ui_init(smac_ui_state *ui, const smac_world *w, smac_seats *seats,
                   unsigned vw, unsigned vh) {
     if (!ui) return;
@@ -45,18 +120,20 @@ void smac_ui_init(smac_ui_state *ui, const smac_world *w, smac_seats *seats,
         .cam = {.tile_w = SMAC_ISO_DEFAULT_TILE_W, .tile_h = SMAC_ISO_DEFAULT_TILE_H,
                 .elev_px = SMAC_ISO_DEFAULT_ELEV_PX}};
     if (!w) return;
+    if (w->victory_type && !w->game_continued) {
+        smac_ui_enter_ending(ui, w, seats);
+        return;
+    }
     unsigned f = w->active_faction;
-    if (f >= SMAC_SIM_MAX_FACTIONS || !w->factions[f].is_human) {
+    if (!live_human(w, f)) {
         curtain(ui, 0, seats);
-        return;
-    }
-    if (smac_ui_count_humans(w) >= 2) {
+    } else if (smac_ui_count_humans(w) >= 2) {
         curtain(ui, f, seats);
-        return;
+    } else {
+        ui->viewer_faction = w->active_faction;
+        if (seats) smac_seats_set_active(seats, w->factions[f].hotseat_seat);
+        select_first(ui, w);
     }
-    ui->viewer_faction = w->active_faction;
-    if (seats) smac_seats_set_active(seats, w->factions[f].hotseat_seat);
-    select_first(ui, w);
 }
 int smac_ui_set_save_path(smac_ui_state *ui, const char *path) {
     if (!ui) return -1;
@@ -79,19 +156,36 @@ void smac_ui_resize(smac_ui_state *ui, unsigned vw, unsigned vh) {
 }
 int smac_ui_advance_ai_and_handover(smac_ui_state *ui, smac_world *w, smac_seats *seats) {
     if (!ui || !w) return -1;
-    for (unsigned i = 0; i < SMAC_SIM_MAX_FACTIONS && w->active_faction < SMAC_SIM_MAX_FACTIONS &&
-         !w->factions[w->active_faction].is_human; ++i) {
+    if (w->victory_type && !w->game_continued) {
+        smac_ui_enter_ending(ui, w, seats);
+        return 0;
+    }
+    for (unsigned i = 0; i < SMAC_SIM_MAX_FACTIONS && !live_human(w, w->active_faction); ++i) {
+        unsigned f = w->active_faction;
+        if (!f || f >= SMAC_SIM_MAX_FACTIONS || !w->factions[f].active ||
+            w->factions[f].eliminated) break;
         uint32_t prev_turn = w->turn;
         (void)smac_world_ai_take_turn(w, NULL);
+        if (w->victory_type && !w->game_continued) break;
         if (smac_world_end_turn(w)) break;
+        if (w->victory_type && !w->game_continued) break;
         if (w->turn != prev_turn) (void)smac_world_ai_run_native_turn(w, NULL);
+        if (w->victory_type && !w->game_continued) break;
+    }
+    if (w->victory_type && !w->game_continued) {
+        smac_ui_enter_ending(ui, w, seats);
+        return 0;
     }
     unsigned f = w->active_faction;
-    if (f >= SMAC_SIM_MAX_FACTIONS || !w->factions[f].is_human) {
+    if (!live_human(w, f)) {
         curtain(ui, 0, seats);
         return -1;
     }
-    if (f != ui->viewer_faction && smac_ui_count_humans(w) >= 2) {
+    if (f != ui->viewer_faction &&
+        (smac_ui_count_humans(w) >= 2 ||
+         (ui->viewer_faction && ui->viewer_faction < SMAC_SIM_MAX_FACTIONS &&
+          (!w->factions[ui->viewer_faction].is_human ||
+           w->factions[ui->viewer_faction].eliminated)))) {
         curtain(ui, f, seats);
         return 0;
     }
@@ -107,7 +201,8 @@ int smac_ui_end_turn_and_advance(smac_ui_state *ui, smac_world *w, smac_seats *s
     if (!ui || !w) return -1;
     uint32_t prev_turn = w->turn;
     if (smac_world_end_turn(w) != 0) return -1;
-    if (w->turn != prev_turn) (void)smac_world_ai_run_native_turn(w, NULL);
+    if (w->turn != prev_turn && (!w->victory_type || w->game_continued))
+        (void)smac_world_ai_run_native_turn(w, NULL);
     return smac_ui_advance_ai_and_handover(ui, w, seats_opt);
 }
 
@@ -150,6 +245,10 @@ static int activate_tile(smac_ui_state *ui, smac_world *w, int32_t x, int32_t y)
         if (smac_world_step(w, u->x, u->y, dir, &nx, &ny) || nx != x || ny != y) continue;
         smac_combat_result combat = {0};
         if (!smac_world_move_unit(w, u->id, dir, &combat)) {
+            if (w->victory_type && !w->game_continued) {
+                smac_ui_sync_ending(ui, w);
+                return 1;
+            }
             u = smac_ui_find_unit(w, ui->selected_unit_id);
             if (!u) ui->selected_unit_id = 0;
             smac_ui_center_on(ui, w, u ? u->x : x, u ? u->y : y);
@@ -193,14 +292,15 @@ static void pan(smac_iso_camera *cam, const smac_world *w, int32_t dx, int32_t d
 }
 int smac_ui_handle_event(smac_ui_state *ui, smac_world *w, smac_seats *seats, const smac_input_event *ev) {
     if (!ui || !w || !ev) return -1;
-    if (w->active_faction >= SMAC_SIM_MAX_FACTIONS ||
-        !w->factions[w->active_faction].is_human) return 0;
     const smac_device *dev = seats ? smac_seats_device(seats, ev->device) : NULL;
     if (ui->screen == SMAC_UI_SCREEN_HANDOVER) {
         if (ev->cmd != SMAC_CMD_SELECT) return 0;
         unsigned f = ui->pending_faction;
-        if (f >= SMAC_SIM_MAX_FACTIONS || !w->factions[f].is_human ||
-            f != w->active_faction) return 0;
+        int ending = w->victory_type && !w->game_continued;
+        if (ending) {
+            if (!f || f >= SMAC_SIM_MAX_FACTIONS || !w->factions[f].active ||
+                !w->factions[f].is_human) return 0;
+        } else if (!live_human(w, f) || f != w->active_faction) return 0;
         unsigned player = w->factions[f].hotseat_seat;
         if (seats && player) {
             if (!dev) return 0;
@@ -213,6 +313,10 @@ int smac_ui_handle_event(smac_ui_state *ui, smac_world *w, smac_seats *seats, co
         }
         ui->viewer_faction = ui->pending_faction;
         ui->pending_faction = ui->bar_focus = ui->open_base_id = 0;
+        if (ending) {
+            smac_ui_sync_ending(ui, w);
+            return 1;
+        }
         ui->screen = SMAC_UI_SCREEN_MAP;
         select_first(ui, w);
         return 1;
@@ -231,6 +335,9 @@ int smac_ui_handle_event(smac_ui_state *ui, smac_world *w, smac_seats *seats, co
     }
     smac_ui_layout lay;
     smac_ui_compute_layout_for_ui(ui, ui->viewport_w, ui->viewport_h, &lay);
+    if (ui->screen == SMAC_UI_SCREEN_ENDING)
+        return smac_ui_handle_ending_event(ui, w, seats, &lay, ev);
+    if (!live_human(w, w->active_faction)) return 0;
     if (ui->screen == SMAC_UI_SCREEN_BASE) return smac_ui_handle_base_event(ui, w, &lay, ev);
     if (ui->screen == SMAC_UI_SCREEN_MENU) return smac_ui_handle_menu_event(ui, w, seats, &lay, ev);
     switch (ev->cmd) {

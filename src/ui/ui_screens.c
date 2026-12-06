@@ -165,9 +165,15 @@ int smac_ui_do_load(smac_ui_state *ui, smac_world *w, smac_seats *seats_opt)
     }
     ui->open_base_id = ui->selected_unit_id = ui->bar_focus = 0;
     ui->cursor_from_pointer = 0;
+    if (w->victory_type && !w->game_continued) {
+        ui->viewer_faction = 0;
+        smac_ui_enter_ending(ui, w, seats_opt);
+        return 1;
+    }
     if (w->active_faction < SMAC_SIM_MAX_FACTIONS &&
         !w->factions[w->active_faction].is_human) {
         smac_ui_advance_ai_and_handover(ui, w, seats_opt);
+        if (ui->screen == SMAC_UI_SCREEN_ENDING) return 1;
         if (w->active_faction >= SMAC_SIM_MAX_FACTIONS ||
             !w->factions[w->active_faction].is_human) {
             ui->screen = SMAC_UI_SCREEN_HANDOVER;
@@ -324,6 +330,22 @@ int smac_ui_handle_menu_event(smac_ui_state *ui, smac_world *w, smac_seats *seat
             ui->screen = SMAC_UI_SCREEN_MAP;
             (void)smac_ui_end_turn_and_advance(ui, w, seats_opt);
             return 1;
+        case SMAC_UI_MENU_CORNER_MARKET:
+            ui->screen = SMAC_UI_SCREEN_MAP;
+            if (smac_world_corner_market(w) != 0)
+                return set_status(ui, smac_world_can_corner_market(w, w->active_faction)
+                                      ? "Insufficient energy credits"
+                                      : "Cannot corner market");
+            return set_status(ui, "Cornering Global Energy Market");
+        case SMAC_UI_MENU_RETIRE:
+            if (smac_world_retire(w, w->active_faction) != 0)
+                return set_status(ui, "Cannot retire");
+            if (w->victory_type && !w->game_continued) {
+                smac_ui_enter_ending(ui, w, seats_opt);
+                return 1;
+            }
+            (void)smac_ui_advance_ai_and_handover(ui, w, seats_opt);
+            return 1;
         case SMAC_UI_MENU_QUIT: ui->quit_requested = 1; return 1;
         default: return 1;
         }
@@ -331,5 +353,41 @@ int smac_ui_handle_menu_event(smac_ui_state *ui, smac_world *w, smac_seats *seat
     default: return 0;
     }
     ui->screen = SMAC_UI_SCREEN_MAP;
+    return 1;
+}
+
+int smac_ui_handle_ending_event(smac_ui_state *ui, smac_world *w,
+                                smac_seats *seats_opt, const smac_ui_layout *lay,
+                                const smac_input_event *ev)
+{
+    int can_continue = smac_world_can_continue(w);
+    int resume = can_continue;
+    switch (ev->cmd) {
+    case SMAC_CMD_CURSOR_LEFT: case SMAC_CMD_CURSOR_RIGHT:
+    case SMAC_CMD_CURSOR_UP: case SMAC_CMD_CURSOR_DOWN:
+        ui->cursor_from_pointer = 0;
+        ui->pointer_device = -1;
+        ui->ending_cursor = can_continue ? !ui->ending_cursor : 1;
+        return 1;
+    case SMAC_CMD_CANCEL: case SMAC_CMD_NAV_BACK:
+        break;
+    case SMAC_CMD_SELECT:
+        if (ui->cursor_from_pointer) {
+            int32_t x = (int32_t)ev->x, y = (int32_t)ev->y;
+            resume = can_continue && smac_ui_rect_contains(&lay->ending_continue_btn, x, y);
+            if (!resume && !smac_ui_rect_contains(&lay->ending_quit_btn, x, y)) return 0;
+        } else {
+            resume = can_continue && ui->ending_cursor == 0;
+        }
+        break;
+    default: return 0;
+    }
+    if (!resume) {
+        ui->quit_requested = 1;
+        return 1;
+    }
+    if (smac_world_continue_after_victory(w) != 0) return 0;
+    (void)smac_ui_advance_ai_and_handover(ui, w, seats_opt);
+    if (ui->screen == SMAC_UI_SCREEN_MAP) return set_status(ui, "Continuing game");
     return 1;
 }

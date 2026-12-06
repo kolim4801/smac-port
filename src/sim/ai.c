@@ -4,7 +4,8 @@
 
 static int active_fac(const smac_world *w, uint8_t fac)
 {
-    return fac > 0 && fac < SMAC_SIM_MAX_FACTIONS && w->factions[fac].active;
+    return fac > 0 && fac < SMAC_SIM_MAX_FACTIONS &&
+           w->factions[fac].active && !w->factions[fac].eliminated;
 }
 
 static void ai_weights(const smac_world *w, uint8_t fac, int32_t out[5])
@@ -55,7 +56,8 @@ static int name_contains(const char *hay, const char *needle)
 static int tech_available(const smac_world *w, uint8_t fac, int32_t t)
 {
     if (t < 0 || t >= 128 || (size_t)t >= w->rules->tech_count ||
-        smac_sim_faction_has_tech(w, fac, (int16_t)t)) return 0;
+        (smac_sim_faction_has_tech(w, fac, (int16_t)t) &&
+         !smac_sim_is_transcendent_thought(w, t))) return 0;
     const smac_tech *tech = &w->rules->techs[t];
     return smac_sim_faction_has_tech(w, fac, (int16_t)tech->preq1_idx) &&
            smac_sim_faction_has_tech(w, fac, (int16_t)tech->preq2_idx);
@@ -67,6 +69,7 @@ int smac_world_ai_choose_research(smac_world *w, uint8_t faction_id, int32_t *ou
     const smac_rules *r = w->rules;
     const smac_faction *f = smac_sim_faction_rules(w, faction_id);
     int32_t wt[5], best = -1;
+    int best_owned = 0;
     long double best_score = 0;
     ai_weights(w, faction_id, wt);
     for (int32_t t = 0; t < 128 && (size_t)t < r->tech_count; ++t) {
@@ -92,8 +95,10 @@ int smac_world_ai_choose_research(smac_world *w, uint8_t faction_id, int32_t *ou
                     smac_sim_faction_has_tech(w, other, (int16_t)t)) break;
             if (other == SMAC_SIM_MAX_FACTIONS) score += 3;
         }
-        if (best < 0 || score > best_score) {
+        int owned = smac_sim_faction_has_tech(w, faction_id, (int16_t)t);
+        if (best < 0 || owned < best_owned || (owned == best_owned && score > best_score)) {
             best = t;
+            best_owned = owned;
             best_score = score;
         }
     }
@@ -368,6 +373,8 @@ static int32_t ai_prod_score(const smac_world *w, const smac_sim_base *b,
         }
         int32_t score = 50 + f->ai[0] * wt[0] * 4;
         for (size_t i = 1; i < 5; ++i) score += f->ai[i] * wt[i] * 5;
+        if (name_contains(f->name, "Voice of Planet")) score += 40;
+        if (name_contains(f->name, "Ascent to Transcendence")) score += 80;
         return score < 15 ? 15 : score;
     }
     int build = gov_flags & SMAC_GOV_BUILD ? 15 : 0;
@@ -589,6 +596,13 @@ static void ai_manage_diplomacy(smac_world *w, uint8_t fac, smac_ai_turn_stats *
         if (!smac_world_respond_offer(w, o->id, accept)) ++stats->diplo_actions;
     }
 
+    uint8_t corner = w->corner_market_faction;
+    if (corner && corner != fac && active_fac(w, corner) &&
+        !smac_sim_is_pact(w, fac, corner) &&
+        !(smac_world_diplo_flags(w, fac, corner) & SMAC_DIPLO_VENDETTA) &&
+        !smac_world_declare_vendetta(w, corner))
+        ++stats->diplo_actions;
+
     my_pow = smac_sim_ai_faction_power(w, fac);
     int sent_offer = 0, declared_war = 0;
     for (uint8_t other = 1; other < SMAC_SIM_MAX_FACTIONS && !(sent_offer && declared_war); ++other) {
@@ -651,6 +665,9 @@ int smac_world_ai_take_turn(smac_world *w, smac_ai_turn_stats *stats_out)
     ai_manage_diplomacy(w, fac, &stats);
     ai_manage_socio(w, fac, &stats);
     ai_manage_alloc(w, fac);
+    if (smac_world_can_corner_market(w, fac) &&
+        f->energy_credits >= smac_world_corner_market_cost(w, fac))
+        (void)smac_world_corner_market(w);
     if (w->rules->techs && (!f->research_accum || !tech_available(w, fac, f->research_target))) {
         int32_t old_t = f->research_target;
         if (!smac_world_ai_choose_research(w, fac, NULL) && f->research_target != old_t)

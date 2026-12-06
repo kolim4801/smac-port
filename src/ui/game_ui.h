@@ -13,7 +13,8 @@ typedef enum smac_ui_screen {
     SMAC_UI_SCREEN_MAP = 0,
     SMAC_UI_SCREEN_BASE,
     SMAC_UI_SCREEN_HANDOVER,
-    SMAC_UI_SCREEN_MENU
+    SMAC_UI_SCREEN_MENU,
+    SMAC_UI_SCREEN_ENDING
 } smac_ui_screen;
 
 enum {
@@ -30,6 +31,8 @@ enum {
     SMAC_UI_MENU_SAVE,
     SMAC_UI_MENU_LOAD,
     SMAC_UI_MENU_END_TURN,
+    SMAC_UI_MENU_CORNER_MARKET,
+    SMAC_UI_MENU_RETIRE,
     SMAC_UI_MENU_QUIT,
     SMAC_UI_MENU_COUNT
 };
@@ -50,6 +53,7 @@ typedef struct smac_ui_state {
     uint16_t base_prod_cursor;
     uint16_t base_prod_scroll;
     uint8_t menu_cursor;         /* 0..SMAC_UI_MENU_COUNT-1 */
+    uint8_t ending_cursor;       /* 0 = Continue, 1 = Quit */
     uint8_t cursor_from_pointer; /* 1 after pointer/touch, 0 after directional step */
     uint8_t show_minimap;
     uint8_t quit_requested;

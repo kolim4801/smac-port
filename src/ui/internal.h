@@ -39,6 +39,7 @@ typedef struct smac_ui_layout {
     smac_ui_rect menu_items[SMAC_UI_MENU_COUNT];
     smac_ui_rect handover_panel;
     smac_ui_rect handover_ready_btn;
+    smac_ui_rect ending_panel, ending_continue_btn, ending_quit_btn;
     uint8_t has_console;
     smac_ui_rect console_panel;
 } smac_ui_layout;
@@ -66,5 +67,10 @@ int smac_ui_handle_base_event(smac_ui_state *ui, smac_world *w,
 int smac_ui_handle_menu_event(smac_ui_state *ui, smac_world *w,
                               smac_seats *seats_opt, const smac_ui_layout *lay,
                               const smac_input_event *ev);
+void smac_ui_sync_ending(smac_ui_state *ui, const smac_world *w);
+void smac_ui_enter_ending(smac_ui_state *ui, const smac_world *w, smac_seats *seats_opt);
+int smac_ui_handle_ending_event(smac_ui_state *ui, smac_world *w,
+                                smac_seats *seats_opt, const smac_ui_layout *lay,
+                                const smac_input_event *ev);
 
 #endif

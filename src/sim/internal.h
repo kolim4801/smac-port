@@ -75,6 +75,7 @@ int smac_sim_tile_passable_for_triad(const smac_world *w, int32_t x, int32_t y,
 void smac_sim_update_contacts(smac_world *w);
 void smac_sim_update_contacts_near(smac_world *w, uint8_t faction_id, int32_t x, int32_t y, int radius);
 void smac_sim_prune_stale_offers(smac_world *w);
+void smac_sim_prune_council_faction(smac_world *w, uint8_t faction_id);
 void smac_sim_on_hostile_act(smac_world *w, uint8_t attacker, uint8_t defender);
 void smac_sim_record_atrocity(smac_world *w, uint8_t offender, uint8_t victim, int major);
 int32_t smac_sim_base_commerce(const smac_world *w, size_t base_idx);
@@ -108,5 +109,14 @@ int smac_sim_ai_govern_base_stats(smac_world *w, uint32_t base_id, uint32_t gove
                                   smac_ai_turn_stats *stats);
 int smac_sim_ai_automate_unit_stats(smac_world *w, uint32_t unit_id,
                                     smac_ai_turn_stats *stats);
+
+int smac_sim_world_has_project(const smac_world *w, const char *name_substr);
+int smac_sim_is_transcendent_thought(const smac_world *w, int32_t tech_idx);
+void smac_sim_check_corner_foil(smac_world *w);
+void smac_sim_check_eliminations(smac_world *w);
+void smac_sim_repair_active_faction(smac_world *w);
+void smac_sim_on_project_completed(smac_world *w, uint8_t fac, uint16_t fac_id);
+void smac_sim_on_diplomatic_victory(smac_world *w, uint8_t winner);
+void smac_sim_advance_victory_round(smac_world *w);
 
 #endif

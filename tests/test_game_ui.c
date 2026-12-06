@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #define _POSIX_C_SOURCE 200809L
+#include "sim/internal.h"
 #include "ui/internal.h"
 #include "ui/session.h"
 
@@ -87,6 +88,13 @@ static void click(fixture *f, smac_ui_rect r)
     CHECK(event(f, f->device, SMAC_CMD_SELECT, x, y) == 1);
 }
 
+static void pad_menu_wrap_select(fixture *f, unsigned item)
+{
+    for (unsigned step = item; step < SMAC_UI_MENU_COUNT; ++step)
+        CHECK(event(f, f->device, SMAC_CMD_CURSOR_UP, 0, 0) == 1);
+    CHECK(event(f, f->device, SMAC_CMD_SELECT, 0, 0) == 1);
+}
+
 static uint32_t fb[800 * 600];
 
 static void render(fixture *f, smac_ui_screen screen)
@@ -155,7 +163,7 @@ static void test_three_input_modes_equivalence(void)
             click(&f, lay.bar_buttons[SMAC_UI_BAR_MENU]);
         }
         CHECK(smac_world_hash(&f.world) != saved);
-        if (pad) { PRESS(CURSOR_UP); PRESS(CURSOR_UP); PRESS(CURSOR_UP); PRESS(SELECT); }
+        if (pad) pad_menu_wrap_select(&f, SMAC_UI_MENU_LOAD);
         else click(&f, lay.menu_items[SMAC_UI_MENU_LOAD]);
         CHECK(f.ui.screen == SMAC_UI_SCREEN_MAP && smac_world_hash(&f.world) == saved);
         CHECK(f.world.base_count == 1 && f.world.bases[0].prod_is_facility && f.world.bases[0].prod_id == 0);
@@ -200,14 +208,187 @@ static void test_hotseat_handover_and_authority(void)
     CHECK(event(&f, pad2, SMAC_CMD_MENU, 0, 0) == 0);
     CHECK(event(&f, pad2, SMAC_CMD_SELECT, 0, 0) == 0 && smac_world_hash(&f.world) == saved);
     PRESS(MENU); PRESS(CURSOR_DOWN); PRESS(SELECT); CHECK(f.ui.checkpoint_len > 0);
-    PRESS(MENU); PRESS(CURSOR_UP); PRESS(CURSOR_UP); PRESS(SELECT); check_curtain(&f, 2);
-    f.device = pad2; PRESS(SELECT); PRESS(MENU); PRESS(CURSOR_UP); PRESS(CURSOR_UP); PRESS(SELECT);
+    PRESS(MENU); pad_menu_wrap_select(&f, SMAC_UI_MENU_END_TURN); check_curtain(&f, 2);
+    f.device = pad2; PRESS(SELECT); PRESS(MENU); pad_menu_wrap_select(&f, SMAC_UI_MENU_END_TURN);
     check_curtain(&f, 3);
     CHECK(event(&f, mouse, SMAC_CMD_SELECT, 320, 300) == 1);
     CHECK(f.ui.viewer_faction == 3 && f.seats.active_player == 3 && smac_seats_device(&f.seats, mouse)->player == 3);
     f.device = mouse; PRESS(MENU); PRESS(CURSOR_DOWN); PRESS(CURSOR_DOWN); PRESS(SELECT);
     CHECK(smac_world_hash(&f.world) == saved); check_curtain(&f, 1);
     smac_ui_free(&f.ui); smac_world_free(&f.world);
+}
+
+static void test_ending_and_retire_ui_modes(void)
+{
+    uint64_t retirement_hash = 0, continued_hash = 0, corner_hash = 0;
+    for (smac_device_kind kind = SMAC_DEV_MOUSE_KB; kind <= SMAC_DEV_TOUCH; ++kind) {
+        fixture f = {0};
+        int pad = kind == SMAC_DEV_CONTROLLER;
+        smac_ui_layout lay;
+        smac_ui_compute_layout(800, 600, &lay);
+        setup_world(&f.world, 0x02);
+        smac_seats_init(&f.seats);
+        f.device = smac_seats_register(&f.seats, kind, "Input", 1);
+        CHECK(!smac_seats_adopt(&f.seats, f.device, 1));
+        smac_ui_init(&f.ui, &f.world, &f.seats, 800, 600);
+
+        PRESS(MENU);
+        if (pad) pad_menu_wrap_select(&f, SMAC_UI_MENU_RETIRE);
+        else click(&f, lay.menu_items[SMAC_UI_MENU_RETIRE]);
+        CHECK(f.world.victory_type == SMAC_VICTORY_RETIREMENT && !smac_world_can_continue(&f.world));
+        render(&f, SMAC_UI_SCREEN_ENDING);
+        PRESS(CANCEL);
+        CHECK(f.ui.quit_requested == 1);
+        uint64_t hash = smac_world_hash(&f.world);
+        if (kind == SMAC_DEV_MOUSE_KB) retirement_hash = hash;
+        CHECK(hash == retirement_hash);
+        smac_ui_free(&f.ui);
+        smac_world_free(&f.world);
+
+        setup_world(&f.world, 0x02);
+        f.world.turn = 5;
+        f.world.year = 2105;
+        for (unsigned i = 2; i <= 6; ++i) f.world.factions[i].eliminated = 1;
+        CHECK(smac_world_check_victory(&f.world) == 1);
+        CHECK(f.world.victory_type == SMAC_VICTORY_CONQUEST);
+        int other = smac_seats_register(&f.seats, SMAC_DEV_CONTROLLER, "Seat 2", 2);
+        CHECK(!smac_seats_adopt(&f.seats, other, 2));
+        smac_ui_init(&f.ui, &f.world, &f.seats, 800, 600);
+        CHECK(smac_world_can_continue(&f.world) && f.ui.ending_cursor == 0);
+        render(&f, SMAC_UI_SCREEN_ENDING);
+        CHECK(event(&f, other, SMAC_CMD_SELECT, 0, 0) == 0);
+        CHECK(f.ui.screen == SMAC_UI_SCREEN_ENDING && smac_world_can_continue(&f.world));
+        if (pad) { PRESS(SELECT); }
+        else click(&f, lay.ending_continue_btn);
+        CHECK(f.world.game_continued == 1 && f.ui.screen == SMAC_UI_SCREEN_MAP && !f.ui.quit_requested);
+        hash = smac_world_hash(&f.world);
+        if (kind == SMAC_DEV_MOUSE_KB) continued_hash = hash;
+        CHECK(hash == continued_hash);
+
+        /* Reopen the conquest ending to exercise the other choice. */
+        f.world.game_continued = 0;
+        smac_ui_free(&f.ui);
+        smac_ui_init(&f.ui, &f.world, &f.seats, 800, 600);
+        CHECK(f.ui.screen == SMAC_UI_SCREEN_ENDING);
+        if (pad) { PRESS(CURSOR_DOWN); PRESS(SELECT); }
+        else click(&f, lay.ending_quit_btn);
+        CHECK(f.ui.quit_requested == 1 && !f.world.game_continued);
+        smac_ui_free(&f.ui);
+        smac_world_free(&f.world);
+
+        setup_world(&f.world, 0x02);
+        CHECK(!smac_sim_add_base(&f.world, 1, 4, 4, "Capital", 2, NULL));
+        f.world.bases[0].facilities_mask[0] |= UINT64_C(1);
+        smac_seats_init(&f.seats);
+        f.device = smac_seats_register(&f.seats, kind, "Input", 1);
+        CHECK(!smac_seats_adopt(&f.seats, f.device, 1));
+        smac_ui_init(&f.ui, &f.world, &f.seats, 800, 600);
+
+        f.world.factions[1].energy_credits = 0;
+        PRESS(MENU);
+        render(&f, SMAC_UI_SCREEN_MENU);
+        if (pad) pad_menu_wrap_select(&f, SMAC_UI_MENU_CORNER_MARKET);
+        else click(&f, lay.menu_items[SMAC_UI_MENU_CORNER_MARKET]);
+        CHECK(!f.world.corner_market_faction && f.ui.screen == SMAC_UI_SCREEN_MAP);
+
+        int32_t cost = smac_world_corner_market_cost(&f.world, 1);
+        CHECK(cost > 0);
+        f.world.factions[1].energy_credits = cost;
+        PRESS(MENU);
+        if (pad) pad_menu_wrap_select(&f, SMAC_UI_MENU_CORNER_MARKET);
+        else click(&f, lay.menu_items[SMAC_UI_MENU_CORNER_MARKET]);
+        CHECK(f.world.corner_market_faction == 1 && f.world.corner_market_turn == f.world.turn + 20 &&
+              f.world.factions[1].energy_credits == 0 && f.ui.screen == SMAC_UI_SCREEN_MAP);
+        hash = smac_world_hash(&f.world);
+        if (kind == SMAC_DEV_MOUSE_KB) corner_hash = hash;
+        CHECK(hash == corner_hash);
+        smac_ui_free(&f.ui);
+        smac_world_free(&f.world);
+    }
+
+    fixture f = {0};
+    smac_ui_layout lay;
+    setup_world(&f.world, 0x06);
+    smac_seats_init(&f.seats);
+    f.device = smac_seats_register(&f.seats, SMAC_DEV_MOUSE_KB, "Seat 1", SMAC_SEAT_MOUSE_INSTANCE);
+    int pad = smac_seats_register(&f.seats, SMAC_DEV_CONTROLLER, "Seat 2", 2);
+    CHECK(!smac_seats_adopt(&f.seats, f.device, 1));
+    CHECK(!smac_seats_adopt(&f.seats, pad, 2));
+    smac_ui_init(&f.ui, &f.world, &f.seats, 800, 600);
+    smac_ui_compute_layout(800, 600, &lay);
+
+    check_curtain(&f, 1);
+    PRESS(SELECT);
+    CHECK(f.ui.screen == SMAC_UI_SCREEN_MAP && f.ui.viewer_faction == 1);
+    PRESS(MENU);
+    click(&f, lay.menu_items[SMAC_UI_MENU_RETIRE]);
+    CHECK(f.world.factions[1].is_human == 0 && f.world.factions[1].hotseat_seat == 0 &&
+          !f.world.factions[1].eliminated);
+    CHECK(f.world.active_faction == 2);
+    check_curtain(&f, 2);
+    CHECK(event(&f, f.device, SMAC_CMD_SELECT, 0, 0) == 0);
+    CHECK(event(&f, pad, SMAC_CMD_SELECT, 0, 0) == 1);
+    CHECK(f.ui.screen == SMAC_UI_SCREEN_MAP && f.ui.viewer_faction == 2 && f.seats.active_player == 2);
+    smac_ui_free(&f.ui);
+    smac_world_free(&f.world);
+
+    setup_world(&f.world, 0x06);
+    uint32_t base_id;
+    CHECK(!smac_sim_add_base(&f.world, 3, 8, 2, "Outpost", 2, &base_id));
+    for (size_t i = 0; i < f.world.unit_count; ++i) {
+        smac_sim_unit *u = &f.world.units[i];
+        if (u->faction_id >= 3) smac_sim_kill_unit(&f.world, u);
+    }
+    smac_sim_check_eliminations(&f.world);
+    CHECK(f.world.units[0].faction_id == 1 && f.world.protos[f.world.units[0].proto_id].plan == 8);
+    /* Defer elimination until the round rolls over. */
+    f.world.turn = 0;
+    smac_sim_kill_unit(&f.world, &f.world.units[0]);
+    f.world.turn = 1;
+    f.world.active_faction = 2;
+    smac_sim_sync_active_seat(&f.world);
+    smac_ui_init(&f.ui, &f.world, &f.seats, 800, 600);
+    check_curtain(&f, 2);
+    CHECK(event(&f, pad, SMAC_CMD_SELECT, 0, 0) == 1);
+    CHECK(f.ui.screen == SMAC_UI_SCREEN_MAP && f.ui.viewer_faction == 2);
+
+    unsigned ai_econ = f.world.factions[3].alloc_econ;
+    CHECK(smac_ui_end_turn_and_advance(&f.ui, &f.world, &f.seats) == 0);
+    CHECK(f.world.factions[3].alloc_econ != ai_econ);
+    CHECK(f.world.turn == 2 && f.world.factions[1].eliminated == 1 && f.world.active_faction == 2);
+    CHECK(f.ui.screen == SMAC_UI_SCREEN_MAP && f.ui.viewer_faction == 2 && f.seats.active_player == 2);
+
+    f.ui.screen = SMAC_UI_SCREEN_HANDOVER;
+    f.ui.pending_faction = 1;
+    f.world.active_faction = 1;
+    CHECK(event(&f, f.device, SMAC_CMD_SELECT, 0, 0) == 0);
+    smac_ui_free(&f.ui);
+    smac_world_free(&f.world);
+
+    setup_world(&f.world, 0x06);
+    for (unsigned faction = 3; faction <= 6; ++faction)
+        f.world.factions[faction].eliminated = 1;
+    f.world.factions[1].diplo_flags[2] = f.world.factions[2].diplo_flags[1] =
+        SMAC_DIPLO_COMMLINK | SMAC_DIPLO_PACT;
+    CHECK(smac_world_check_victory(&f.world) == 1);
+    CHECK(f.world.victory_type == SMAC_VICTORY_CONQUEST);
+    f.world.active_faction = 2;
+    smac_sim_sync_active_seat(&f.world);
+    smac_ui_init(&f.ui, &f.world, &f.seats, 800, 600);
+
+    check_curtain(&f, 2);
+    CHECK(event(&f, f.device, SMAC_CMD_SELECT, 0, 0) == 0);
+    CHECK(event(&f, pad, SMAC_CMD_SELECT, 0, 0) == 1);
+    CHECK(f.ui.screen == SMAC_UI_SCREEN_ENDING && f.ui.viewer_faction == 2 && f.seats.active_player == 2);
+
+    CHECK(smac_ui_do_save(&f.ui, &f.world) == 1 && f.ui.checkpoint_len > 0);
+    CHECK(smac_ui_do_load(&f.ui, &f.world, &f.seats) == 1);
+    check_curtain(&f, 2);
+    CHECK(event(&f, f.device, SMAC_CMD_SELECT, 0, 0) == 0);
+    CHECK(event(&f, pad, SMAC_CMD_SELECT, 0, 0) == 1);
+    CHECK(f.ui.screen == SMAC_UI_SCREEN_ENDING && f.ui.viewer_faction == 2 && f.seats.active_player == 2);
+    smac_ui_free(&f.ui);
+    smac_world_free(&f.world);
 }
 
 static void test_disk_save_and_device_switch(void)
@@ -320,6 +501,7 @@ int main(void)
 {
     test_three_input_modes_equivalence();
     test_hotseat_handover_and_authority();
+    test_ending_and_retire_ui_modes();
     test_disk_save_and_device_switch();
     test_owner_session_optional();
     return EXIT_SUCCESS;

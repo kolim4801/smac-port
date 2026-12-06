@@ -395,6 +395,8 @@ static void apply_probe_effect(smac_world *w, smac_sim_unit *u, const smac_probe
         smac_sim_recalc_commerce_group(w, fac);
         smac_sim_recalc_commerce_group(w, def);
         smac_sim_update_contacts(w);
+        smac_sim_check_corner_foil(w);
+        smac_sim_check_eliminations(w);
         break;
     case SMAC_PROBE_GENETIC_PLAGUE:
         b->pop_size = (uint8_t)(b->pop_size / 2 > 1 ? b->pop_size / 2 : 1);

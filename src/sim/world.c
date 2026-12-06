@@ -372,8 +372,10 @@ FIND_INDEX(base, bases)
 void smac_sim_sync_active_seat(smac_world *w)
 {
     if (!w) return;
-    w->active_seat_player = w->active_faction < SMAC_SIM_MAX_FACTIONS
-        ? w->factions[w->active_faction].hotseat_seat : 0;
+    const smac_sim_faction *f = w->active_faction < SMAC_SIM_MAX_FACTIONS
+        ? &w->factions[w->active_faction] : NULL;
+    w->active_seat_player = (f && f->active && !f->eliminated && f->is_human)
+        ? f->hotseat_seat : 0;
 }
 
 static void *grow(void *items, size_t count, size_t *cap, size_t limit, size_t elem)
@@ -504,6 +506,7 @@ int smac_sim_add_base(smac_world *w, uint8_t faction_id, int32_t x, int32_t y,
     w->bases = bases;
     size_t i = w->base_count++;
     w->bases[i] = base;
+    w->factions[faction_id].eliminated = 0;
     ++w->next_base_id;
     t->items |= SMAC_ITEM_BASE;
     const smac_sim_tile *center = t;

@@ -379,7 +379,7 @@ static void test_diplomacy_contacts_offers_and_pacts(void)
     smac_world_free(&w);
 }
 
-static void test_diplomacy_trades_atrocities_and_v5(void)
+static void test_diplomacy_trades_atrocities_and_v6(void)
 {
     smac_world w = {0};
     setup(&w);
@@ -554,7 +554,7 @@ static void test_diplomacy_trades_atrocities_and_v5(void)
     check_round_trip(&w);
 
     setup(&w);
-    CHECK(SMAC_SIM_NATIVE_VERSION == 5);
+    CHECK(SMAC_SIM_NATIVE_VERSION == 6);
     stance(&w, 1, 2, SMAC_DIPLO_TRUCE);
     id = submit(&w, offer(SMAC_OFFER_TRADE, 2));
     w.council = (smac_council_state){
@@ -565,8 +565,8 @@ static void test_diplomacy_trades_atrocities_and_v5(void)
     check_round_trip(&w);
 
     enum {
-        HEADER_BYTES = 105, CHECKSUM_BYTES = 8, DIPLO_TAIL_BYTES = 1345,
-        FACTION_BYTES = 140 + SMAC_RULES_MAX_ID + 2 * SMAC_RULES_MAX_NAME,
+        HEADER_BYTES = 105, CHECKSUM_BYTES = 8, DIPLO_TAIL_BYTES = 1362,
+        FACTION_BYTES = 143 + SMAC_RULES_MAX_ID + 2 * SMAC_RULES_MAX_NAME,
         TRUCE_OFFSET = 16, INTEGRITY_OFFSET = 72,
         OFFER_ID_BYTES = 4, OFFER_KIND_OFFSET = 5, COUNCIL_BYTES = 29,
         COUNCIL_VOTES_OFFSET = 17
@@ -575,14 +575,14 @@ static void test_diplomacy_trades_atrocities_and_v5(void)
     size_t len;
     CHECK(!smac_world_save_native(&w, &buf, &len));
     CHECK(w.landmark_count == 0);
-    size_t fac_tail = HEADER_BYTES + 13 * w.tile_count + 2 * FACTION_BYTES - 77;
+    size_t fac_tail = HEADER_BYTES + 13 * w.tile_count + 2 * FACTION_BYTES - 80;
     size_t diplo_tail = len - CHECKSUM_BYTES - DIPLO_TAIL_BYTES;
     size_t flags_12 = fac_tail + 2 * 2;
     size_t flags_21 = fac_tail + FACTION_BYTES + 2;
     size_t truce_12 = fac_tail + TRUCE_OFFSET + 2;
     size_t truce_21 = fac_tail + FACTION_BYTES + TRUCE_OFFSET + 1;
     size_t first_offer = diplo_tail + OFFER_ID_BYTES;
-    size_t vote_1 = len - CHECKSUM_BYTES - COUNCIL_BYTES + COUNCIL_VOTES_OFFSET + 1;
+    size_t vote_1 = len - CHECKSUM_BYTES - 17 - COUNCIL_BYTES + COUNCIL_VOTES_OFFSET + 1;
     const struct {
         size_t first, second;
         uint8_t value;
@@ -613,8 +613,8 @@ static void test_diplomacy_trades_atrocities_and_v5(void)
         if (second) buf[second] = old_second;
         buf[flags_12] = buf[flags_21] = SMAC_DIPLO_COMMLINK;
     }
-    size_t voted_mask_off = len - CHECKSUM_BYTES - COUNCIL_BYTES + 16;
-    size_t vote_2 = len - CHECKSUM_BYTES - COUNCIL_BYTES + COUNCIL_VOTES_OFFSET + 2;
+    size_t voted_mask_off = vote_1 - 2;
+    size_t vote_2 = vote_1 + 1;
     buf[voted_mask_off] = 0x06;
     buf[vote_2] = 1;
     rewrite_native_checksum(buf, len);
@@ -705,8 +705,8 @@ static void test_diplomacy_trades_atrocities_and_v5(void)
     found(&w, 4, 4);
     CHECK(!smac_world_save_native(&w, &buf, &len));
     CHECK(w.landmark_count == 0 && w.base_count == 1);
-    enum { FACTION_DIPLO_BYTES = 77 };
-    size_t v4_len = len - SMAC_SIM_MAX_FACTIONS * FACTION_DIPLO_BYTES -
+    enum { FACTION_POST_V4_BYTES = 80 };
+    size_t v4_len = len - SMAC_SIM_MAX_FACTIONS * FACTION_POST_V4_BYTES -
                    w.base_count - DIPLO_TAIL_BYTES;
     uint8_t *v4 = malloc(v4_len);
     CHECK(v4);
@@ -714,9 +714,9 @@ static void test_diplomacy_trades_atrocities_and_v5(void)
     memcpy(v4, buf, faction_start);
     size_t src = faction_start, dst = faction_start;
     for (size_t i = 0; i < SMAC_SIM_MAX_FACTIONS; ++i) {
-        memcpy(v4 + dst, buf + src, FACTION_BYTES - FACTION_DIPLO_BYTES);
+        memcpy(v4 + dst, buf + src, FACTION_BYTES - FACTION_POST_V4_BYTES);
         src += FACTION_BYTES;
-        dst += FACTION_BYTES - FACTION_DIPLO_BYTES;
+        dst += FACTION_BYTES - FACTION_POST_V4_BYTES;
     }
     /* The only base's riot byte immediately precedes the diplomacy tail. */
     memcpy(v4 + dst, buf + src, v4_len - CHECKSUM_BYTES - dst);
@@ -742,7 +742,7 @@ static void test_diplomacy_trades_atrocities_and_v5(void)
     v4[8] = 3;
     rewrite_native_checksum(v4, v4_len);
     REJECT(v4w, smac_world_load_native(v4, v4_len, w.rules, &v4w));
-    buf[8] = 6;
+    buf[8] = SMAC_SIM_NATIVE_VERSION + 1;
     rewrite_native_checksum(buf, len);
     REJECT(v4w, smac_world_load_native(buf, len, w.rules, &v4w));
     free(v4);
@@ -1118,7 +1118,7 @@ static void test_council_climate_charter_and_supreme_leader(void)
 int main(void)
 {
     test_diplomacy_contacts_offers_and_pacts();
-    test_diplomacy_trades_atrocities_and_v5();
+    test_diplomacy_trades_atrocities_and_v6();
     test_council_election_veto_and_commerce();
     test_council_climate_charter_and_supreme_leader();
     return EXIT_SUCCESS;

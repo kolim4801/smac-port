@@ -14,8 +14,8 @@
 #define COUNT(a) (sizeof(a) / sizeof((a)[0]))
 enum {
     HEADER_BYTES = 105, TILE_BYTES = 13, TILE_ITEMS = 9, CHECKSUM_BYTES = 8,
-    FACTION_BYTES = 140 + SMAC_RULES_MAX_ID + 2 * SMAC_RULES_MAX_NAME,
-    DIPLO_TAIL_BYTES = 1345,
+    FACTION_BYTES = 143 + SMAC_RULES_MAX_ID + 2 * SMAC_RULES_MAX_NAME,
+    DIPLO_TAIL_BYTES = 1362,
     PROTO_BYTES = 56, UNIT_BYTES = 32, UNIT_ORDER = 7, UNIT_STATE_FLAGS = 26
 };
 #define REJECT(w, e) do { \
@@ -598,9 +598,9 @@ static void test_l3_socio_economy_and_hurry(void)
     models[1].deltas[SMAC_SOCIO_POLICE] = 2;
     CHECK(!smac_world_set_alloc(&w, 1, 20, 50, 30));
     uint8_t *data = round_trip(&w, &copy, &len);
-    const uint8_t v5_header[] = {'S', 'M', 'A', 'C', 'S', 'I', 'M', 0, 5, 0, 0, 0};
-    CHECK(SMAC_SIM_NATIVE_VERSION == 5);
-    CHECK(len >= sizeof(v5_header) && !memcmp(data, v5_header, sizeof(v5_header)));
+    const uint8_t v6_header[] = {'S', 'M', 'A', 'C', 'S', 'I', 'M', 0, 6, 0, 0, 0};
+    CHECK(SMAC_SIM_NATIVE_VERSION == 6);
+    CHECK(len >= sizeof(v6_header) && !memcmp(data, v6_header, sizeof(v6_header)));
     uint8_t *resaved = NULL;
     size_t resaved_len;
     CHECK(!smac_world_save_native(&copy, &resaved, &resaved_len));
@@ -608,7 +608,7 @@ static void test_l3_socio_economy_and_hurry(void)
     free(resaved);
 
     /* Allocation and difficulty precede the 16 bytes of tried component masks. */
-    const size_t alloc_econ = HEADER_BYTES + TILE_BYTES * w.tile_count + 2 * FACTION_BYTES - 97;
+    const size_t alloc_econ = HEADER_BYTES + TILE_BYTES * w.tile_count + 2 * FACTION_BYTES - 100;
     const size_t specialist_count = len - (CHECKSUM_BYTES + DIPLO_TAIL_BYTES + 1 + SMAC_SIM_MAX_BASE_SPECS + 3 + 8 + 1);
     CHECK(alloc_econ < len && data[alloc_econ] == f->alloc_econ);
     CHECK(specialist_count < len && data[specialist_count] == b->specialist_count);
@@ -1917,6 +1917,14 @@ static void test_l3_abilities_and_v4_roundtrip(void)
     setup(&w);
     for (uint8_t fac = 3; fac < SMAC_SIM_MAX_FACTIONS; ++fac) w.factions[fac].active = 0;
     for (size_t i = 0; i < w.unit_count; ++i) smac_sim_kill_unit(&w, &w.units[i]);
+    w.active_faction = 1;
+    smac_sim_sync_active_seat(&w);
+    w.factions[1].eliminated = 0;
+    w.factions[2].eliminated = 0;
+    w.victory_type = SMAC_VICTORY_NONE;
+    w.victory_faction = 0;
+    w.victory_turn = 0;
+    w.victory_winners_mask = 0;
     w.rules = &r;
     smac_sim_proto *p = &w.protos[SCOUT];
     smac_sim_unit sample = {.proto_id = SCOUT, .faction_id = 1};
@@ -1951,6 +1959,15 @@ static void test_l3_abilities_and_v4_roundtrip(void)
 
     CHECK(!smac_sim_add_base(&w, 1, 0, 4, "Old Home", 1, NULL));
     CHECK(!smac_sim_add_base(&w, 1, 6, 4, "New Home", 4, NULL));
+    w.factions[1].eliminated = 0;
+    w.factions[2].eliminated = 0;
+    w.active_faction = 1;
+    smac_sim_sync_active_seat(&w);
+    w.victory_type = SMAC_VICTORY_NONE;
+    w.victory_faction = 0;
+    w.victory_turn = 0;
+    w.victory_winners_mask = 0;
+    CHECK(!smac_sim_add_base(&w, 2, 11, 9, "Rival Home", 1, NULL));
     smac_sim_faction *f = &w.factions[1];
     smac_sim_base *b = w.bases;
     smac_sim_tile *dst = smac_world_tile_at(&w, 2, 0);

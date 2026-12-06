@@ -20,7 +20,7 @@ enum {
     SMAC_SIM_BASE_RADIUS_TILES = 21,
     SMAC_SIM_NAME_BYTES = 32,
     SMAC_SIM_NATIVE_MAGIC_LEN = 8,
-    SMAC_SIM_NATIVE_VERSION = 5,
+    SMAC_SIM_NATIVE_VERSION = 6,
     SMAC_SIM_MAX_OFFERS = 32,
     SMAC_SIM_MAX_NATIVE_BYTES = 16 * 1024 * 1024
 };
@@ -207,8 +207,23 @@ typedef enum smac_victory_type {
     SMAC_VICTORY_DIPLOMATIC,
     SMAC_VICTORY_ECONOMIC,
     SMAC_VICTORY_TRANSCENDENCE,
-    SMAC_VICTORY_COOPERATIVE
+    SMAC_VICTORY_COOPERATIVE,
+    SMAC_VICTORY_TIME,
+    SMAC_VICTORY_RETIREMENT,
+    SMAC_VICTORY_DEFEAT,
+    SMAC_VICTORY_COUNT
 } smac_victory_type;
+
+enum {
+    SMAC_RULE_VICTORY_CONQUEST      = 0x0001u,
+    SMAC_RULE_VICTORY_ECONOMIC      = 0x0002u,
+    SMAC_RULE_VICTORY_DIPLOMATIC    = 0x0004u,
+    SMAC_RULE_VICTORY_TRANSCENDENCE = 0x0008u,
+    SMAC_RULE_VICTORY_COOPERATIVE   = 0x0010u,
+    SMAC_RULE_IRON_MAN              = 0x0020u,
+    SMAC_RULE_DEFAULT_VICTORY       = 0x001Fu,
+    SMAC_RULE_VALID_MASK            = 0x003Fu
+};
 
 typedef struct smac_council_state {
     uint8_t governor_faction, global_trade_pact, charter_repealed, core_salvaged;
@@ -250,6 +265,8 @@ typedef struct smac_sim_faction {
     uint8_t major_atrocities;
     uint8_t sanctions_turns;
     uint8_t council_expelled;
+    uint16_t transcendent_thoughts;
+    uint8_t eliminated;
 } smac_sim_faction;
 
 typedef struct smac_sim_proto {
@@ -385,6 +402,14 @@ typedef struct smac_world {
     smac_council_state council;
     uint8_t victory_type;
     uint8_t victory_faction;
+    uint32_t game_rules;
+    uint32_t victory_turn;
+    uint8_t victory_winners_mask;
+    uint8_t game_continued;
+    uint8_t corner_market_faction;
+    uint32_t corner_market_turn;
+    uint8_t council_defied_mask;
+    uint8_t council_supreme_leader;
 } smac_world;
 
 /*
@@ -593,6 +618,43 @@ int smac_world_hurry_cost(const smac_world *w, uint32_t base_id,
 int smac_world_hurry_prod(smac_world *w, uint32_t base_id);
 int smac_world_set_specialist(smac_world *w, uint32_t base_id,
                               uint8_t spec_slot, uint8_t citizen_idx);
+
+typedef struct smac_score_report {
+    uint8_t faction_id;
+    uint8_t difficulty;
+    uint8_t victory_type;
+    uint8_t is_winner;
+    uint8_t is_cooperative;
+    uint8_t iron_man;
+    int32_t own_citizens;
+    int32_t pact_citizens;
+    int32_t other_citizens;
+    int32_t surrendered_citizens;
+    int32_t commerce_points;
+    int32_t tech_points;
+    int32_t transcendent_points;
+    int32_t project_points;
+    int32_t victory_bonus;
+    int32_t iron_man_bonus;
+    int32_t total_score;
+    int32_t rating_percent;
+} smac_score_report;
+
+int smac_world_set_game_rules(smac_world *w, uint32_t game_rules);
+int smac_world_faction_alive(const smac_world *w, uint8_t faction_id);
+int smac_world_is_cooperative_victory(const smac_world *w);
+int smac_world_can_continue(const smac_world *w);
+int smac_world_continue_after_victory(smac_world *w);
+int32_t smac_world_mandatory_retirement_year(const smac_world *w);
+int32_t smac_world_retirement_warning_years(const smac_world *w);
+int32_t smac_world_corner_market_cost(const smac_world *w, uint8_t faction_id);
+int smac_world_can_corner_market(const smac_world *w, uint8_t faction_id);
+int smac_world_corner_market(smac_world *w);
+/* Single-human retirement triggers SMAC_VICTORY_RETIREMENT. With multiple humans, AI takes over (is_human = 0, hotseat_seat = 0). */
+int smac_world_retire(smac_world *w, uint8_t faction_id);
+int smac_world_check_victory(smac_world *w);
+int smac_world_compute_score(const smac_world *w, uint8_t faction_id,
+                             smac_score_report *out);
 
 /* The caller owns the returned buffer and releases it with free(). */
 int smac_world_save_native(const smac_world *w, uint8_t **out_buf,

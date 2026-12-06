@@ -571,6 +571,7 @@ uint64_t smac_world_hash(const smac_world *w)
         }
         MIX(f->integrity); MIX(f->minor_atrocities); MIX(f->major_atrocities);
         MIX(f->sanctions_turns); MIX(f->council_expelled);
+        MIX(f->transcendent_thoughts); MIX(f->eliminated);
     }
     WIDE(w->proto_count);
     for (size_t i = 0; i < w->proto_count; ++i) {
@@ -626,6 +627,10 @@ uint64_t smac_world_hash(const smac_world *w)
     for (size_t i = 0; i < SMAC_SIM_MAX_FACTIONS; ++i) MIX(c->votes[i]);
     MIX(c->last_passed); MIX(c->last_proposal_idx);
     MIX(w->victory_type); MIX(w->victory_faction);
+    MIX(w->game_rules); MIX(w->victory_turn); MIX(w->victory_winners_mask);
+    MIX(w->game_continued); MIX(w->corner_market_faction);
+    MIX(w->corner_market_turn); MIX(w->council_defied_mask);
+    MIX(w->council_supreme_leader);
 #undef TEXT
 #undef WIDE
 #undef MIX

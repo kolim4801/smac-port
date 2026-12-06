@@ -353,6 +353,70 @@ static void draw_base(canvas c, const smac_ui_layout *lay, const smac_ui_state *
     button(c, lay->base_close_btn, "Close", ui->base_focus_zone == 2);
 }
 
+static void draw_ending(canvas c, const smac_ui_layout *lay, const smac_ui_state *ui,
+                        const smac_world *w, uint8_t id)
+{
+    static const char *const titles[SMAC_VICTORY_COUNT] = {
+        [SMAC_VICTORY_CONQUEST] = "CONQUEST VICTORY",
+        [SMAC_VICTORY_DIPLOMATIC] = "DIPLOMATIC VICTORY",
+        [SMAC_VICTORY_ECONOMIC] = "ECONOMIC VICTORY",
+        [SMAC_VICTORY_TRANSCENDENCE] = "TRANSCENDENCE VICTORY",
+        [SMAC_VICTORY_COOPERATIVE] = "COOPERATIVE VICTORY",
+        [SMAC_VICTORY_TIME] = "MANDATORY RETIREMENT",
+        [SMAC_VICTORY_RETIREMENT] = "FACTION RETIRED",
+        [SMAC_VICTORY_DEFEAT] = "DEFEAT",
+    };
+    const char *title = w->victory_type < SMAC_VICTORY_COUNT ? titles[w->victory_type] : NULL;
+    if (smac_world_is_cooperative_victory(w)) title = titles[SMAC_VICTORY_COOPERATIVE];
+    smac_ui_rect p = lay->ending_panel;
+    int32_t row_h = (p.h - 62) / 13;
+    smac_ui_rect row = {p.x + 12, p.y + 8, p.w - 24, row_h};
+    char s[SMAC_RULES_MAX_NAME + 48];
+    panel(c, p, steel, edge);
+    label(c, row, title ? title : "DEFEAT", 1);
+    row.y += row_h;
+
+    uint8_t winner = w->victory_faction;
+    if (winner && winner < SMAC_SIM_MAX_FACTIONS) {
+        const char *name = w->factions[winner].formal_name;
+        snprintf(s, sizeof s, "%s %s", w->victory_winners_mask ? "Winner" : "Faction",
+                 name[0] ? name : "Unknown");
+        label(c, row, s, 1);
+    }
+    row.y += row_h;
+    smac_score_report score;
+    if (smac_world_compute_score(w, id, &score) == 0) {
+        const char *name = w->factions[id].formal_name;
+        snprintf(s, sizeof s, "Score for %s", name[0] ? name : "Player");
+        label(c, row, s, 1);
+        row.y += row_h;
+        snprintf(s, sizeof s, "Citizens %" PRId32, score.own_citizens);
+        label(c, row, s, 0);
+        row.y += row_h;
+        snprintf(s, sizeof s, "Pact/Other/Surr %" PRId32 "/%" PRId32 "/%" PRId32,
+                 score.pact_citizens, score.other_citizens, score.surrendered_citizens);
+        label(c, row, s, 0);
+        const struct { const char *name; int32_t value; } breakdown[] = {
+            {"Commerce", score.commerce_points},
+            {"Techs", score.tech_points},
+            {"Transcendent", score.transcendent_points},
+            {"Projects", score.project_points},
+            {"Victory Bonus", score.victory_bonus},
+            {"Iron Man", score.iron_man_bonus},
+            {"Total Score", score.total_score},
+            {"Rating %", score.rating_percent},
+        };
+        for (size_t i = 0; i < sizeof breakdown / sizeof breakdown[0]; ++i) {
+            row.y += row_h;
+            snprintf(s, sizeof s, "%s %" PRId32, breakdown[i].name, breakdown[i].value);
+            label(c, row, s, 0);
+        }
+    }
+    int can_continue = smac_world_can_continue(w);
+    if (can_continue) button(c, lay->ending_continue_btn, "Continue", ui->ending_cursor == 0);
+    button(c, lay->ending_quit_btn, "Quit", !can_continue || ui->ending_cursor == 1);
+}
+
 int smac_ui_render(smac_ui_state *ui, const smac_world *w, smac_iso_assets *assets,
                    uint32_t *fb, unsigned vw, unsigned vh)
 {
@@ -366,6 +430,11 @@ int smac_ui_render(smac_ui_state *ui, const smac_world *w, smac_iso_assets *asse
     canvas c = {assets, fb, vw, vh};
     uint8_t id = ui->screen == SMAC_UI_SCREEN_HANDOVER ? ui->pending_faction : ui->viewer_faction;
     const smac_sim_faction *f = id < SMAC_SIM_MAX_FACTIONS ? &w->factions[id] : NULL;
+    if (ui->screen == SMAC_UI_SCREEN_ENDING) {
+        for (size_t i = 0; i < (size_t)vw * vh; ++i) fb[i] = 0x141A24FFu;
+        draw_ending(c, &lay, ui, w, id);
+        return 0;
+    }
     if (ui->screen == SMAC_UI_SCREEN_HANDOVER) {
         for (size_t i = 0; i < (size_t)vw * vh; ++i) fb[i] = 0x141A24FFu;
         smac_ui_rect p = lay.handover_panel;
@@ -394,8 +463,15 @@ int smac_ui_render(smac_ui_state *ui, const smac_world *w, smac_iso_assets *asse
         smac_ui_rect p = lay.menu_panel;
         panel(c, p, steel, edge);
         label(c, (smac_ui_rect){p.x, p.y + 1, p.w, lay.menu_items[0].y - p.y - 1}, "GAME MENU", 1);
-        for (unsigned i = 0; i < SMAC_UI_MENU_COUNT; ++i)
-            button(c, lay.menu_items[i], smac_ui_menu_label(i), ui->menu_cursor == i);
+        for (unsigned i = 0; i < SMAC_UI_MENU_COUNT; ++i) {
+            const char *menu_label = smac_ui_menu_label(i);
+            char buf[48];
+            if (i == SMAC_UI_MENU_CORNER_MARKET && smac_world_can_corner_market(w, id)) {
+                snprintf(buf, sizeof buf, "Corner Market (%" PRId32 ")", smac_world_corner_market_cost(w, id));
+                menu_label = buf;
+            }
+            button(c, lay.menu_items[i], menu_label, ui->menu_cursor == i);
+        }
     }
     return 0;
 }
