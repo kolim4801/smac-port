@@ -534,6 +534,14 @@ int smac_ui_render(smac_ui_state *ui, const smac_world *w, smac_iso_assets *asse
         smac_ui_render_socio(ui, w, &lay, assets, fb, vw, vh);
     } else if (ui->screen == SMAC_UI_SCREEN_WORKSHOP) {
         smac_ui_render_workshop(ui, w, &lay, assets, fb, vw, vh);
+    } else if (ui->screen == SMAC_UI_SCREEN_DIPLO) {
+        smac_ui_render_diplo(ui, w, &lay, assets, fb, vw, vh);
+    } else if (ui->screen == SMAC_UI_SCREEN_COUNCIL) {
+        smac_ui_render_council(ui, w, &lay, assets, fb, vw, vh);
+    } else if (ui->screen == SMAC_UI_SCREEN_ORDERS) {
+        smac_ui_render_orders(ui, w, &lay, assets, fb, vw, vh);
+    } else if (ui->screen == SMAC_UI_SCREEN_PROBE) {
+        smac_ui_render_probe(ui, w, &lay, assets, fb, vw, vh);
     } else if (ui->screen == SMAC_UI_SCREEN_MENU) {
         smac_ui_rect p = lay.menu_panel;
         panel(c, p, steel, edge);

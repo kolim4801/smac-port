@@ -430,6 +430,7 @@ int32_t smac_world_upgrade_cost(const smac_world *w, uint32_t unit_id, uint16_t 
 int smac_world_upgrade_unit(smac_world *w, uint32_t unit_id, uint16_t target_proto_id);
 int smac_world_upgrade_proto(smac_world *w, uint8_t faction_id, uint16_t old_proto_id,
                              uint16_t target_proto_id);
+int smac_world_can_board_transport(const smac_world *w, uint32_t unit_id, uint32_t transport_id);
 int smac_world_board_transport(smac_world *w, uint32_t unit_id, uint32_t transport_id);
 int smac_world_unload_transport(smac_world *w, uint32_t transport_id);
 int smac_world_set_home_base(smac_world *w, uint32_t unit_id);

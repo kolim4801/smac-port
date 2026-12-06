@@ -11,6 +11,16 @@ enum {
     SMAC_UI_WS_VISIBLE_ROWS = 8,
     SMAC_UI_WS_COMP_COUNT = 6,
     SMAC_UI_WS_BTN_COUNT = 5,
+    SMAC_UI_DIPLO_VISIBLE_FACS = 6,
+    SMAC_UI_DIPLO_PARAM_COUNT = 6,
+    SMAC_UI_DIPLO_BTN_COUNT = 6,
+    SMAC_UI_COUNCIL_VISIBLE_ROWS = 7,
+    SMAC_UI_COUNCIL_BTN_COUNT = 5,
+    SMAC_UI_ORDERS_VISIBLE_ROWS = 8,
+    SMAC_UI_ORDERS_BTN_COUNT = 4,
+    SMAC_UI_PROBE_VISIBLE_MISSIONS = 8,
+    SMAC_UI_PROBE_OPT_COUNT = 3,
+    SMAC_UI_PROBE_BTN_COUNT = 2,
     SMAC_UI_CONSOLE_REF_W = 1024,
     SMAC_UI_CONSOLE_REF_H = 257,
 };
@@ -46,6 +56,14 @@ typedef struct smac_ui_layout {
     smac_ui_rect ws_panel, ws_proto_rows[SMAC_UI_WS_VISIBLE_ROWS];
     smac_ui_rect ws_comp_prev[SMAC_UI_WS_COMP_COUNT], ws_comp_next[SMAC_UI_WS_COMP_COUNT];
     smac_ui_rect ws_btns[SMAC_UI_WS_BTN_COUNT];
+    smac_ui_rect diplo_panel, diplo_fac_rows[SMAC_UI_DIPLO_VISIBLE_FACS];
+    smac_ui_rect diplo_param_prev[SMAC_UI_DIPLO_PARAM_COUNT], diplo_param_next[SMAC_UI_DIPLO_PARAM_COUNT];
+    smac_ui_rect diplo_btns[SMAC_UI_DIPLO_BTN_COUNT];
+    smac_ui_rect council_panel, council_rows[SMAC_UI_COUNCIL_VISIBLE_ROWS], council_btns[SMAC_UI_COUNCIL_BTN_COUNT];
+    smac_ui_rect orders_panel, orders_rows[SMAC_UI_ORDERS_VISIBLE_ROWS], orders_btns[SMAC_UI_ORDERS_BTN_COUNT];
+    smac_ui_rect probe_panel, probe_mission_rows[SMAC_UI_PROBE_VISIBLE_MISSIONS];
+    smac_ui_rect probe_opt_prev[SMAC_UI_PROBE_OPT_COUNT], probe_opt_next[SMAC_UI_PROBE_OPT_COUNT];
+    smac_ui_rect probe_btns[SMAC_UI_PROBE_BTN_COUNT];
     smac_ui_rect handover_panel;
     smac_ui_rect handover_ready_btn;
     smac_ui_rect ending_panel, ending_continue_btn, ending_quit_btn;
@@ -69,6 +87,7 @@ const char *smac_ui_menu_label(unsigned idx);
 void smac_ui_center_on(smac_ui_state *ui, const smac_world *w, int32_t tx, int32_t ty);
 int smac_ui_select_next_unit(smac_ui_state *ui, const smac_world *w);
 int smac_ui_do_save(smac_ui_state *ui, const smac_world *w);
+void smac_ui_scrub_drafts(smac_ui_state *ui);
 int smac_ui_do_load(smac_ui_state *ui, smac_world *w, smac_seats *seats_opt);
 int smac_ui_end_turn_and_advance(smac_ui_state *ui, smac_world *w, smac_seats *seats_opt);
 int smac_ui_handle_base_event(smac_ui_state *ui, smac_world *w,
@@ -100,5 +119,31 @@ int smac_ui_handle_workshop_event(smac_ui_state *ui, smac_world *w,
 void smac_ui_render_workshop(const smac_ui_state *ui, const smac_world *w,
                              const smac_ui_layout *lay, smac_iso_assets *assets,
                              uint32_t *fb, unsigned vw, unsigned vh);
+
+void smac_ui_open_diplo(smac_ui_state *ui, const smac_world *w);
+int smac_ui_handle_diplo_event(smac_ui_state *ui, smac_world *w, smac_seats *seats_opt,
+                               const smac_ui_layout *lay, const smac_input_event *ev);
+void smac_ui_render_diplo(const smac_ui_state *ui, const smac_world *w,
+                          const smac_ui_layout *lay, smac_iso_assets *assets,
+                          uint32_t *fb, unsigned vw, unsigned vh);
+void smac_ui_open_council(smac_ui_state *ui, const smac_world *w);
+int smac_ui_handle_council_event(smac_ui_state *ui, smac_world *w, smac_seats *seats_opt,
+                                 const smac_ui_layout *lay, const smac_input_event *ev);
+void smac_ui_render_council(const smac_ui_state *ui, const smac_world *w,
+                            const smac_ui_layout *lay, smac_iso_assets *assets,
+                            uint32_t *fb, unsigned vw, unsigned vh);
+int smac_ui_open_orders(smac_ui_state *ui, const smac_world *w);
+int smac_ui_handle_orders_event(smac_ui_state *ui, smac_world *w, smac_seats *seats_opt,
+                                const smac_ui_layout *lay, const smac_input_event *ev);
+void smac_ui_render_orders(const smac_ui_state *ui, const smac_world *w,
+                            const smac_ui_layout *lay, smac_iso_assets *assets,
+                            uint32_t *fb, unsigned vw, unsigned vh);
+int smac_ui_open_probe(smac_ui_state *ui, const smac_world *w, uint32_t unit_id,
+                       int32_t tx, int32_t ty);
+int smac_ui_handle_probe_event(smac_ui_state *ui, smac_world *w, smac_seats *seats_opt,
+                               const smac_ui_layout *lay, const smac_input_event *ev);
+void smac_ui_render_probe(const smac_ui_state *ui, const smac_world *w,
+                          const smac_ui_layout *lay, smac_iso_assets *assets,
+                          uint32_t *fb, unsigned vw, unsigned vh);
 
 #endif

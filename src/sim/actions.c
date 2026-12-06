@@ -796,15 +796,29 @@ static int active_unit_index(const smac_world *w, uint32_t id, size_t *i)
            u->faction_id == w->active_faction && u->proto_id < w->proto_count ? 0 : -1;
 }
 
+static int can_board_transport(const smac_world *w, uint32_t unit_id,
+                               uint32_t transport_id, size_t *i)
+{
+    size_t ti;
+    if (active_unit_index(w, unit_id, i) || active_unit_index(w, transport_id, &ti))
+        return 0;
+    const smac_sim_unit *u = &w->units[*i];
+    const smac_sim_unit *t = &w->units[ti];
+    return u->x == t->x && u->y == t->y && u->transport_id != transport_id &&
+           u->moves_thirds > 0 && transport_has_room(w, t, u);
+}
+
+int smac_world_can_board_transport(const smac_world *w, uint32_t unit_id, uint32_t transport_id)
+{
+    size_t i;
+    return can_board_transport(w, unit_id, transport_id, &i);
+}
+
 int smac_world_board_transport(smac_world *w, uint32_t unit_id, uint32_t transport_id)
 {
-    size_t i, ti;
-    if (active_unit_index(w, unit_id, &i) || active_unit_index(w, transport_id, &ti))
-        return -1;
+    size_t i;
+    if (!can_board_transport(w, unit_id, transport_id, &i)) return -1;
     smac_sim_unit *u = &w->units[i];
-    const smac_sim_unit *t = &w->units[ti];
-    if (u->x != t->x || u->y != t->y || u->transport_id == transport_id ||
-        u->moves_thirds <= 0 || !transport_has_room(w, t, u)) return -1;
     u->transport_id = transport_id;
     u->air_turns_out = 0;
     u->state_flags |= SMAC_UNIT_FLAG_MOVED;

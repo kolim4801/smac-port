@@ -56,12 +56,7 @@ static void select_first(smac_ui_state *ui, const smac_world *w) {
                                 b ? b->y : (int32_t)(w->axis_y / 2));
     }
 }
-static void curtain(smac_ui_state *ui, unsigned pending, smac_seats *seats) {
-    ui->screen = SMAC_UI_SCREEN_HANDOVER;
-    ui->pending_faction = pending;
-    ui->viewer_faction = ui->bar_focus = 0;
-    ui->selected_unit_id = ui->open_base_id = 0;
-    ui->base_spec_slot = 0;
+void smac_ui_scrub_drafts(smac_ui_state *ui) {
     memset(ui->socio_draft, 0, sizeof ui->socio_draft);
     memset(ui->socio_alloc, 0, sizeof ui->socio_alloc);
     ui->socio_focus_zone = ui->socio_cat = ui->socio_slot = 0;
@@ -70,6 +65,24 @@ static void curtain(smac_ui_state *ui, unsigned pending, smac_seats *seats) {
     ui->ws_proto_cursor = ui->ws_proto_scroll = 0;
     ui->ws_chassis = ui->ws_weapon = ui->ws_armor = ui->ws_reactor = 0;
     ui->ws_abil1 = ui->ws_abil2 = 0;
+    ui->diplo_focus_zone = ui->diplo_fac_cursor = ui->diplo_param_row = ui->diplo_btn_idx = 0;
+    ui->diplo_offer_kind = ui->diplo_give_ec_step = ui->diplo_want_ec_step = ui->diplo_maps_mode = 0;
+    ui->diplo_give_tech = ui->diplo_want_tech = -1;
+    ui->council_focus_zone = ui->council_cursor = ui->council_scroll = ui->council_btn_idx = 0;
+    ui->orders_focus_zone = ui->orders_cursor = ui->orders_scroll = ui->orders_btn_idx = 0;
+    ui->probe_unit_id = 0;
+    ui->probe_target_x = ui->probe_target_y = 0;
+    ui->probe_focus_zone = ui->probe_mission_cursor = ui->probe_opt_row = ui->probe_btn_idx = 0;
+    ui->probe_frame_faction = ui->probe_high_security = 0;
+    ui->probe_target_tech = ui->probe_target_facility = -1;
+}
+static void curtain(smac_ui_state *ui, unsigned pending, smac_seats *seats) {
+    ui->screen = SMAC_UI_SCREEN_HANDOVER;
+    ui->pending_faction = pending;
+    ui->viewer_faction = ui->bar_focus = 0;
+    ui->selected_unit_id = ui->open_base_id = 0;
+    ui->base_spec_slot = 0;
+    smac_ui_scrub_drafts(ui);
     ui->cursor_from_pointer = 0;
     ui->pointer_device = -1;
     ui->status_msg[0] = '\0';
@@ -254,6 +267,7 @@ static int activate_tile(smac_ui_state *ui, smac_world *w, int32_t x, int32_t y)
     for (smac_dir dir = SMAC_DIR_N; u && u->faction_id == w->active_faction && dir < SMAC_DIR_COUNT; ++dir) {
         int32_t nx, ny;
         if (smac_world_step(w, u->x, u->y, dir, &nx, &ny) || nx != x || ny != y) continue;
+        if (smac_ui_open_probe(ui, w, u->id, x, y)) return 1;
         smac_combat_result combat = {0};
         if (!smac_world_move_unit(w, u->id, dir, &combat)) {
             if (w->victory_type && !w->game_continued) {
@@ -353,6 +367,14 @@ int smac_ui_handle_event(smac_ui_state *ui, smac_world *w, smac_seats *seats, co
     if (ui->screen == SMAC_UI_SCREEN_MENU) return smac_ui_handle_menu_event(ui, w, seats, &lay, ev);
     if (ui->screen == SMAC_UI_SCREEN_SOCIO) return smac_ui_handle_socio_event(ui, w, &lay, ev);
     if (ui->screen == SMAC_UI_SCREEN_WORKSHOP) return smac_ui_handle_workshop_event(ui, w, &lay, ev);
+    if (ui->screen == SMAC_UI_SCREEN_DIPLO)
+        return smac_ui_handle_diplo_event(ui, w, seats, &lay, ev);
+    if (ui->screen == SMAC_UI_SCREEN_COUNCIL)
+        return smac_ui_handle_council_event(ui, w, seats, &lay, ev);
+    if (ui->screen == SMAC_UI_SCREEN_ORDERS)
+        return smac_ui_handle_orders_event(ui, w, seats, &lay, ev);
+    if (ui->screen == SMAC_UI_SCREEN_PROBE)
+        return smac_ui_handle_probe_event(ui, w, seats, &lay, ev);
     switch (ev->cmd) {
     case SMAC_CMD_MENU: return bar_action(ui, w, seats, SMAC_UI_BAR_MENU);
     case SMAC_CMD_MAP_TOGGLE: ui->show_minimap = !ui->show_minimap; return 1;
@@ -370,7 +392,11 @@ int smac_ui_handle_event(smac_ui_state *ui, smac_world *w, smac_seats *seats, co
         ui->cam.elev_px = ui->cam.tile_w / 8;
         return 1;
     }
-    case SMAC_CMD_CONTEXT: ui->bar_focus = !ui->bar_focus; return 1;
+    case SMAC_CMD_CONTEXT:
+        ui->cursor_from_pointer = 0;
+        ui->pointer_device = -1;
+        ui->bar_focus = !ui->bar_focus;
+        return 1;
     case SMAC_CMD_CURSOR_UP: case SMAC_CMD_CURSOR_DOWN:
     case SMAC_CMD_CURSOR_LEFT: case SMAC_CMD_CURSOR_RIGHT: {
         static const smac_dir dirs[] = {SMAC_DIR_NW, SMAC_DIR_SE, SMAC_DIR_SW, SMAC_DIR_NE};

@@ -16,7 +16,11 @@ typedef enum smac_ui_screen {
     SMAC_UI_SCREEN_MENU,
     SMAC_UI_SCREEN_ENDING,
     SMAC_UI_SCREEN_SOCIO,
-    SMAC_UI_SCREEN_WORKSHOP
+    SMAC_UI_SCREEN_WORKSHOP,
+    SMAC_UI_SCREEN_DIPLO,
+    SMAC_UI_SCREEN_COUNCIL,
+    SMAC_UI_SCREEN_ORDERS,
+    SMAC_UI_SCREEN_PROBE
 } smac_ui_screen;
 
 enum {
@@ -35,6 +39,9 @@ enum {
     SMAC_UI_MENU_END_TURN,
     SMAC_UI_MENU_SOCIO,
     SMAC_UI_MENU_WORKSHOP,
+    SMAC_UI_MENU_DIPLO,
+    SMAC_UI_MENU_COUNCIL,
+    SMAC_UI_MENU_ORDERS,
     SMAC_UI_MENU_CORNER_MARKET,
     SMAC_UI_MENU_RETIRE,
     SMAC_UI_MENU_QUIT,
@@ -75,6 +82,16 @@ typedef struct smac_ui_state {
     uint8_t ws_focus_zone, ws_comp_row, ws_btn_idx;
     uint16_t ws_proto_cursor, ws_proto_scroll;
     uint8_t ws_chassis, ws_weapon, ws_armor, ws_reactor, ws_abil1, ws_abil2;
+    uint8_t diplo_focus_zone, diplo_fac_cursor, diplo_param_row, diplo_btn_idx;
+    uint8_t diplo_offer_kind, diplo_give_ec_step, diplo_want_ec_step, diplo_maps_mode;
+    int16_t diplo_give_tech, diplo_want_tech;
+    uint8_t council_focus_zone, council_cursor, council_scroll, council_btn_idx;
+    uint8_t orders_focus_zone, orders_cursor, orders_scroll, orders_btn_idx;
+    uint32_t probe_unit_id;
+    int32_t probe_target_x, probe_target_y;
+    uint8_t probe_focus_zone, probe_mission_cursor, probe_opt_row, probe_btn_idx;
+    uint8_t probe_frame_faction, probe_high_security;
+    int16_t probe_target_tech, probe_target_facility;
     uint8_t menu_cursor;         /* 0..SMAC_UI_MENU_COUNT-1 */
     uint8_t ending_cursor;       /* 0 = Continue, 1 = Quit */
     uint8_t cursor_from_pointer; /* 1 after pointer/touch, 0 after directional step */

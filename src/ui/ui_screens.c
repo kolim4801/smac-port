@@ -165,6 +165,7 @@ int smac_ui_do_load(smac_ui_state *ui, smac_world *w, smac_seats *seats_opt)
     }
     ui->open_base_id = ui->selected_unit_id = ui->bar_focus = 0;
     ui->base_spec_slot = 0;
+    smac_ui_scrub_drafts(ui);
     ui->cursor_from_pointer = 0;
     if (w->victory_type && !w->game_continued) {
         ui->viewer_faction = 0;
@@ -444,6 +445,14 @@ int smac_ui_handle_menu_event(smac_ui_state *ui, smac_world *w, smac_seats *seat
             return 1;
         case SMAC_UI_MENU_SOCIO: smac_ui_open_socio(ui, w); return 1;
         case SMAC_UI_MENU_WORKSHOP: smac_ui_open_workshop(ui, w); return 1;
+        case SMAC_UI_MENU_DIPLO: smac_ui_open_diplo(ui, w); return 1;
+        case SMAC_UI_MENU_COUNCIL: smac_ui_open_council(ui, w); return 1;
+        case SMAC_UI_MENU_ORDERS:
+            if (!smac_ui_open_orders(ui, w)) {
+                ui->screen = SMAC_UI_SCREEN_MAP;
+                return set_status(ui, "No selected unit");
+            }
+            return 1;
         case SMAC_UI_MENU_CORNER_MARKET:
             ui->screen = SMAC_UI_SCREEN_MAP;
             if (smac_world_corner_market(w) != 0)

@@ -126,6 +126,82 @@ static const smac_rules rich_rules = {
     .factions = rich_factions, .faction_count = COUNT(rich_factions)
 };
 
+static smac_rule_row l3b_rows[60] = {
+    [0] = {.col_count = 1, .is_num = {1}, .values = {3}},
+    [5] = {.col_count = 1, .is_num = {1}, .values = {10}},
+    [6] = {.col_count = 1, .is_num = {1}, .values = {10}},
+    [45] = {.col_count = 1, .is_num = {1}, .values = {20}},
+    [59] = {.col_count = 1, .is_num = {1}, .values = {1}}
+};
+static smac_tech l3b_techs[2] = {
+    {.name = "Doctrine", .id = "Doc", .preq1_idx = SMAC_PREQ_NONE, .preq2_idx = SMAC_PREQ_NONE},
+    {.name = "Optics", .id = "Optics", .preq1_idx = SMAC_PREQ_NONE, .preq2_idx = SMAC_PREQ_NONE}
+};
+static smac_chassis l3b_chassis[2] = {
+    {.name = "Infantry", .speed = 1, .preq_idx = SMAC_PREQ_NONE},
+    {.name = "Speeder", .speed = 2, .preq_idx = SMAC_PREQ_NONE}
+};
+static smac_reactor l3b_reactors[1] = {
+    {.name = "Fission", .power = 1, .preq_idx = SMAC_PREQ_NONE}
+};
+static smac_weapon l3b_weapons[4] = {
+    {.name = "Colony Pod", .mode = 8, .preq_idx = SMAC_PREQ_NONE},
+    {.name = "Hand Weapons", .offense = 1, .cost = 1, .preq_idx = SMAC_PREQ_NONE},
+    {.name = "Terraform", .mode = 9, .preq_idx = SMAC_PREQ_NONE},
+    {.name = "Probe", .mode = 11, .preq_idx = SMAC_PREQ_NONE}
+};
+static smac_defense l3b_defenses[1] = {
+    {.name = "Scout Armor", .defense = 1, .cost = 1, .preq_idx = SMAC_PREQ_NONE}
+};
+static smac_unit_proto l3b_units[3] = {
+    {"Colony Pod", "Infantry", "Colony Pod", "Scout Armor",
+     .plan = 8, .cost = 2, .preq_idx = SMAC_PREQ_NONE},
+    {"Former", "Infantry", "Terraform", "Scout Armor",
+     .plan = 9, .cost = 2, .preq_idx = SMAC_PREQ_NONE},
+    {"Probe Team", "Speeder", "Probe", "Scout Armor",
+     .plan = 11, .cost = 3, .preq_idx = SMAC_PREQ_NONE}
+};
+static smac_terrain_order l3b_terrain[19] = {
+    [0] = {.name = "Farm", .preq_idx = SMAC_PREQ_NONE, .sea_preq_idx = SMAC_PREQ_DISABLE, .turns = 4},
+    [1] = {.preq_idx = SMAC_PREQ_DISABLE, .sea_preq_idx = SMAC_PREQ_DISABLE},
+    [2] = {.preq_idx = SMAC_PREQ_DISABLE, .sea_preq_idx = SMAC_PREQ_DISABLE},
+    [3] = {.preq_idx = SMAC_PREQ_DISABLE, .sea_preq_idx = SMAC_PREQ_DISABLE},
+    [4] = {.preq_idx = SMAC_PREQ_DISABLE, .sea_preq_idx = SMAC_PREQ_DISABLE},
+    [5] = {.name = "Road", .preq_idx = SMAC_PREQ_NONE, .sea_preq_idx = SMAC_PREQ_DISABLE, .turns = 2},
+    [6] = {.preq_idx = SMAC_PREQ_DISABLE, .sea_preq_idx = SMAC_PREQ_DISABLE},
+    [7] = {.preq_idx = SMAC_PREQ_DISABLE, .sea_preq_idx = SMAC_PREQ_DISABLE},
+    [8] = {.preq_idx = SMAC_PREQ_DISABLE, .sea_preq_idx = SMAC_PREQ_DISABLE},
+    [9] = {.preq_idx = SMAC_PREQ_DISABLE, .sea_preq_idx = SMAC_PREQ_DISABLE},
+    [10] = {.preq_idx = SMAC_PREQ_DISABLE, .sea_preq_idx = SMAC_PREQ_DISABLE},
+    [11] = {.preq_idx = SMAC_PREQ_DISABLE, .sea_preq_idx = SMAC_PREQ_DISABLE},
+    [12] = {.preq_idx = SMAC_PREQ_DISABLE, .sea_preq_idx = SMAC_PREQ_DISABLE},
+    [13] = {.preq_idx = SMAC_PREQ_DISABLE, .sea_preq_idx = SMAC_PREQ_DISABLE},
+    [14] = {.preq_idx = SMAC_PREQ_DISABLE, .sea_preq_idx = SMAC_PREQ_DISABLE},
+    [15] = {.preq_idx = SMAC_PREQ_DISABLE, .sea_preq_idx = SMAC_PREQ_DISABLE},
+    [16] = {.preq_idx = SMAC_PREQ_DISABLE, .sea_preq_idx = SMAC_PREQ_DISABLE},
+    [17] = {.preq_idx = SMAC_PREQ_DISABLE, .sea_preq_idx = SMAC_PREQ_DISABLE},
+    [18] = {.preq_idx = SMAC_PREQ_DISABLE, .sea_preq_idx = SMAC_PREQ_DISABLE},
+};
+static smac_facility l3b_facs[1] = {
+    {.name = "Recreation Commons", .cost = 4, .preq_idx = SMAC_PREQ_NONE, .free_tech_idx = SMAC_PREQ_NONE}
+};
+static smac_faction l3b_factions[6] = {
+    {.file_stem = "FAC1"}, {.file_stem = "FAC2"}, {.file_stem = "FAC3"},
+    {.file_stem = "FAC4"}, {.file_stem = "FAC5"}, {.file_stem = "FAC6"}
+};
+static const smac_rules l3b_rules = {
+    .rules = l3b_rows, .rule_count = COUNT(l3b_rows),
+    .techs = l3b_techs, .tech_count = COUNT(l3b_techs),
+    .chassis = l3b_chassis, .chassis_count = COUNT(l3b_chassis),
+    .reactors = l3b_reactors, .reactor_count = COUNT(l3b_reactors),
+    .weapons = l3b_weapons, .weapon_count = COUNT(l3b_weapons),
+    .defenses = l3b_defenses, .defense_count = COUNT(l3b_defenses),
+    .units = l3b_units, .unit_count = COUNT(l3b_units),
+    .terrain = l3b_terrain, .terrain_count = COUNT(l3b_terrain),
+    .facilities = l3b_facs, .facility_count = COUNT(l3b_facs),
+    .factions = l3b_factions, .faction_count = COUNT(l3b_factions)
+};
+
 typedef struct {
     smac_world world;
     smac_ui_state ui;
@@ -775,6 +851,296 @@ static void test_l3_screens_base_socio_workshop(void)
     smac_world_free(&f.world);
 }
 
+static void test_l3_screens_diplo_council_orders_probe(void)
+{
+    uint64_t diplo_hash = 0, council_hash = 0, orders_hash = 0, probe_hash = 0, hotseat_hash = 0;
+    for (smac_device_kind kind = SMAC_DEV_MOUSE_KB; kind <= SMAC_DEV_TOUCH; ++kind) {
+        fixture f = {0};
+        int pad = kind == SMAC_DEV_CONTROLLER;
+        smac_map_tile tiles[60];
+        for (size_t i = 0; i < COUNT(tiles); ++i)
+            tiles[i] = (smac_map_tile){{4u << 5, 0, 0, 1, 0, 0, 0x80, 0xff}};
+        smac_map map = {.axis_x = 12, .axis_y = 10, .tiles = tiles, .tile_count = COUNT(tiles)};
+        CHECK(!smac_world_init_from_map(&f.world, &l3b_rules, &map, 777, 0x02));
+        for (size_t i = 0; i < f.world.unit_count; ++i)
+            place(&f.world, i, (int16_t)(2 * i), 0);
+        for (uint8_t k = 2; k < SMAC_SIM_MAX_FACTIONS; ++k)
+            if (f.world.factions[k].active) smac_sim_establish_contact(&f.world, 1, k);
+        smac_sim_establish_contact(&f.world, 2, 3);
+
+        uint32_t b1, b2, b2_target, b3;
+        CHECK(!smac_sim_add_base(&f.world, 1, 4, 4, "Home", 8, &b1));
+        CHECK(!smac_sim_add_base(&f.world, 2, 8, 4, "AiHQ", 3, &b2));
+        CHECK(!smac_sim_add_base(&f.world, 2, 5, 5, "AiOutpost", 2, &b2_target));
+        CHECK(!smac_sim_add_base(&f.world, 3, 8, 8, "Ai3", 2, &b3));
+        smac_sim_grant_tech(&f.world, 1, 0);
+        smac_sim_grant_tech(&f.world, 2, 1);
+        f.world.factions[1].energy_credits = 500;
+        f.world.factions[2].energy_credits = 200;
+        f.world.factions[3].energy_credits = 200;
+
+        uint32_t former_id = 0, probe_id = 0;
+        size_t former_idx = f.world.unit_count;
+        CHECK(!smac_sim_add_unit(&f.world, 1, 1, 2, 4, 0, &former_id));
+        CHECK(!smac_sim_add_unit(&f.world, 1, 2, 4, 6, 0, &probe_id));
+        smac_seats_init(&f.seats);
+        f.device = smac_seats_register(&f.seats, kind, "Input", 1);
+        int other = smac_seats_register(&f.seats, SMAC_DEV_CONTROLLER, "Seat 2", 2);
+        CHECK(!smac_seats_adopt(&f.seats, f.device, 1) && !smac_seats_adopt(&f.seats, other, 2));
+        smac_ui_init(&f.ui, &f.world, &f.seats, 800, 600);
+        smac_ui_layout lay;
+        smac_ui_compute_layout(800, 600, &lay);
+
+        PRESS(MENU);
+        if (pad) pad_menu_wrap_select(&f, SMAC_UI_MENU_DIPLO);
+        else click(&f, lay.menu_items[SMAC_UI_MENU_DIPLO]);
+        render(&f, SMAC_UI_SCREEN_DIPLO);
+        CHECK(event(&f, other, SMAC_CMD_SELECT, 0, 0) == 0);
+        if (kind == SMAC_DEV_MOUSE_KB) {
+            CHECK(event(&f, f.device, SMAC_CMD_CURSOR, 0, 0) == 0 && f.ui.cursor_from_pointer);
+            PRESS(CONTEXT);
+            CHECK(!f.ui.cursor_from_pointer && f.ui.diplo_focus_zone == 1);
+            PRESS(CONTEXT); PRESS(CONTEXT);
+            CHECK(f.ui.diplo_focus_zone == 0);
+        }
+        if (pad) {
+            PRESS(CONTEXT);
+            PRESS(CURSOR_DOWN); PRESS(CURSOR_DOWN); PRESS(CURSOR_DOWN);
+            PRESS(CURSOR_RIGHT); PRESS(CONTEXT); PRESS(SELECT);
+        } else {
+            click(&f, lay.diplo_param_next[3]);
+            click(&f, lay.diplo_btns[0]);
+        }
+        CHECK(!strcmp(f.ui.status_msg, "Proposal accepted") &&
+              (smac_world_diplo_flags(&f.world, 1, 2) & SMAC_DIPLO_TREATY) &&
+              smac_world_faction_has_tech(&f.world, 2, 0));
+        if (pad) {
+            PRESS(CONTEXT); PRESS(CURSOR_DOWN); PRESS(CONTEXT); PRESS(CONTEXT);
+            PRESS(CURSOR_RIGHT); PRESS(CURSOR_RIGHT); PRESS(CURSOR_RIGHT); PRESS(SELECT);
+            PRESS(CURSOR_RIGHT); PRESS(CURSOR_RIGHT); PRESS(SELECT);
+        } else {
+            click(&f, lay.diplo_fac_rows[1]);
+            click(&f, lay.diplo_btns[3]);
+            click(&f, lay.diplo_btns[5]);
+        }
+        CHECK(f.ui.screen == SMAC_UI_SCREEN_MAP &&
+              (smac_world_diplo_flags(&f.world, 1, 3) & SMAC_DIPLO_VENDETTA));
+        if (kind == SMAC_DEV_MOUSE_KB) diplo_hash = smac_world_hash(&f.world);
+        CHECK(smac_world_hash(&f.world) == diplo_hash);
+
+        PRESS(MENU);
+        if (pad) pad_menu_wrap_select(&f, SMAC_UI_MENU_COUNCIL);
+        else click(&f, lay.menu_items[SMAC_UI_MENU_COUNCIL]);
+        render(&f, SMAC_UI_SCREEN_COUNCIL);
+        CHECK(event(&f, other, SMAC_CMD_SELECT, 0, 0) == 0);
+        if (kind == SMAC_DEV_MOUSE_KB) {
+            CHECK(event(&f, f.device, SMAC_CMD_CURSOR, 0, 0) == 0 && f.ui.cursor_from_pointer);
+            PRESS(CONTEXT);
+            CHECK(!f.ui.cursor_from_pointer && f.ui.council_focus_zone == 1);
+            PRESS(CONTEXT);
+            CHECK(f.ui.council_focus_zone == 0);
+        }
+        if (pad) { PRESS(SELECT); PRESS(SELECT); }
+        else click(&f, lay.council_btns[2]);
+        CHECK(f.world.council.session_active && f.world.council.candidate_a == 1);
+        render(&f, SMAC_UI_SCREEN_COUNCIL);
+        if (pad) { PRESS(SELECT); PRESS(CURSOR_LEFT); PRESS(SELECT); }
+        else {
+            click(&f, lay.council_btns[0]);
+            click(&f, lay.council_btns[3]);
+        }
+        CHECK(f.ui.screen == SMAC_UI_SCREEN_MAP && !f.world.council.session_active &&
+              f.world.council.governor_faction == 1);
+        if (kind == SMAC_DEV_MOUSE_KB) council_hash = smac_world_hash(&f.world);
+        CHECK(smac_world_hash(&f.world) == council_hash);
+
+        if (pad) { PRESS(CONTEXT); PRESS(SELECT); PRESS(CONTEXT); }
+        else click(&f, lay.bar_buttons[SMAC_UI_BAR_NEXT_UNIT]);
+        CHECK(f.ui.selected_unit_id == former_id);
+        PRESS(MENU);
+        if (pad) pad_menu_wrap_select(&f, SMAC_UI_MENU_ORDERS);
+        else click(&f, lay.menu_items[SMAC_UI_MENU_ORDERS]);
+        render(&f, SMAC_UI_SCREEN_ORDERS);
+        CHECK(event(&f, other, SMAC_CMD_SELECT, 0, 0) == 0);
+        if (kind == SMAC_DEV_MOUSE_KB) {
+            CHECK(event(&f, f.device, SMAC_CMD_CURSOR, 0, 0) == 0 && f.ui.cursor_from_pointer);
+            PRESS(CONTEXT);
+            CHECK(!f.ui.cursor_from_pointer && f.ui.orders_focus_zone == 1);
+            PRESS(CONTEXT);
+            CHECK(f.ui.orders_focus_zone == 0);
+        }
+        if (pad) { PRESS(CURSOR_DOWN); PRESS(CURSOR_DOWN); PRESS(CURSOR_DOWN); PRESS(SELECT); }
+        else click(&f, lay.orders_rows[3]);
+        CHECK(f.ui.screen == SMAC_UI_SCREEN_MAP && f.world.units[former_idx].order == SMAC_ORDER_TERRAFORM_BASE);
+        PRESS(MENU);
+        if (pad) pad_menu_wrap_select(&f, SMAC_UI_MENU_ORDERS);
+        else click(&f, lay.menu_items[SMAC_UI_MENU_ORDERS]);
+        if (pad) { PRESS(CURSOR_DOWN); PRESS(SELECT); }
+        else click(&f, lay.orders_rows[1]);
+        CHECK(f.ui.screen == SMAC_UI_SCREEN_MAP && f.world.units[former_idx].order == SMAC_ORDER_HOLD);
+        if (kind == SMAC_DEV_MOUSE_KB) orders_hash = smac_world_hash(&f.world);
+        CHECK(smac_world_hash(&f.world) == orders_hash);
+
+        if (pad) { PRESS(CONTEXT); PRESS(SELECT); PRESS(CONTEXT); }
+        else click(&f, lay.bar_buttons[SMAC_UI_BAR_NEXT_UNIT]);
+        CHECK(f.ui.selected_unit_id == probe_id);
+        if (pad) { PRESS(CURSOR_RIGHT); PRESS(SELECT); }
+        else {
+            int32_t sx, sy;
+            CHECK(!smac_iso_tile_to_screen(&f.world, &f.ui.cam, 1, 5, 5, 800, 600, &sx, &sy));
+            click(&f, (smac_ui_rect){sx, sy, 1, 1});
+        }
+        render(&f, SMAC_UI_SCREEN_PROBE);
+        CHECK(event(&f, other, SMAC_CMD_SELECT, 0, 0) == 0);
+        size_t target_bi = 2;
+        CHECK(f.world.bases[target_bi].id == b2_target);
+        int32_t saved_ec = f.world.factions[1].energy_credits;
+        int32_t mc_cost = smac_world_probe_cost(&f.world, probe_id, &(smac_probe_order){
+            .mission = SMAC_PROBE_MIND_CONTROL, .target_x = 5, .target_y = 5,
+            .target_tech = -1, .target_facility = -1
+        });
+        CHECK(mc_cost > 0);
+        f.world.factions[1].energy_credits = mc_cost - 1;
+        if (pad) {
+            for (int i = 0; i < 4; ++i) { PRESS(CURSOR_DOWN); }
+            PRESS(CONTEXT); PRESS(CONTEXT); PRESS(SELECT);
+        } else {
+            click(&f, lay.probe_mission_rows[4]);
+            click(&f, lay.probe_btns[0]);
+        }
+        CHECK(f.ui.screen == SMAC_UI_SCREEN_PROBE && f.world.bases[target_bi].faction_id == 2 &&
+              f.world.factions[1].energy_credits == mc_cost - 1 &&
+              !strcmp(f.ui.status_msg, "Cannot execute probe"));
+        f.world.factions[1].energy_credits = saved_ec;
+        if (pad) {
+            PRESS(CONTEXT); PRESS(CURSOR_UP); PRESS(CURSOR_UP); PRESS(CURSOR_UP);
+            PRESS(CONTEXT); PRESS(CONTEXT); PRESS(SELECT);
+        } else {
+            click(&f, lay.probe_mission_rows[1]);
+            click(&f, lay.probe_btns[0]);
+        }
+        CHECK(f.ui.screen == SMAC_UI_SCREEN_MAP && smac_world_faction_has_tech(&f.world, 1, 1));
+        if (kind == SMAC_DEV_MOUSE_KB) probe_hash = smac_world_hash(&f.world);
+        CHECK(smac_world_hash(&f.world) == probe_hash);
+        smac_ui_free(&f.ui);
+        smac_world_free(&f.world);
+
+        CHECK(!smac_world_init_from_map(&f.world, &l3b_rules, &map, 888, 0x06));
+        CHECK(f.world.unit_count >= 6);
+        for (size_t i = 0; i < 6; ++i)
+            place(&f.world, i, 2 * (int16_t)i, 0);
+        for (uint8_t k = 3; k < SMAC_SIM_MAX_FACTIONS; ++k)
+            if (f.world.factions[k].active) f.world.factions[k].eliminated = 1;
+        for (size_t k = 2; k < 6; ++k)
+            smac_sim_kill_unit(&f.world, &f.world.units[k]);
+        smac_sim_establish_contact(&f.world, 1, 2);
+        uint32_t h1, h2;
+        CHECK(!smac_sim_add_base(&f.world, 1, 4, 4, "H1", 3, &h1) &&
+              !smac_sim_add_base(&f.world, 2, 8, 4, "H2", 2, &h2));
+        smac_sim_grant_tech(&f.world, 1, 0);
+        f.world.factions[1].energy_credits = f.world.factions[2].energy_credits = 500;
+        smac_seats_init(&f.seats);
+        int dev1 = smac_seats_register(&f.seats, kind, "P1", 1);
+        int dev2 = smac_seats_register(&f.seats, kind, "P2", 2);
+        smac_ui_init(&f.ui, &f.world, &f.seats, 800, 600);
+
+        f.device = dev1;
+        if (pad) { PRESS(SELECT); }
+        else click(&f, lay.handover_ready_btn);
+        CHECK(f.ui.viewer_faction == 1);
+        PRESS(MENU);
+        if (pad) pad_menu_wrap_select(&f, SMAC_UI_MENU_DIPLO);
+        else click(&f, lay.menu_items[SMAC_UI_MENU_DIPLO]);
+        if (pad) {
+            PRESS(CONTEXT); PRESS(CURSOR_DOWN); PRESS(CURSOR_RIGHT);
+            PRESS(CURSOR_DOWN); PRESS(CURSOR_DOWN); PRESS(CURSOR_RIGHT);
+            PRESS(CONTEXT); PRESS(SELECT); PRESS(CANCEL);
+        } else {
+            click(&f, lay.diplo_param_next[1]);
+            click(&f, lay.diplo_param_next[3]);
+            click(&f, lay.diplo_btns[0]);
+            click(&f, lay.diplo_btns[5]);
+        }
+        CHECK(f.world.offers[0].active && f.world.offers[0].give_energy == 25 &&
+              f.world.offers[0].give_tech == 0);
+
+        PRESS(MENU);
+        if (pad) pad_menu_wrap_select(&f, SMAC_UI_MENU_COUNCIL);
+        else click(&f, lay.menu_items[SMAC_UI_MENU_COUNCIL]);
+        if (pad) {
+            for (int i = 0; i < 3; ++i) { PRESS(CURSOR_DOWN); }
+            PRESS(SELECT); PRESS(SELECT); PRESS(SELECT); PRESS(CANCEL);
+        } else {
+            click(&f, lay.council_rows[3]);
+            click(&f, lay.council_btns[2]);
+            click(&f, lay.council_btns[0]);
+            click(&f, lay.council_btns[4]);
+        }
+        CHECK(f.world.council.session_active && f.world.council.voted_mask == 0x02);
+        PRESS(MENU);
+        if (pad) pad_menu_wrap_select(&f, SMAC_UI_MENU_END_TURN);
+        else click(&f, lay.menu_items[SMAC_UI_MENU_END_TURN]);
+        CHECK(f.ui.screen == SMAC_UI_SCREEN_HANDOVER && f.ui.pending_faction == 2);
+        CHECK(!f.ui.diplo_focus_zone && !f.ui.diplo_fac_cursor && !f.ui.diplo_param_row &&
+              !f.ui.diplo_btn_idx && !f.ui.diplo_offer_kind && !f.ui.diplo_give_ec_step &&
+              !f.ui.diplo_want_ec_step && !f.ui.diplo_maps_mode &&
+              f.ui.diplo_give_tech == -1 && f.ui.diplo_want_tech == -1);
+        CHECK(!f.ui.council_focus_zone && !f.ui.council_cursor && !f.ui.council_scroll &&
+              !f.ui.council_btn_idx);
+        CHECK(!f.ui.orders_focus_zone && !f.ui.orders_cursor && !f.ui.orders_scroll &&
+              !f.ui.orders_btn_idx);
+        CHECK(!f.ui.probe_unit_id && !f.ui.probe_target_x && !f.ui.probe_target_y &&
+              !f.ui.probe_focus_zone && !f.ui.probe_mission_cursor && !f.ui.probe_opt_row &&
+              !f.ui.probe_btn_idx && !f.ui.probe_frame_faction && !f.ui.probe_high_security &&
+              f.ui.probe_target_tech == -1 && f.ui.probe_target_facility == -1);
+
+        f.device = dev2;
+        if (pad) { PRESS(SELECT); }
+        else click(&f, lay.handover_ready_btn);
+        CHECK(f.ui.viewer_faction == 2);
+        PRESS(MENU);
+        if (pad) pad_menu_wrap_select(&f, SMAC_UI_MENU_DIPLO);
+        else click(&f, lay.menu_items[SMAC_UI_MENU_DIPLO]);
+        render(&f, SMAC_UI_SCREEN_DIPLO);
+        if (pad) { PRESS(CONTEXT); PRESS(CONTEXT); PRESS(SELECT); }
+        else click(&f, lay.diplo_btns[0]);
+        CHECK(f.world.offers[0].active &&
+              !strcmp(f.ui.status_msg, "Respond to incoming offer first"));
+        if (pad) { PRESS(CURSOR_RIGHT); PRESS(SELECT); }
+        else click(&f, lay.diplo_btns[1]);
+        CHECK(!f.world.offers[0].active &&
+              (smac_world_diplo_flags(&f.world, 1, 2) & SMAC_DIPLO_TREATY) &&
+              smac_world_faction_has_tech(&f.world, 2, 0) &&
+              f.world.factions[2].energy_credits == 525);
+        if (pad) {
+            PRESS(CONTEXT); PRESS(CONTEXT); PRESS(CURSOR_RIGHT);
+            PRESS(CONTEXT); PRESS(CURSOR_LEFT); PRESS(SELECT);
+        } else {
+            click(&f, lay.diplo_param_next[0]);
+            click(&f, lay.diplo_btns[0]);
+        }
+        CHECK(f.world.offers[0].active && f.world.offers[0].kind == SMAC_OFFER_PACT &&
+              !strcmp(f.ui.status_msg, "Offer queued"));
+        if (pad) { PRESS(CURSOR_RIGHT); PRESS(CURSOR_RIGHT); PRESS(SELECT); PRESS(CANCEL); }
+        else { click(&f, lay.diplo_btns[2]); click(&f, lay.diplo_btns[5]); }
+        CHECK(!f.world.offers[0].active && !strcmp(f.ui.status_msg, "Offer cancelled"));
+
+        PRESS(MENU);
+        if (pad) pad_menu_wrap_select(&f, SMAC_UI_MENU_COUNCIL);
+        else click(&f, lay.menu_items[SMAC_UI_MENU_COUNCIL]);
+        if (pad) { PRESS(SELECT); PRESS(CANCEL); }
+        else {
+            click(&f, lay.council_btns[0]);
+            click(&f, lay.council_btns[3]);
+        }
+        CHECK(!f.world.council.session_active && f.world.council.global_trade_pact == 1);
+        if (kind == SMAC_DEV_MOUSE_KB) hotseat_hash = smac_world_hash(&f.world);
+        CHECK(smac_world_hash(&f.world) == hotseat_hash);
+        smac_ui_free(&f.ui);
+        smac_world_free(&f.world);
+    }
+}
+
 static void test_owner_session_optional(void)
 {
     const char *dir = getenv("SMAC_OWNER_DIR"), *ppm = getenv("SMAC_DUMP_UI_PPM");
@@ -806,6 +1172,25 @@ static void test_owner_session_optional(void)
     CHECK(s.ui.screen == SMAC_UI_SCREEN_WORKSHOP && !smac_session_render(&s));
     OWNER(SMAC_CMD_CANCEL);
     CHECK(s.ui.screen == SMAC_UI_SCREEN_MAP);
+    OWNER(SMAC_CMD_MENU);
+    for (unsigned i = 0; i < SMAC_UI_MENU_DIPLO; ++i) { OWNER(SMAC_CMD_CURSOR_DOWN); }
+    OWNER(SMAC_CMD_SELECT);
+    CHECK(s.ui.screen == SMAC_UI_SCREEN_DIPLO && !smac_session_render(&s));
+    OWNER(SMAC_CMD_CANCEL);
+    OWNER(SMAC_CMD_MENU);
+    for (unsigned i = 0; i < SMAC_UI_MENU_COUNCIL; ++i) { OWNER(SMAC_CMD_CURSOR_DOWN); }
+    OWNER(SMAC_CMD_SELECT);
+    CHECK(s.ui.screen == SMAC_UI_SCREEN_COUNCIL && !smac_session_render(&s));
+    OWNER(SMAC_CMD_CANCEL);
+    if (!s.ui.selected_unit_id) (void)smac_ui_select_next_unit(&s.ui, &s.world);
+    if (s.ui.selected_unit_id) {
+        OWNER(SMAC_CMD_MENU);
+        for (unsigned i = 0; i < SMAC_UI_MENU_ORDERS; ++i) { OWNER(SMAC_CMD_CURSOR_DOWN); }
+        OWNER(SMAC_CMD_SELECT);
+        CHECK(s.ui.screen == SMAC_UI_SCREEN_ORDERS && !smac_session_render(&s));
+        OWNER(SMAC_CMD_CANCEL);
+    }
+    CHECK(s.ui.screen == SMAC_UI_SCREEN_MAP);
     smac_session_close(&s);
     #undef OWNER
 }
@@ -817,6 +1202,7 @@ int main(void)
     test_ending_and_retire_ui_modes();
     test_disk_save_and_device_switch();
     test_l3_screens_base_socio_workshop();
+    test_l3_screens_diplo_council_orders_probe();
     test_owner_session_optional();
     return EXIT_SUCCESS;
 }

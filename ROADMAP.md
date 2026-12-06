@@ -127,7 +127,7 @@ family, screen or command batch per dispatch; run boundary and interaction probe
 | L3-08 | P-18–20: one diplomacy/probe/council family | Relationships, trades/votes, consequences and delayed human responses persist (Slice 16a diplomacy/council + Slice 16b probe teams landed) |
 | L3-09 | P-24: one AI decision family | Deterministic trace, original behavioral acceptance; no unofficial AI adoption (Slice 18 AI decision engine, governors, automation, and native life landed) |
 | L3-10 | P-23: one ending/score/retirement flow | Trigger, state and report verified (Slice 19 victory conditions, scoring, endings, and retirement landed) |
-| L3-11 | P-33–36/43: one screen or dialog family across all inputs | Every action reachable; focus and text-entry paths complete (Slice 20 L3-11a base controls, social engineering, and design workshop landed; L3-11b/c pending) |
+| L3-11 | P-33–36/43: one screen or dialog family across all inputs | Every action reachable; focus and text-entry paths complete (Slice 20 L3-11a base controls, social engineering, and design workshop landed; Slice 21 L3-11b diplomacy, council, unit orders/terraform, and probe mission dialogs landed; L3-11c pending) |
 | L3-12 | P-42: setup/adoption, curtain, save/resume, elimination and recovery separately | Inactive device has zero effect; no outgoing perspective leakage |
 | L3-13 | P-04/06: one faction-specific rule/AI interaction | Data-driven differences and reference probes pass |
 | L3-14 | Whole base trace / one regression cluster | Complete game and targeted replay; ARM before/after metrics |
