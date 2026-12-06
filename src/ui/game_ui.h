@@ -26,7 +26,9 @@ typedef enum smac_ui_screen {
     SMAC_UI_SCREEN_REPORTS,
     SMAC_UI_SCREEN_PREFS,
     SMAC_UI_SCREEN_TEXT_ENTRY,
-    SMAC_UI_SCREEN_FILES
+    SMAC_UI_SCREEN_FILES,
+    SMAC_UI_SCREEN_RECONNECT,
+    SMAC_UI_SCREEN_HOTSEAT
 } smac_ui_screen;
 
 enum {
@@ -53,6 +55,7 @@ enum {
     SMAC_UI_MENU_REPORTS,
     SMAC_UI_MENU_PREFS,
     SMAC_UI_MENU_FILES,
+    SMAC_UI_MENU_HOTSEAT,
     SMAC_UI_MENU_CORNER_MARKET,
     SMAC_UI_MENU_RETIRE,
     SMAC_UI_MENU_QUIT,
@@ -126,6 +129,10 @@ typedef struct smac_ui_state {
     uint8_t files_focus_zone, files_btn_idx;
     uint16_t files_cursor, files_scroll;
     char files_confirm_name[48];
+    uint8_t hotseat_focus_zone, hotseat_cursor, hotseat_scroll, hotseat_btn_idx;
+    uint8_t reconnect_return_screen;
+    uint8_t has_seat_snapshot;
+    smac_seats seat_snapshot;
     uint8_t text_purpose, text_return_screen, text_focus_zone, text_key_row, text_key_col, text_btn_idx;
     uint32_t text_target_id;
     char text_buf[64];
@@ -155,6 +162,7 @@ void smac_ui_init(smac_ui_state *ui, const smac_world *w, smac_seats *seats_opt,
                   unsigned vw, unsigned vh);
 void smac_ui_free(smac_ui_state *ui);
 void smac_ui_resize(smac_ui_state *ui, unsigned vw, unsigned vh);
+int smac_ui_sync_seats(smac_ui_state *ui, const smac_world *w, smac_seats *seats_opt);
 int smac_ui_set_save_path(smac_ui_state *ui, const char *path);
 int smac_ui_set_save_dir(smac_ui_state *ui, const char *dir);
 

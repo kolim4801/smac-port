@@ -505,24 +505,28 @@ int smac_ui_render(smac_ui_state *ui, const smac_world *w, smac_iso_assets *asse
     ui->console_bezel_h = ui->console_bezel_w ? assets->console_bezel.h : 0;
     smac_ui_compute_layout_for_ui(ui, vw, vh, &lay);
     canvas c = {assets, fb, vw, vh};
-    uint8_t id = ui->screen == SMAC_UI_SCREEN_HANDOVER ? ui->pending_faction : ui->viewer_faction;
+    int reconnect = ui->screen == SMAC_UI_SCREEN_RECONNECT;
+    uint8_t id = (ui->screen == SMAC_UI_SCREEN_HANDOVER || reconnect)
+                     ? ui->pending_faction : ui->viewer_faction;
     const smac_sim_faction *f = id < SMAC_SIM_MAX_FACTIONS ? &w->factions[id] : NULL;
     if (ui->screen == SMAC_UI_SCREEN_ENDING) {
         for (size_t i = 0; i < (size_t)vw * vh; ++i) fb[i] = 0x141A24FFu;
         draw_ending(c, &lay, ui, w, id);
         return 0;
     }
-    if (ui->screen == SMAC_UI_SCREEN_HANDOVER) {
+    if (ui->screen == SMAC_UI_SCREEN_HANDOVER || reconnect) {
         for (size_t i = 0; i < (size_t)vw * vh; ++i) fb[i] = 0x141A24FFu;
         smac_ui_rect p = lay.handover_panel;
         char s[SMAC_RULES_MAX_NAME + 24];
         snprintf(s, sizeof s, "%s  Seat %u", f && f->formal_name[0] ? f->formal_name : "Player",
                  f ? (unsigned)f->hotseat_seat : 0u);
         panel(c, p, 0x202836FFu, 0x586579FFu);
-        label(c, (smac_ui_rect){p.x, p.y + 12, p.w, 24}, "HOTSEAT HANDOVER", 1);
+        label(c, (smac_ui_rect){p.x, p.y + 12, p.w, 24},
+              reconnect ? "DEVICE DISCONNECTED" : "HOTSEAT HANDOVER", 1);
         label(c, (smac_ui_rect){p.x, p.y + 46, p.w, 24}, s, 1);
-        label(c, (smac_ui_rect){p.x, p.y + 80, p.w, 24}, "Confirm to begin turn", 1);
-        button(c, lay.handover_ready_btn, "READY", 0);
+        label(c, (smac_ui_rect){p.x, p.y + 80, p.w, 24},
+              reconnect ? "Reconnect device and press SELECT" : "Confirm to begin turn", 1);
+        button(c, lay.handover_ready_btn, reconnect ? "RECONNECT" : "READY", 0);
         return 0;
     }
     smac_iso_camera cam = ui->cam;
@@ -562,6 +566,8 @@ int smac_ui_render(smac_ui_state *ui, const smac_world *w, smac_iso_assets *asse
         smac_ui_render_text_entry(ui, &lay, assets, fb, vw, vh);
     } else if (ui->screen == SMAC_UI_SCREEN_FILES) {
         smac_ui_render_files(ui, &lay, assets, fb, vw, vh);
+    } else if (ui->screen == SMAC_UI_SCREEN_HOTSEAT) {
+        smac_ui_render_hotseat(ui, &lay, assets, fb, vw, vh);
     } else if (ui->screen == SMAC_UI_SCREEN_MENU) {
         smac_ui_rect p = lay.menu_panel;
         panel(c, p, steel, edge);

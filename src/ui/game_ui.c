@@ -56,6 +56,19 @@ static void select_first(smac_ui_state *ui, const smac_world *w) {
                                 b ? b->y : (int32_t)(w->axis_y / 2));
     }
 }
+static void snapshot_seats(smac_ui_state *ui, const smac_seats *seats) {
+    if (ui && seats) {
+        ui->has_seat_snapshot = 1;
+        ui->seat_snapshot = *seats;
+    }
+}
+static int can_confirm_seat(const smac_seats *seats, int dev_idx, unsigned player) {
+    const smac_device *dev = smac_seats_device(seats, dev_idx);
+    if (!dev || !player || player > SMAC_INPUT_MAX_PLAYERS) return 0;
+    if (dev->player == player) return 1;
+    if (smac_seats_has_player_device(seats, player)) return 0;
+    return dev->player == 0 || dev->shared != 0;
+}
 void smac_ui_scrub_drafts(smac_ui_state *ui) {
     memset(ui->socio_draft, 0, sizeof ui->socio_draft);
     memset(ui->socio_alloc, 0, sizeof ui->socio_alloc);
@@ -82,6 +95,7 @@ void smac_ui_scrub_drafts(smac_ui_state *ui) {
     ui->rep_cursor = ui->rep_scroll = 0;
     ui->prefs_focus_zone = ui->prefs_row = ui->prefs_btn_idx = 0;
     ui->files_focus_zone = ui->files_cursor = ui->files_scroll = ui->files_btn_idx = 0;
+    ui->hotseat_focus_zone = ui->hotseat_cursor = ui->hotseat_scroll = ui->hotseat_btn_idx = 0;
     ui->files_confirm_name[0] = '\0';
     ui->menu_confirm_retire = 0;
     ui->orders_confirm_disband = 0;
@@ -93,15 +107,47 @@ void smac_ui_scrub_drafts(smac_ui_state *ui) {
 }
 static void curtain(smac_ui_state *ui, unsigned pending, smac_seats *seats) {
     ui->screen = SMAC_UI_SCREEN_HANDOVER;
-    ui->pending_faction = pending;
-    ui->viewer_faction = ui->bar_focus = 0;
+    ui->pending_faction = (uint8_t)pending;
+    ui->viewer_faction = 0;
+    ui->bar_focus = ui->bar_index = 0;
     ui->selected_unit_id = ui->open_base_id = 0;
-    ui->base_spec_slot = 0;
+    ui->base_focus_zone = ui->base_radius_slot = ui->base_action_idx = ui->base_spec_slot = 0;
+    ui->base_prod_cursor = ui->base_prod_scroll = 0;
+    ui->menu_cursor = ui->ending_cursor = 0;
+    ui->cursor_x = ui->cursor_y = 0;
+    ui->cam.center_x = ui->cam.center_y = 0;
+    ui->cam.pan_px_x = ui->cam.pan_px_y = 0;
+    ui->pointer_x = ui->pointer_y = 0;
+    ui->reconnect_return_screen = SMAC_UI_SCREEN_MAP;
     smac_ui_scrub_drafts(ui);
     ui->cursor_from_pointer = 0;
     ui->pointer_device = -1;
     ui->status_msg[0] = '\0';
     if (seats) smac_seats_set_active(seats, 0);
+    snapshot_seats(ui, seats);
+}
+void smac_ui_enter_curtain(smac_ui_state *ui, unsigned pending, smac_seats *seats_opt) {
+    if (ui) curtain(ui, pending, seats_opt);
+}
+int smac_ui_sync_seats(smac_ui_state *ui, const smac_world *w, smac_seats *seats_opt) {
+    if (!ui || !w || !seats_opt) return 0;
+    snapshot_seats(ui, seats_opt);
+    if (ui->screen == SMAC_UI_SCREEN_HANDOVER || ui->screen == SMAC_UI_SCREEN_RECONNECT) return 0;
+    if (!ui->viewer_faction || ui->viewer_faction >= SMAC_SIM_MAX_FACTIONS) return 0;
+    const smac_sim_faction *fac = &w->factions[ui->viewer_faction];
+    if (fac->is_human && fac->hotseat_seat > 0 && seats_opt->active_player == fac->hotseat_seat &&
+        !smac_seats_has_player_device(seats_opt, fac->hotseat_seat)) {
+        ui->reconnect_return_screen = (uint8_t)ui->screen;
+        ui->pending_faction = ui->viewer_faction;
+        ui->viewer_faction = 0;
+        ui->screen = SMAC_UI_SCREEN_RECONNECT;
+        ui->cursor_from_pointer = 0;
+        ui->pointer_device = -1;
+        smac_seats_set_active(seats_opt, 0);
+        snapshot_seats(ui, seats_opt);
+        return 1;
+    }
+    return 0;
 }
 void smac_ui_sync_ending(smac_ui_state *ui, const smac_world *w) {
     if (!ui || !w || !w->victory_type || w->game_continued) return;
@@ -147,6 +193,7 @@ void smac_ui_enter_ending(smac_ui_state *ui, const smac_world *w, smac_seats *se
     ui->viewer_faction = target;
     smac_ui_sync_ending(ui, w);
     if (seats) smac_seats_set_active(seats, target_human ? w->factions[target].hotseat_seat : 0);
+    snapshot_seats(ui, seats);
 }
 
 void smac_ui_init(smac_ui_state *ui, const smac_world *w, smac_seats *seats,
@@ -159,6 +206,7 @@ void smac_ui_init(smac_ui_state *ui, const smac_world *w, smac_seats *seats,
     ui->prefs = (smac_ui_prefs){.show_grid = 1, .confirm_actions = 1, .autosave_turn = 0,
                               .pause_end_turn = 0};
     ui->cam.hide_grid = 0;
+    snapshot_seats(ui, seats);
     if (!w) return;
     if (w->victory_type && !w->game_continued) {
         smac_ui_enter_ending(ui, w, seats);
@@ -173,6 +221,7 @@ void smac_ui_init(smac_ui_state *ui, const smac_world *w, smac_seats *seats,
         ui->viewer_faction = w->active_faction;
         if (seats) smac_seats_set_active(seats, w->factions[f].hotseat_seat);
         select_first(ui, w);
+        (void)smac_ui_sync_seats(ui, w, seats);
     }
 }
 int smac_ui_set_save_path(smac_ui_state *ui, const char *path) {
@@ -223,6 +272,7 @@ int smac_ui_advance_ai_and_handover(smac_ui_state *ui, smac_world *w, smac_seats
         smac_ui_enter_ending(ui, w, seats);
         return 0;
     }
+    if (!live_human(w, w->active_faction) && seats) smac_seats_set_active(seats, 0);
     for (unsigned i = 0; i < SMAC_SIM_MAX_FACTIONS && !live_human(w, w->active_faction); ++i) {
         unsigned f = w->active_faction;
         if (!f || f >= SMAC_SIM_MAX_FACTIONS || !w->factions[f].active ||
@@ -257,6 +307,7 @@ int smac_ui_advance_ai_and_handover(smac_ui_state *ui, smac_world *w, smac_seats
     ui->screen = SMAC_UI_SCREEN_MAP;
     if (seats) smac_seats_set_active(seats, w->factions[f].hotseat_seat);
     select_first(ui, w);
+    (void)smac_ui_sync_seats(ui, w, seats);
     return 0;
 }
 
@@ -268,8 +319,10 @@ int smac_ui_end_turn_and_advance(smac_ui_state *ui, smac_world *w, smac_seats *s
     if (smac_world_end_turn(w) != 0) return -1;
     if (ui->prefs.autosave_turn && ui->save_path[0] != '\0')
         (void)smac_ui_do_save(ui, w);
-    if (w->turn != prev_turn && (!w->victory_type || w->game_continued))
+    if (w->turn != prev_turn && (!w->victory_type || w->game_continued)) {
+        if (seats_opt) smac_seats_set_active(seats_opt, 0);
         (void)smac_world_ai_run_native_turn(w, NULL);
+    }
     return smac_ui_advance_ai_and_handover(ui, w, seats_opt);
 }
 
@@ -339,7 +392,7 @@ static int bar_action(smac_ui_state *ui, smac_world *w, smac_seats *seats, unsig
     }
     return 1;
 }
-static int activate_tile(smac_ui_state *ui, smac_world *w, int32_t x, int32_t y) {
+static int activate_tile(smac_ui_state *ui, smac_world *w, smac_seats *seats, int32_t x, int32_t y) {
     ui->confirm_end_turn = 0;
     uint32_t id;
     const smac_sim_unit *u = smac_ui_find_unit(w, ui->selected_unit_id);
@@ -350,7 +403,7 @@ static int activate_tile(smac_ui_state *ui, smac_world *w, int32_t x, int32_t y)
         smac_combat_result combat = {0};
         if (!smac_world_move_unit(w, u->id, dir, &combat)) {
             if (w->victory_type && !w->game_continued) {
-                smac_ui_sync_ending(ui, w);
+                smac_ui_enter_ending(ui, w, seats);
                 return 1;
             }
             u = smac_ui_find_unit(w, ui->selected_unit_id);
@@ -394,39 +447,8 @@ static void pan(smac_iso_camera *cam, const smac_world *w, int32_t dx, int32_t d
     cam->center_x = smac_world_wrap_x(w, (int32_t)(new_x % w->axis_x));
     cam->center_y = (int32_t)new_y;
 }
-int smac_ui_handle_event(smac_ui_state *ui, smac_world *w, smac_seats *seats, const smac_input_event *ev) {
-    if (!ui || !w || !ev) return -1;
-    const smac_device *dev = seats ? smac_seats_device(seats, ev->device) : NULL;
-    if (ui->screen == SMAC_UI_SCREEN_HANDOVER) {
-        if (ev->cmd != SMAC_CMD_SELECT) return 0;
-        unsigned f = ui->pending_faction;
-        int ending = w->victory_type && !w->game_continued;
-        if (ending) {
-            if (!f || f >= SMAC_SIM_MAX_FACTIONS || !w->factions[f].active ||
-                !w->factions[f].is_human) return 0;
-        } else if (!live_human(w, f) || f != w->active_faction) return 0;
-        unsigned player = w->factions[f].hotseat_seat;
-        if (seats && player) {
-            if (!dev) return 0;
-            if (dev->player != player) {
-                for (unsigned i = 0; i < SMAC_INPUT_MAX_DEVICES; ++i)
-                    if (seats->dev[i].in_use && seats->dev[i].player == player) return 0;
-                smac_seats_adopt(seats, ev->device, player);
-            }
-            smac_seats_set_active(seats, player);
-        }
-        ui->viewer_faction = ui->pending_faction;
-        ui->pending_faction = ui->bar_focus = ui->open_base_id = 0;
-        if (ending) {
-            smac_ui_sync_ending(ui, w);
-            return 1;
-        }
-        ui->screen = SMAC_UI_SCREEN_MAP;
-        select_first(ui, w);
-        return 1;
-    }
-    if (seats && seats->active_player && (!smac_seats_authoritative(seats, ev->device) ||
-        ev->player != seats->active_player)) return 0;
+static int handle_active_screen_event(smac_ui_state *ui, smac_world *w, smac_seats *seats,
+                                      const smac_input_event *ev, const smac_device *dev) {
     if (ev->cmd == SMAC_CMD_CURSOR || (dev && dev->kind == SMAC_DEV_TOUCH &&
         (ev->cmd == SMAC_CMD_SELECT || ev->cmd == SMAC_CMD_CONTEXT))) {
         ui->pointer_x = (int32_t)ev->x; ui->pointer_y = (int32_t)ev->y;
@@ -466,6 +488,8 @@ int smac_ui_handle_event(smac_ui_state *ui, smac_world *w, smac_seats *seats, co
         return smac_ui_handle_text_entry_event(ui, w, seats, &lay, ev);
     if (ui->screen == SMAC_UI_SCREEN_FILES)
         return smac_ui_handle_files_event(ui, w, seats, &lay, ev);
+    if (ui->screen == SMAC_UI_SCREEN_HOTSEAT)
+        return smac_ui_handle_hotseat_event(ui, w, seats, &lay, ev);
     switch (ev->cmd) {
     case SMAC_CMD_MENU: return bar_action(ui, w, seats, SMAC_UI_BAR_MENU);
     case SMAC_CMD_MAP_TOGGLE: ui->show_minimap = !ui->show_minimap; return 1;
@@ -512,7 +536,7 @@ int smac_ui_handle_event(smac_ui_state *ui, smac_world *w, smac_seats *seats, co
     case SMAC_CMD_SELECT: {
         if (!ui->cursor_from_pointer)
             return ui->bar_focus ? bar_action(ui, w, seats, ui->bar_index) :
-                   activate_tile(ui, w, ui->cursor_x, ui->cursor_y);
+                   activate_tile(ui, w, seats, ui->cursor_x, ui->cursor_y);
         ui->pointer_x = (int32_t)ev->x;
         ui->pointer_y = (int32_t)ev->y;
         int32_t px = ui->pointer_x, py = ui->pointer_y, x, y;
@@ -537,8 +561,70 @@ int smac_ui_handle_event(smac_ui_state *ui, smac_world *w, smac_seats *seats, co
         if (py < lay.top_bar.h || py >= lay.bottom_bar.y ||
             smac_iso_pick_tile(w, &ui->cam, ui->viewer_faction, ui->viewport_w,
                                ui->viewport_h, px, py, &x, &y)) return 0;
-        return activate_tile(ui, w, x, y);
+        return activate_tile(ui, w, seats, x, y);
     }
     default: return 0;
     }
+}
+
+int smac_ui_handle_event(smac_ui_state *ui, smac_world *w, smac_seats *seats, const smac_input_event *ev) {
+    if (!ui || !w || !ev) return -1;
+    (void)smac_ui_sync_seats(ui, w, seats);
+    const smac_device *dev = seats ? smac_seats_device(seats, ev->device) : NULL;
+    if (ui->screen == SMAC_UI_SCREEN_HANDOVER || ui->screen == SMAC_UI_SCREEN_RECONNECT) {
+        if (ev->cmd != SMAC_CMD_SELECT) return 0;
+        unsigned f = ui->pending_faction;
+        int ending = w->victory_type && !w->game_continued;
+        if (ending) {
+            if (!f || f >= SMAC_SIM_MAX_FACTIONS || !w->factions[f].active ||
+                !w->factions[f].is_human) return 0;
+        } else if (!live_human(w, f) || f != w->active_faction) return 0;
+        unsigned player = w->factions[f].hotseat_seat;
+        if (seats && player) {
+            if (!can_confirm_seat(seats, ev->device, player)) return 0;
+            if (dev->player != player) smac_seats_adopt(seats, ev->device, player);
+            smac_seats_set_active(seats, player);
+            snapshot_seats(ui, seats);
+        }
+        ui->cursor_from_pointer = 0;
+        ui->pointer_device = -1;
+        ui->viewer_faction = (uint8_t)f;
+        ui->pending_faction = 0;
+        if (ui->screen == SMAC_UI_SCREEN_RECONNECT) {
+            if (ending) {
+                smac_ui_sync_ending(ui, w);
+            } else {
+                uint8_t screen = ui->reconnect_return_screen;
+                ui->screen = screen <= SMAC_UI_SCREEN_HOTSEAT &&
+                             screen != SMAC_UI_SCREEN_HANDOVER && screen != SMAC_UI_SCREEN_RECONNECT
+                                 ? (smac_ui_screen)screen : SMAC_UI_SCREEN_MAP;
+            }
+        } else {
+            ui->bar_focus = ui->open_base_id = 0;
+            if (ending) {
+                smac_ui_sync_ending(ui, w);
+            } else {
+                ui->screen = SMAC_UI_SCREEN_MAP;
+                select_first(ui, w);
+            }
+        }
+        return 1;
+    }
+    if (seats && seats->active_player && (!smac_seats_authoritative(seats, ev->device) ||
+        ev->player != seats->active_player)) return 0;
+
+    int rc = handle_active_screen_event(ui, w, seats, ev, dev);
+    if (rc > 0) {
+        snapshot_seats(ui, seats);
+        if (ui->screen != SMAC_UI_SCREEN_HANDOVER && ui->screen != SMAC_UI_SCREEN_ENDING &&
+            ui->screen != SMAC_UI_SCREEN_RECONNECT) {
+            if (w->victory_type && !w->game_continued)
+                smac_ui_enter_ending(ui, w, seats);
+            else if (ui->viewer_faction != w->active_faction || !live_human(w, w->active_faction))
+                (void)smac_ui_advance_ai_and_handover(ui, w, seats);
+            else
+                (void)smac_ui_sync_seats(ui, w, seats);
+        }
+    }
+    return rc;
 }

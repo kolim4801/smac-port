@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "ui/session.h"
+#include "ui/internal.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -210,6 +211,18 @@ int smac_session_open(smac_session *s, const smac_session_cfg *cfg, smac_seats *
     tmp.vh = cfg->vh;
     tmp.loaded = 1;
     smac_ui_init(&tmp.ui, &tmp.world, seats_opt, tmp.vw, tmp.vh);
+    if (seats_opt && smac_ui_count_humans(&tmp.world) >= 2) {
+        int i = 0;
+        for (; i < SMAC_INPUT_MAX_DEVICES; ++i)
+            if (seats_opt->dev[i].in_use && seats_opt->dev[i].player >= 2) break;
+        if (i == SMAC_INPUT_MAX_DEVICES) {
+            for (i = 0; i < SMAC_INPUT_MAX_DEVICES; ++i) {
+                const smac_device *dev = &seats_opt->dev[i];
+                if (dev->in_use && (dev->kind == SMAC_DEV_MOUSE_KB || dev->kind == SMAC_DEV_TOUCH))
+                    smac_seats_set_shared(seats_opt, i, 1);
+            }
+        }
+    }
     if (tmp.assets.console_bezel.rgba && tmp.assets.console_bezel.w && tmp.assets.console_bezel.h) {
         tmp.ui.console_bezel_w = tmp.assets.console_bezel.w;
         tmp.ui.console_bezel_h = tmp.assets.console_bezel.h;

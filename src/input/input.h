@@ -78,6 +78,7 @@ typedef struct {
   char name[32];    /* human label (controller name from SDL)             */
   int32_t instance; /* source device id (SDL joystick id; sentinels below) */
   unsigned player;  /* adopting player, 0 = unowned                        */
+  int shared;       /* 0 = dedicated to owner, 1 = shared pass-the-device */
   unsigned generation; /* bumped on every adoption — an owner round-trip
                           (p1 -> p2 -> p1) still invalidates held state and
                           queued commands stamped with an older generation */
@@ -105,6 +106,9 @@ const smac_device *smac_seats_device(const smac_seats *s, int idx);
 unsigned smac_seats_count(const smac_seats *s);
 /* Bind a device to a player (0..SMAC_INPUT_MAX_PLAYERS; 0 releases it). */
 int smac_seats_adopt(smac_seats *s, int idx, unsigned player);
+int smac_seats_set_shared(smac_seats *s, int idx, int shared);
+int smac_seats_has_player_device(const smac_seats *s, unsigned player);
+int smac_seats_release_player(smac_seats *s, unsigned player);
 /* Set the active player (0..SMAC_INPUT_MAX_PLAYERS); bumps the handover
  * epoch on every actual change. */
 int smac_seats_set_active(smac_seats *s, unsigned player);

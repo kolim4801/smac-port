@@ -238,6 +238,15 @@ static void layout_files(smac_ui_layout *out, int32_t W, int32_t H)
     layout_screen_buttons(panel, out->files_btns, SMAC_UI_FILES_BTN_COUNT);
 }
 
+static void layout_hotseat(smac_ui_layout *out, int32_t W, int32_t H)
+{
+    smac_ui_rect panel = layout_screen_panel(W, H);
+    if (panel.w < 160 || panel.h < 120) return;
+    out->hotseat_panel = panel;
+    layout_screen_rows(panel, panel.w - 24, out->hotseat_rows, SMAC_UI_HOTSEAT_VISIBLE_ROWS);
+    layout_screen_buttons(panel, out->hotseat_btns, SMAC_UI_HOTSEAT_BTN_COUNT);
+}
+
 static void layout_text_entry(smac_ui_layout *out, int32_t W, int32_t H)
 {
     smac_ui_rect panel = layout_screen_panel(W, H);
@@ -359,6 +368,7 @@ void smac_ui_compute_layout_for_ui(const smac_ui_state *ui, unsigned vw, unsigne
     layout_prefs(out, W, H);
     layout_files(out, W, H);
     layout_text_entry(out, W, H);
+    layout_hotseat(out, W, H);
 
     int32_t hw = min_i32(W - 24, 420);
     int32_t hh = min_i32(H - 24, 180);
@@ -490,7 +500,7 @@ const char *smac_ui_menu_label(unsigned idx)
     static const char *const labels[] = {
         "Resume", "Save", "Load", "End Turn", "Social Eng.", "Design Workshop",
         "Commlink", "Council", "Unit Orders", "Research", "Datalinks", "Reports",
-        "Preferences", "Save/Load Files", "Corner Market", "Retire", "Quit"
+        "Preferences", "Save/Load Files", "Hotseat Seats", "Corner Market", "Retire", "Quit"
     };
     return idx < SMAC_UI_MENU_COUNT ? labels[idx] : NULL;
 }

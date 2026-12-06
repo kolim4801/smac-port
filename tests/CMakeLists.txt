@@ -243,6 +243,14 @@ target_link_libraries(test_game_ui PRIVATE smac_ui smac_sim smac_render smac_rul
 add_test(NAME game_ui COMMAND test_game_ui)
 set_tests_properties(game_ui PROPERTIES TIMEOUT 180)
 
+add_executable(test_hotseat test_hotseat.c)
+target_include_directories(test_hotseat PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(test_hotseat PRIVATE smac_ui smac_sim smac_render smac_rules smac_fmt smac_vfs smac_input smac_core PkgConfig::SDL2 m)
+add_test(NAME hotseat COMMAND test_hotseat)
+set_tests_properties(hotseat PROPERTIES
+  TIMEOUT 180
+  ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy")
+
 # L2-PERF: VIM1S §7 software pan frame time, command latency, round time, RSS, and voxel cache ceiling gate.
 add_executable(test_perf_l2 test_perf_l2.c)
 target_include_directories(test_perf_l2 PRIVATE ${CMAKE_SOURCE_DIR}/src)

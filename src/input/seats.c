@@ -121,6 +121,43 @@ int smac_seats_adopt(smac_seats *s, int idx, unsigned player)
   return 0;
 }
 
+int smac_seats_set_shared(smac_seats *s, int idx, int shared)
+{
+  if (!s || idx < 0 || idx >= SMAC_INPUT_MAX_DEVICES || !s->dev[idx].in_use)
+    return -1;
+  int v = shared ? 1 : 0;
+  if (s->dev[idx].shared != v) {
+    s->dev[idx].shared = v;
+    s->dev[idx].generation++;
+  }
+  return 0;
+}
+
+int smac_seats_has_player_device(const smac_seats *s, unsigned player)
+{
+  if (!s || player == 0 || player > SMAC_INPUT_MAX_PLAYERS)
+    return 0;
+  for (int i = 0; i < SMAC_INPUT_MAX_DEVICES; i++)
+    if (s->dev[i].in_use && s->dev[i].player == player)
+      return 1;
+  return 0;
+}
+
+int smac_seats_release_player(smac_seats *s, unsigned player)
+{
+  if (!s || player == 0 || player > SMAC_INPUT_MAX_PLAYERS)
+    return 0;
+  int released = 0;
+  for (int i = 0; i < SMAC_INPUT_MAX_DEVICES; i++) {
+    if (s->dev[i].in_use && s->dev[i].player == player) {
+      s->dev[i].player = 0;
+      s->dev[i].generation++;
+      released++;
+    }
+  }
+  return released;
+}
+
 int smac_seats_set_active(smac_seats *s, unsigned player)
 {
   if (player > SMAC_INPUT_MAX_PLAYERS) {

@@ -92,6 +92,26 @@ static void test_seats(void)
   CHECK(smac_seats_register(&s, SMAC_DEV_CONTROLLER, "pad two b", 6) == p2);
   CHECK(smac_seats_device(&s, p2)->player == 0); /* fresh slot: unowned */
 
+  CHECK(smac_seats_has_player_device(&s, 2) == 1);
+  CHECK(smac_seats_has_player_device(&s, 3) == 0);
+  CHECK(smac_seats_has_player_device(&s, 0) == 0);
+  CHECK(smac_seats_has_player_device(&s, SMAC_INPUT_MAX_PLAYERS + 1) == 0);
+
+  unsigned gen_before = smac_seats_device(&s, m)->generation;
+  CHECK(smac_seats_set_shared(&s, m, 1) == 0 &&
+        smac_seats_device(&s, m)->shared == 1 &&
+        smac_seats_device(&s, m)->generation > gen_before);
+  CHECK(smac_seats_set_shared(&s, m, 1) == 0 &&
+        smac_seats_device(&s, m)->generation == gen_before + 1);
+  CHECK(smac_seats_set_shared(&s, 99, 1) == -1 &&
+        smac_seats_set_shared(&s, -1, 1) == -1);
+  CHECK(smac_seats_authoritative(&s, m) == 0);
+  CHECK(smac_seats_release_player(&s, 2) == 1 &&
+        smac_seats_has_player_device(&s, 2) == 0);
+  CHECK(smac_seats_release_player(&s, 0) == 0 &&
+        smac_seats_release_player(&s, SMAC_INPUT_MAX_PLAYERS + 1) == 0);
+  CHECK(smac_seats_adopt(&s, p1, 2) == 0);
+
   /* registry capacity */
   extra = 0;
   for (int i = 0; i < SMAC_INPUT_MAX_DEVICES + 4; i++)

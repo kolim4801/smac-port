@@ -49,6 +49,9 @@ static void on_tick(void *user, uint32_t index)
   (void)index;
   /* time-driven input (touch long-press) + drain the command stream */
   smac_input_poll(a->input);
+  if (a->has_session &&
+      smac_ui_sync_seats(&a->session.ui, &a->session.world, smac_input_seats(a->input)) > 0)
+    a->dirty = 1;
   while (smac_input_next(a->input, &ev)) {
     a->input_events++;
     smac_log(SMAC_LOG_TRACE, "input", "tick %u: %s (device %d, player %u)",

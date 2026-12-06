@@ -175,29 +175,24 @@ int smac_ui_do_load(smac_ui_state *ui, smac_world *w, smac_seats *seats_opt)
     if (w->active_faction < SMAC_SIM_MAX_FACTIONS &&
         !w->factions[w->active_faction].is_human) {
         smac_ui_advance_ai_and_handover(ui, w, seats_opt);
-        if (ui->screen == SMAC_UI_SCREEN_ENDING) return 1;
-        if (w->active_faction >= SMAC_SIM_MAX_FACTIONS ||
-            !w->factions[w->active_faction].is_human) {
-            ui->screen = SMAC_UI_SCREEN_HANDOVER;
-            ui->viewer_faction = ui->pending_faction = 0;
-            if (seats_opt) smac_seats_set_active(seats_opt, 0);
-            return set_status(ui, "No active human faction");
-        }
+        if (w->victory_type && !w->game_continued) return 1;
     }
-    ui->screen = SMAC_UI_SCREEN_MAP;
+    unsigned f = w->active_faction;
+    if (!f || f >= SMAC_SIM_MAX_FACTIONS || !w->factions[f].active ||
+        !w->factions[f].is_human || w->factions[f].eliminated) {
+        smac_ui_enter_curtain(ui, 0, seats_opt);
+        return set_status(ui, "No active human faction");
+    }
     if (smac_ui_count_humans(w) >= 2) {
-        ui->screen = SMAC_UI_SCREEN_HANDOVER;
-        ui->viewer_faction = 0;
-        ui->pending_faction = w->active_faction;
-        if (seats_opt) smac_seats_set_active(seats_opt, 0);
-        ui->status_msg[0] = '\0';
+        smac_ui_enter_curtain(ui, f, seats_opt);
         return 1;
     }
+    ui->screen = SMAC_UI_SCREEN_MAP;
     ui->viewer_faction = w->active_faction;
     ui->pending_faction = 0;
-    if (seats_opt && w->active_faction < SMAC_SIM_MAX_FACTIONS)
-        smac_seats_set_active(seats_opt, w->factions[w->active_faction].hotseat_seat);
+    if (seats_opt) smac_seats_set_active(seats_opt, w->factions[f].hotseat_seat);
     smac_ui_select_next_unit(ui, w);
+    (void)smac_ui_sync_seats(ui, w, seats_opt);
     return set_status(ui, "Checkpoint loaded");
 }
 
@@ -454,6 +449,7 @@ int smac_ui_handle_menu_event(smac_ui_state *ui, smac_world *w, smac_seats *seat
         case SMAC_UI_MENU_REPORTS: smac_ui_open_reports(ui, w, 0); return 1;
         case SMAC_UI_MENU_PREFS: smac_ui_open_prefs(ui); return 1;
         case SMAC_UI_MENU_FILES: smac_ui_open_files(ui); return 1;
+        case SMAC_UI_MENU_HOTSEAT: smac_ui_open_hotseat(ui, seats_opt); return 1;
         case SMAC_UI_MENU_ORDERS:
             if (!smac_ui_open_orders(ui, w)) {
                 ui->screen = SMAC_UI_SCREEN_MAP;
