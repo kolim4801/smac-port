@@ -9,19 +9,42 @@ typedef struct {
     float x, y, depth;
 } projected_voxel;
 
-static projected_voxel project(const smac_cvr_voxel *v, const smac_cvr_frame *frame,
-                               float scale, float cy, float sy)
+typedef struct {
+    float px[4], py[4], pd[4];
+} obj_xform;
+
+static void init_obj_xform(obj_xform *xf, const smac_cvr_frame *frame,
+                           float scale, float cy, float sy)
 {
-    float x = v->x * scale, y = v->y * scale, z = v->z * scale;
     const float *m = frame->matrix;
     const float *t = frame->translation;
-    float wx = m[0] * x + m[1] * y + m[2] * z + t[0];
-    float wy = m[3] * x + m[4] * y + m[5] * z + t[1];
-    float wz = m[6] * x + m[7] * y + m[8] * z + t[2];
-    float rx = wx * cy - wy * sy;
-    float ry = wx * sy + wy * cy;
-    return (projected_voxel){rx, -wz * 0.8660254f + ry * 0.5f,
-                             ry * 0.8660254f + wz * 0.5f};
+    float s0 = m[0] * scale, s1 = m[1] * scale, s2 = m[2] * scale;
+    float s3 = m[3] * scale, s4 = m[4] * scale, s5 = m[5] * scale;
+    float s6 = m[6] * scale, s7 = m[7] * scale, s8 = m[8] * scale;
+    float rx0 = s0 * cy - s3 * sy, rx1 = s1 * cy - s4 * sy, rx2 = s2 * cy - s5 * sy;
+    float rxt = t[0] * cy - t[1] * sy;
+    float ry0 = s0 * sy + s3 * cy, ry1 = s1 * sy + s4 * cy, ry2 = s2 * sy + s5 * cy;
+    float ryt = t[0] * sy + t[1] * cy;
+
+    xf->px[0] = rx0; xf->px[1] = rx1; xf->px[2] = rx2; xf->px[3] = rxt;
+    xf->py[0] = -s6 * 0.8660254f + ry0 * 0.5f;
+    xf->py[1] = -s7 * 0.8660254f + ry1 * 0.5f;
+    xf->py[2] = -s8 * 0.8660254f + ry2 * 0.5f;
+    xf->py[3] = -t[2] * 0.8660254f + ryt * 0.5f;
+    xf->pd[0] = ry0 * 0.8660254f + s6 * 0.5f;
+    xf->pd[1] = ry1 * 0.8660254f + s7 * 0.5f;
+    xf->pd[2] = ry2 * 0.8660254f + s8 * 0.5f;
+    xf->pd[3] = ryt * 0.8660254f + t[2] * 0.5f;
+}
+
+static projected_voxel project_xf(const smac_cvr_voxel *v, const obj_xform *xf)
+{
+    float x = (float)v->x, y = (float)v->y, z = (float)v->z;
+    return (projected_voxel){
+        xf->px[0] * x + xf->px[1] * y + xf->px[2] * z + xf->px[3],
+        xf->py[0] * x + xf->py[1] * y + xf->py[2] * z + xf->py[3],
+        xf->pd[0] * x + xf->pd[1] * y + xf->pd[2] * z + xf->pd[3]
+    };
 }
 
 static void voxel_half_extents(const smac_cvr_frame *frame, float scale,
@@ -38,17 +61,39 @@ static void voxel_half_extents(const smac_cvr_frame *frame, float scale,
     *hy = isfinite(y) ? y : 0.0f;
 }
 
+static int trig_ready;
+static float az_cos[64], az_sin[64], el_cos[32], el_sin[32];
+
+static void ensure_trig_lut(void)
+{
+    if (trig_ready)
+        return;
+    for (unsigned i = 0; i < 64u; ++i) {
+        float az = (float)i * (6.2831853f / 64.0f);
+        az_cos[i] = cosf(az);
+        az_sin[i] = sinf(az);
+    }
+    for (unsigned i = 0; i < 32u; ++i) {
+        float el = ((float)i / 31.0f - 0.5f) * 3.14159265f;
+        el_cos[i] = cosf(el);
+        el_sin[i] = sinf(el);
+    }
+    trig_ready = 1;
+}
+
 static uint32_t voxel_color(const smac_cvr_palette *palette, const smac_cvr_voxel *v,
                             float cy, float sy, uint32_t faction_rgb)
 {
     unsigned ni = v->normal_index & 2047u;
-    float az = (float)(ni & 63u) * (6.2831853f / 64.0f);
-    float el = ((float)((ni >> 6u) & 31u) / 31.0f - 0.5f) * 3.14159265f;
-    float horizontal = cosf(el);
-    float nx = cosf(az) * horizontal, ny = sinf(az) * horizontal;
+    unsigned ai = ni & 63u;
+    unsigned ei = (ni >> 6u) & 31u;
+    float horizontal = el_cos[ei];
+    float nx = az_cos[ai] * horizontal, ny = az_sin[ai] * horizontal;
     float dot = -0.42f * (nx * cy - ny * sy) + 0.48f * (nx * sy + ny * cy)
-                + 0.77f * sinf(el);
-    unsigned row = (unsigned)((fmaxf(-1.0f, fminf(1.0f, dot)) + 1.0f) * 7.5f);
+                + 0.77f * el_sin[ei];
+    if (dot < -1.0f) dot = -1.0f;
+    if (dot > 1.0f) dot = 1.0f;
+    unsigned row = (unsigned)((dot + 1.0f) * 7.5f);
     unsigned idx = palette->shade_index[row * 256u + v->color_index];
     uint32_t r = palette->rgb[idx * 3u];
     uint32_t g = palette->rgb[idx * 3u + 1u];
@@ -86,13 +131,16 @@ int smac_voxel_rasterize(const smac_cvr *cvr, uint32_t frame_index,
         !isfinite(yaw_deg))
         return -1;
 
+    ensure_trig_lut();
     float rad = yaw_deg * (3.14159265358979323846f / 180.0f);
     float cy = cosf(rad), sy = sinf(rad);
     float min_x = FLT_MAX, min_y = FLT_MAX, max_x = -FLT_MAX, max_y = -FLT_MAX;
     size_t valid_count = 0;
     float center_x = 0.0f, center_y = 0.0f, fit = 0.0f;
     uint32_t *rgba = NULL;
+    float zbuf_stack[4096];
     float *zbuf = NULL;
+    float *zbuf_heap = NULL;
 
     for (unsigned pass = 0; pass < 2; ++pass) {
         for (size_t o = 0; o < cvr->object_count; ++o) {
@@ -111,33 +159,41 @@ int smac_voxel_rasterize(const smac_cvr *cvr, uint32_t frame_index,
                 scale = 1.0f;
             float hx, hy;
             voxel_half_extents(frame, scale, cy, sy, &hx, &hy);
-            float sx_half = fmaxf(0.0f, hx * fit), sy_half = fmaxf(0.0f, hy * fit);
+            obj_xform xf;
+            init_obj_xform(&xf, frame, scale, cy, sy);
+            float sx_half = (hx * fit > 0.0f) ? hx * fit : 0.0f;
+            float sy_half = (hy * fit > 0.0f) ? hy * fit : 0.0f;
 
             for (size_t i = 0; i < lod->voxel_count; ++i) {
                 const smac_cvr_voxel *v = &cvr->voxels[lod->voxel_offset + i];
-                projected_voxel point = project(v, frame, scale, cy, sy);
+                projected_voxel point = project_xf(v, &xf);
                 if (!isfinite(point.x) || !isfinite(point.y) || !isfinite(point.depth))
                     continue;
                 if (pass == 0) {
-                    min_x = fminf(min_x, point.x - hx);
-                    max_x = fmaxf(max_x, point.x + hx);
-                    min_y = fminf(min_y, point.y - hy);
-                    max_y = fmaxf(max_y, point.y + hy);
+                    float px0 = point.x - hx, px1 = point.x + hx;
+                    float py0 = point.y - hy, py1 = point.y + hy;
+                    if (px0 < min_x) min_x = px0;
+                    if (px1 > max_x) max_x = px1;
+                    if (py0 < min_y) min_y = py0;
+                    if (py1 > max_y) max_y = py1;
                     ++valid_count;
                     continue;
                 }
                 float x = (point.x - center_x) * fit + sprite_w * 0.5f;
                 float y = (point.y - center_y) * fit + sprite_h * 0.5f;
-                float left = floorf(x - sx_half), right = floorf(x + sx_half);
-                float top = floorf(y - sy_half), bottom = floorf(y + sy_half);
-                if (!(left < sprite_w && right >= 0.0f && top < sprite_h && bottom >= 0.0f))
+                float lf = x - sx_half, rf = x + sx_half;
+                float tf = y - sy_half, bf = y + sy_half;
+                if (!(lf < (float)sprite_w && rf >= 0.0f && tf < (float)sprite_h && bf >= 0.0f))
                     continue;
-                int x0 = (int)fmaxf(left, 0.0f), x1 = (int)fminf(right, sprite_w - 1);
-                int y0 = (int)fmaxf(top, 0.0f), y1 = (int)fminf(bottom, sprite_h - 1);
+                int x0 = lf <= 0.0f ? 0 : (int)lf;
+                int x1 = rf >= (float)(sprite_w - 1) ? (int)(sprite_w - 1) : (int)rf;
+                int y0 = tf <= 0.0f ? 0 : (int)tf;
+                int y1 = bf >= (float)(sprite_h - 1) ? (int)(sprite_h - 1) : (int)bf;
                 uint32_t color = 0;
                 for (int py = y0; py <= y1; ++py) {
+                    size_t row_off = (size_t)py * sprite_w;
                     for (int px = x0; px <= x1; ++px) {
-                        size_t p = (size_t)py * sprite_w + (size_t)px;
+                        size_t p = row_off + (size_t)px;
                         if (point.depth > zbuf[p]) {
                             if (!color)
                                 color = voxel_color(&cvr->palette, v, cy, sy, faction_rgb);
@@ -156,22 +212,28 @@ int smac_voxel_rasterize(const smac_cvr *cvr, uint32_t frame_index,
                 span_x = 1.0f;
             if (span_y < 1e-4f)
                 span_y = 1.0f;
-            fit = fminf((sprite_w - 4) / span_x, (sprite_h - 4) / span_y);
+            float fx = (sprite_w - 4) / span_x, fy = (sprite_h - 4) / span_y;
+            fit = fx < fy ? fx : fy;
             center_x = min_x * 0.5f + max_x * 0.5f;
             center_y = min_y * 0.5f + max_y * 0.5f;
             size_t pixels = (size_t)sprite_w * sprite_h;
             rgba = calloc(pixels, sizeof(*rgba));
-            zbuf = malloc(pixels * sizeof(*zbuf));
+            if (pixels <= sizeof zbuf_stack / sizeof zbuf_stack[0]) {
+                zbuf = zbuf_stack;
+            } else {
+                zbuf_heap = malloc(pixels * sizeof(*zbuf_heap));
+                zbuf = zbuf_heap;
+            }
             if (!rgba || !zbuf) {
                 free(rgba);
-                free(zbuf);
+                free(zbuf_heap);
                 return -1;
             }
             for (size_t i = 0; i < pixels; ++i)
                 zbuf[i] = -FLT_MAX;
         }
     }
-    free(zbuf);
+    free(zbuf_heap);
     smac_voxel_sprite_free(out);
     *out = (smac_voxel_sprite){
         .width = sprite_w, .height = sprite_h,

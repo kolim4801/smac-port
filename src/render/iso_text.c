@@ -9,6 +9,15 @@ void smac_iso_assets_init(smac_iso_assets *a)
     if (!a) return;
     memset(a, 0, sizeof(*a));
     smac_voxel_cache_init(&a->voxel_cache);
+    a->scratch_enabled = 1u;
+}
+
+static void free_font_cache(smac_iso_font_cache *fc)
+{
+    if (!fc) return;
+    for (size_t i = 0u; i < SMAC_ISO_ASCII_CACHE_SLOTS; ++i)
+        free(fc->ascii[i].alpha);
+    memset(fc, 0, sizeof *fc);
 }
 
 void smac_iso_assets_free(smac_iso_assets *a)
@@ -17,6 +26,10 @@ void smac_iso_assets_free(smac_iso_assets *a)
     for (unsigned i = 0; i < SMAC_ISO_BIOME_COUNT; ++i) free(a->biomes[i].rgba);
     for (unsigned i = 0; i < SMAC_ISO_MODEL_COUNT; ++i) smac_cvr_free(&a->models[i]);
     smac_voxel_cache_free(&a->voxel_cache);
+    for (unsigned i = 0; i < 3u; ++i) free_font_cache(&a->font_cache[i]);
+    free(a->zrow_scratch);
+    free(a->tile_base_scratch);
+    free(a->tile_unit_scratch);
     if (a->has_font) smac_ttf_close(&a->font);
     if (a->has_bold_font) smac_ttf_close(&a->bold_font);
     if (a->has_title_font) smac_ttf_close(&a->title_font);
@@ -185,13 +198,15 @@ int smac_iso_assets_load_model_cvr(smac_iso_assets *a, unsigned slot,
 }
 
 static int load_font_slot(const uint8_t *data, size_t len, uint16_t pixel_size,
-                           smac_ttf *dst_font, uint8_t *dst_has)
+                           smac_ttf *dst_font, uint8_t *dst_has,
+                           smac_iso_font_cache *fc)
 {
     smac_ttf tmp = {0};
     if (!data) return -1;
     int status = smac_ttf_open(data, len, pixel_size, &tmp);
     if (status != SMAC_TTF_OK)
         return status == SMAC_TTF_ERR_UNAVAILABLE ? status : -1;
+    free_font_cache(fc);
     if (*dst_has) smac_ttf_close(dst_font);
     *dst_font = tmp;
     *dst_has = 1;
@@ -201,28 +216,41 @@ static int load_font_slot(const uint8_t *data, size_t len, uint16_t pixel_size,
 int smac_iso_assets_load_font_ttf(smac_iso_assets *a, const uint8_t *data,
                                   size_t len, uint16_t pixel_size)
 {
-    return a ? load_font_slot(data, len, pixel_size, &a->font, &a->has_font) : -1;
+    return a ? load_font_slot(data, len, pixel_size, &a->font, &a->has_font,
+                              &a->font_cache[0]) : -1;
 }
 
 int smac_iso_assets_load_bold_font_ttf(smac_iso_assets *a, const uint8_t *data,
                                        size_t len, uint16_t pixel_size)
 {
-    return a ? load_font_slot(data, len, pixel_size, &a->bold_font, &a->has_bold_font) : -1;
+    return a ? load_font_slot(data, len, pixel_size, &a->bold_font, &a->has_bold_font,
+                              &a->font_cache[1]) : -1;
 }
 
 int smac_iso_assets_load_title_font_ttf(smac_iso_assets *a, const uint8_t *data,
                                         size_t len, uint16_t pixel_size)
 {
-    return a ? load_font_slot(data, len, pixel_size, &a->title_font, &a->has_title_font) : -1;
+    return a ? load_font_slot(data, len, pixel_size, &a->title_font, &a->has_title_font,
+                              &a->font_cache[2]) : -1;
 }
 
-static smac_ttf *resolve_font(smac_iso_assets *assets, int font_role)
+static smac_ttf *resolve_font_slot(smac_iso_assets *assets, int font_role,
+                                   smac_iso_font_cache **out_cache)
 {
+    if (out_cache) *out_cache = NULL;
     if (!assets) return NULL;
-    if (font_role == SMAC_ISO_FONT_TITLE && assets->has_title_font) return &assets->title_font;
+    if (font_role == SMAC_ISO_FONT_TITLE && assets->has_title_font) {
+        if (out_cache) *out_cache = &assets->font_cache[2];
+        return &assets->title_font;
+    }
     if ((font_role == SMAC_ISO_FONT_TITLE || font_role == SMAC_ISO_FONT_BOLD) &&
-        assets->has_bold_font) return &assets->bold_font;
-    return assets->has_font ? &assets->font : NULL;
+        assets->has_bold_font) {
+        if (out_cache) *out_cache = &assets->font_cache[1];
+        return &assets->bold_font;
+    }
+    if (!assets->has_font) return NULL;
+    if (out_cache) *out_cache = &assets->font_cache[0];
+    return &assets->font;
 }
 
 int32_t smac_iso_font_line_height(const smac_iso_assets *assets, int font_role)
@@ -343,28 +371,93 @@ static uint32_t next_codepoint(const char **p)
     return cp;
 }
 
+static int lookup_glyph(smac_ttf *f, smac_iso_font_cache *fc, uint32_t cp,
+                        smac_ttf_glyph *out)
+{
+    if (fc && cp >= SMAC_ISO_ASCII_CACHE_FIRST && cp <= SMAC_ISO_ASCII_CACHE_LAST) {
+        smac_iso_glyph_entry *e = &fc->ascii[cp - SMAC_ISO_ASCII_CACHE_FIRST];
+        if (e->has_bitmap) {
+            *out = (smac_ttf_glyph){
+                .advance_x = e->advance_x,
+                .bearing_x = e->bearing_x,
+                .bearing_y = e->bearing_y,
+                .width = e->width,
+                .height = e->height,
+                .alpha = e->alpha
+            };
+            return 0;
+        }
+        smac_ttf_glyph g;
+        if (smac_ttf_rasterize_glyph(f, cp, SMAC_TTF_RENDER_GRAY, &g) != 0)
+            return -1;
+        e->advance_x = g.advance_x;
+        e->bearing_x = g.bearing_x;
+        e->bearing_y = g.bearing_y;
+        e->width = g.width;
+        e->height = g.height;
+        e->has_adv = 1;
+        size_t sz = (size_t)g.width * (size_t)g.height;
+        if (sz == 0u || !g.alpha) {
+            e->has_bitmap = 1;
+            e->alpha = NULL;
+            *out = g;
+            return 0;
+        }
+        if (sz <= SMAC_ISO_GLYPH_CACHE_MAX_BYTES &&
+            fc->bytes_used <= SMAC_ISO_GLYPH_CACHE_MAX_BYTES - sz) {
+            e->alpha = malloc(sz);
+            if (e->alpha) {
+                memcpy(e->alpha, g.alpha, sz);
+                fc->bytes_used += sz;
+                e->has_bitmap = 1;
+                *out = g;
+                out->alpha = e->alpha;
+                return 0;
+            }
+        }
+        *out = g;
+        return 0;
+    }
+    return smac_ttf_rasterize_glyph(f, cp, SMAC_TTF_RENDER_GRAY, out);
+}
+
 void smac_iso_draw_text_ex(smac_iso_assets *assets, int font_role, uint32_t *fb, unsigned vw,
                         unsigned vh, int32_t x, int32_t y, const char *text,
                         uint32_t rgba)
 {
     if (!fb || !text || !(rgba & 255u)) return;
-    smac_ttf *f = resolve_font(assets, font_role);
+    smac_iso_font_cache *fc = NULL;
+    smac_ttf *f = resolve_font_slot(assets, font_role, &fc);
+    uint32_t text_alpha = rgba & 255u;
+    uint32_t rgb_mask = rgba & 0xFFFFFF00u;
     int64_t pen = x;
     while (*text && pen < (int64_t)vw - INT16_MIN) {
         uint32_t cp = next_codepoint(&text);
         if (f) {
             smac_ttf_glyph g;
-            if (smac_ttf_rasterize_glyph(f, cp, SMAC_TTF_RENDER_GRAY, &g) != 0)
+            if (lookup_glyph(f, fc, cp, &g) != 0)
                 continue;
             int64_t left = pen + g.bearing_x;
             int64_t top = (int64_t)y + f->ascender - g.bearing_y;
-            for (unsigned row = 0; g.alpha != NULL && row < g.height; ++row)
-                for (unsigned col = 0; col < g.width; ++col) {
-                    int64_t px = left + col, py = top + row;
-                    if (px < 0 || py < 0 || px >= vw || py >= vh) continue;
-                    unsigned alpha = (rgba & 255u) * g.alpha[(size_t)row * g.width + col] / 255u;
-                    blend(&fb[(size_t)py * vw + (size_t)px], (rgba & 0xFFFFFF00u) | alpha);
+            if (g.alpha && g.width > 0u && g.height > 0u) {
+                unsigned r0 = top < 0 ? (unsigned)(-top) : 0u;
+                unsigned r1 = g.height;
+                if (top + (int64_t)r1 > (int64_t)vh)
+                    r1 = top < (int64_t)vh ? (unsigned)((int64_t)vh - top) : 0u;
+                unsigned c0 = left < 0 ? (unsigned)(-left) : 0u;
+                unsigned c1 = g.width;
+                if (left + (int64_t)c1 > (int64_t)vw)
+                    c1 = left < (int64_t)vw ? (unsigned)((int64_t)vw - left) : 0u;
+                for (unsigned row = r0; row < r1; ++row) {
+                    const uint8_t *src_row = g.alpha + (size_t)row * g.width;
+                    uint32_t *dst_row = fb + (size_t)(top + row) * vw + (size_t)left;
+                    for (unsigned col = c0; col < c1; ++col) {
+                        uint32_t prod = text_alpha * src_row[col];
+                        unsigned a = (prod + 1u + (prod >> 8)) >> 8;
+                        if (a) blend(&dst_row[col], rgb_mask | a);
+                    }
                 }
+            }
             pen += g.advance_x;
         } else {
             const uint8_t *glyph = cp < 0x80 ? bitmap((unsigned)cp) : bitmap('?');
@@ -382,14 +475,26 @@ void smac_iso_draw_text_ex(smac_iso_assets *assets, int font_role, uint32_t *fb,
 int32_t smac_iso_measure_text_ex(smac_iso_assets *assets, int font_role, const char *text)
 {
     if (!text) return 0;
-    smac_ttf *f = resolve_font(assets, font_role);
+    smac_iso_font_cache *fc = NULL;
+    smac_ttf *f = resolve_font_slot(assets, font_role, &fc);
     if (f) {
         int64_t width = 0;
         while (*text) {
             uint32_t cp = next_codepoint(&text);
             int16_t adv;
-            if (smac_ttf_measure_glyph(f, cp, &adv, NULL) != 0)
+            if (fc && cp >= SMAC_ISO_ASCII_CACHE_FIRST && cp <= SMAC_ISO_ASCII_CACHE_LAST) {
+                smac_iso_glyph_entry *e = &fc->ascii[cp - SMAC_ISO_ASCII_CACHE_FIRST];
+                if (e->has_adv) {
+                    adv = e->advance_x;
+                } else {
+                    if (smac_ttf_measure_glyph(f, cp, &adv, NULL) != 0)
+                        continue;
+                    e->advance_x = adv;
+                    e->has_adv = 1;
+                }
+            } else if (smac_ttf_measure_glyph(f, cp, &adv, NULL) != 0) {
                 continue;
+            }
             width += adv;
             if (width < INT32_MIN || width > INT32_MAX) return -1;
         }

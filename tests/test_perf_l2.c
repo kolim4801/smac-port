@@ -83,6 +83,7 @@ static void setup_synthetic(void)
     session.fb = calloc(WIDTH * HEIGHT, sizeof *session.fb);
     CHECK(session.fb);
     smac_ui_init(&session.ui, &session.world, NULL, WIDTH, HEIGHT);
+    smac_iso_assets_init(&session.assets);
     static smac_cvr_lod lod = {.voxel_scale = 1, .dims = {1, 1, 1}, .voxel_count = 1};
     static smac_cvr_voxel voxel = {.color_index = 149};
     static smac_cvr_frame frame = {.matrix = {1, 0, 0, 0, 1, 0, 0, 0, 1}};

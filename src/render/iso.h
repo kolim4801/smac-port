@@ -109,6 +109,29 @@ typedef struct smac_iso_faction_art {
     uint8_t loaded;
 } smac_iso_faction_art;
 
+enum {
+    SMAC_ISO_ASCII_CACHE_FIRST = 0x20u,
+    SMAC_ISO_ASCII_CACHE_LAST = 0x7Eu,
+    SMAC_ISO_ASCII_CACHE_SLOTS = SMAC_ISO_ASCII_CACHE_LAST - SMAC_ISO_ASCII_CACHE_FIRST + 1u,
+    SMAC_ISO_GLYPH_CACHE_MAX_BYTES = 192u * 1024u
+};
+
+typedef struct smac_iso_glyph_entry {
+    int16_t advance_x;
+    int16_t bearing_x;
+    int16_t bearing_y;
+    uint16_t width;
+    uint16_t height;
+    uint8_t has_adv;
+    uint8_t has_bitmap;
+    uint8_t *alpha;
+} smac_iso_glyph_entry;
+
+typedef struct smac_iso_font_cache {
+    size_t bytes_used;
+    smac_iso_glyph_entry ascii[SMAC_ISO_ASCII_CACHE_SLOTS];
+} smac_iso_font_cache;
+
 typedef struct smac_iso_assets {
     smac_iso_swatch biomes[SMAC_ISO_BIOME_COUNT];
     uint8_t has_biome[SMAC_ISO_BIOME_COUNT];
@@ -121,6 +144,7 @@ typedef struct smac_iso_assets {
     uint8_t has_bold_font;
     smac_ttf title_font;
     uint8_t has_title_font;
+    smac_iso_font_cache font_cache[3];
     smac_iso_sprite ter_sprites[SMAC_TER_COUNT];
     smac_iso_faction_art faction_art[8];
     smac_iso_sprite console_bezel;
@@ -140,6 +164,12 @@ typedef struct smac_iso_assets {
     smac_iso_sprite menu_slats[3];
     smac_iso_sprite title_bg;
     smac_iso_sprite pickfac_bg;
+    int32_t *zrow_scratch;
+    size_t zrow_cap;
+    int32_t *tile_base_scratch;
+    int32_t *tile_unit_scratch;
+    size_t tile_cap;
+    uint8_t scratch_enabled;
 } smac_iso_assets;
 
 typedef struct smac_iso_camera {

@@ -671,14 +671,39 @@ int smac_iso_render_world(const smac_world *w, smac_iso_assets *assets, const sm
     const int horiz_pad = 140, top_pad = 48, bot_pad = 32;
     viewport_bounds(w, cam, &c, horiz_pad, top_pad, bot_pad, &ty_min, &ty_max, &gx_min, &gx_max);
     size_t count = (size_t)vw * vh;
-    int32_t *zrow = malloc(count * sizeof *zrow);
-    int32_t *tile_base = w->tile_count ? malloc(w->tile_count * sizeof *tile_base) : NULL;
-    int32_t *tile_unit = w->tile_count ? malloc(w->tile_count * sizeof *tile_unit) : NULL;
-    if (!zrow || (w->tile_count && (!tile_base || !tile_unit))) {
-        free(tile_unit);
-        free(tile_base);
-        free(zrow);
-        return -1;
+    int use_scratch = (assets != NULL && assets->scratch_enabled);
+    int32_t *zrow = NULL;
+    int32_t *tile_base = NULL;
+    int32_t *tile_unit = NULL;
+    if (use_scratch) {
+        if (count > assets->zrow_cap) {
+            int32_t *nb = realloc(assets->zrow_scratch, count * sizeof *nb);
+            if (!nb) return -1;
+            assets->zrow_scratch = nb;
+            assets->zrow_cap = count;
+        }
+        if (w->tile_count > assets->tile_cap) {
+            int32_t *nb_base = realloc(assets->tile_base_scratch, w->tile_count * sizeof *nb_base);
+            if (!nb_base) return -1;
+            assets->tile_base_scratch = nb_base;
+            int32_t *nb_unit = realloc(assets->tile_unit_scratch, w->tile_count * sizeof *nb_unit);
+            if (!nb_unit) return -1;
+            assets->tile_unit_scratch = nb_unit;
+            assets->tile_cap = w->tile_count;
+        }
+        zrow = assets->zrow_scratch;
+        tile_base = w->tile_count ? assets->tile_base_scratch : NULL;
+        tile_unit = w->tile_count ? assets->tile_unit_scratch : NULL;
+    } else {
+        zrow = malloc(count * sizeof *zrow);
+        tile_base = w->tile_count ? malloc(w->tile_count * sizeof *tile_base) : NULL;
+        tile_unit = w->tile_count ? malloc(w->tile_count * sizeof *tile_unit) : NULL;
+        if (!zrow || (w->tile_count && (!tile_base || !tile_unit))) {
+            free(tile_unit);
+            free(tile_base);
+            free(zrow);
+            return -1;
+        }
     }
     for (size_t i = 0; i < w->tile_count; ++i) tile_base[i] = tile_unit[i] = -1;
     for (size_t i = 0; i < w->base_count; ++i) {
@@ -699,7 +724,8 @@ int smac_iso_render_world(const smac_world *w, smac_iso_assets *assets, const sm
             tile_unit[tile] = (int32_t)i;
     }
     c.zrow = zrow;
-    for (size_t i = 0; i < count; ++i) { fb[i] = SHROUD; zrow[i] = INT32_MIN; }
+    for (size_t i = 0; i < count; ++i) fb[i] = SHROUD;
+    for (size_t i = 0; i < count; ++i) zrow[i] = INT32_MIN;
     static const uint32_t fallback[] = {
         0x15334EFFu, 0x286481FFu, 0x887150FFu, 0x697944FFu, 0x3E743FFFu, 0xB39558FFu, 0x777779FFu, 0x995061FFu};
     for (c.pass = TERRAIN; c.pass <= HUD; ++c.pass)
@@ -708,19 +734,21 @@ int smac_iso_render_world(const smac_world *w, smac_iso_assets *assets, const sm
                 int32_t tx = wrapped_x(w, gx);
                 size_t tile;
                 point p[4];
-                if (smac_world_tile_index(w, tx, ty, &tile) ||
-                    tile_mesh(w, cam, &c, tx, ty, viewer_faction, gx, p, horiz_pad)) continue;
+                if (smac_world_tile_index(w, tx, ty, &tile)) continue;
                 const smac_sim_tile *t = &w->tiles[tile];
-                c.row = ty;
                 int explored = !viewer_faction || smac_world_tile_visible(w, tx, ty, viewer_faction);
+                if (c.pass == OBJECTS && !explored) continue;
                 int sight = explored && (!viewer_faction || smac_world_tile_in_sight(w, tx, ty, viewer_faction));
+                if (c.pass == HUD && !sight) continue;
+                if (tile_mesh(w, cam, &c, tx, ty, viewer_faction, gx, p, horiz_pad)) continue;
+                c.row = ty;
                 uint32_t vis_items = !explored ? 0 : sight ? t->items :
                     t->items & (SMAC_ITEM_RIVER | SMAC_ITEM_MONOLITH | SMAC_ITEM_BONUS_RES);
                 int light = max(55, min(145, 100 + (p[3].y - p[1].y) * 4 + (c.th + p[0].y - p[2].y) * 3));
                 if (!sight) light = light * 52 / 100;
                 if (c.pass != TERRAIN) {
                     c.sy = c.cy;
-                    if (c.pass == OBJECTS && explored && vis_items)
+                    if (c.pass == OBJECTS && vis_items)
                         draw_tile_objects(&c, assets, t, vis_items, light);
                     if (sight && (c.pass == OBJECTS ||
                         (c.sx >= 0 && c.sx < vw && c.cy >= 0 && c.cy < vh &&
@@ -805,8 +833,10 @@ int smac_iso_render_world(const smac_world *w, smac_iso_assets *assets, const sm
                 if (vis_items & SMAC_ITEM_MAGTUBE)
                     draw_magtube(&c, p, w, tx, ty, viewer_faction, light);
             }
-    free(tile_unit);
-    free(tile_base);
-    free(zrow);
+    if (!use_scratch) {
+        free(tile_unit);
+        free(tile_base);
+        free(zrow);
+    }
     return 0;
 }
