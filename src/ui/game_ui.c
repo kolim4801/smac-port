@@ -766,6 +766,15 @@ static int handle_active_screen_event(smac_ui_state *ui, smac_world *w, smac_sea
 
 int smac_ui_handle_event(smac_ui_state *ui, smac_world *w, smac_seats *seats, const smac_input_event *ev) {
     if (!ui || !w || !ev) return -1;
+    /* Recheck queued origins at this boundary too: callers may retain events
+     * after dequeue across handovers or device adoption/replacement. Epoch 0
+     * preserves the existing unstamped, synchronous caller convention. */
+    if (seats && ev->epoch) {
+        const smac_device *origin = smac_seats_device(seats, ev->device);
+        if (!origin || ev->epoch != seats->epoch || ev->player != origin->player ||
+            ev->instance != origin->instance || ev->generation != origin->generation)
+            return 0;
+    }
     (void)smac_ui_sync_seats(ui, w, seats);
     const smac_device *dev = seats ? smac_seats_device(seats, ev->device) : NULL;
     if (ui->screen == SMAC_UI_SCREEN_HANDOVER || ui->screen == SMAC_UI_SCREEN_RECONNECT) {

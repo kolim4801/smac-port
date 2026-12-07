@@ -257,6 +257,13 @@ set_tests_properties(hotseat PROPERTIES
   TIMEOUT 180
   ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy")
 
+# L5-04: exceptional hotseat flows, with no window or driver initialization.
+add_executable(test_hotseat_flows test_hotseat_flows.c)
+target_include_directories(test_hotseat_flows PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(test_hotseat_flows PRIVATE smac_ui smac_sim smac_render smac_audio smac_rules smac_fmt smac_vfs smac_input smac_core m)
+add_test(NAME hotseat_flows COMMAND test_hotseat_flows)
+set_tests_properties(hotseat_flows PROPERTIES TIMEOUT 180)
+
 # L2-PERF: VIM1S §7 software pan frame time, command latency, round time, RSS, and voxel cache ceiling gate.
 add_executable(test_perf_l2 test_perf_l2.c)
 target_include_directories(test_perf_l2 PRIVATE ${CMAKE_SOURCE_DIR}/src)
