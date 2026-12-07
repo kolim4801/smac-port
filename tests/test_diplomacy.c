@@ -1075,6 +1075,14 @@ static void test_council_climate_charter_and_supreme_leader(void)
     CHECK(winner_votes == 24 && total_votes == 32);
     CHECK(4 * winner_votes >= 3 * total_votes);
     w.council.last_council_turn = 0;
+    CHECK(!smac_world_can_convene_council(&w, winner, SMAC_PROPOSAL_SUPREME_LEADER));
+    REJECT(w, smac_world_convene_council(&w, SMAC_PROPOSAL_SUPREME_LEADER));
+    for (size_t i = 0; i < w.unit_count; ++i) {
+        if (w.units[i].alive && w.units[i].faction_id == 7)
+            smac_sim_kill_unit(&w, &w.units[i]);
+    }
+    smac_sim_check_eliminations(&w);
+    CHECK(w.factions[7].eliminated == 1);
     CHECK(!smac_world_convene_council(&w, SMAC_PROPOSAL_SUPREME_LEADER));
     CHECK(w.council.candidate_a == winner && w.council.candidate_b == runner_up);
     uint8_t eligible = w.council.eligible_mask;

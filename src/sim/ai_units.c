@@ -120,6 +120,7 @@ static int64_t colony_score(const smac_world *w, const smac_sim_unit *u, int32_t
            (int64_t)yield.energy * 2 + ((t->items & SMAC_ITEM_NUTRIENT_RES) ? 2 : 0) +
            ((t->items & SMAC_ITEM_MINERAL_RES) ? 2 : 0) +
            ((t->items & SMAC_ITEM_ENERGY_RES) ? 2 : 0) + ((t->items & SMAC_ITEM_RIVER) ? 2 : 0) +
+           (p->triad == 1 && t->altitude_level == SMAC_MAP_SEA_LEVEL_MAX ? 3 : 0) +
            (nearest >= 3 ? 2 : 0) - 2 * smac_sim_distance(w, u->x, u->y, x, y);
 }
 

@@ -144,7 +144,7 @@ physical touch/controller/device-isolation acceptance.
 
 | Slice series | One-dispatch scope | Acceptance |
 |---|---|---|
-| L4-01 | P-05/06/21: one expansion faction/Progenitor rule family | Arrival, communication, economy and restrictions verified |
+| L4-01 | P-05/06/21: one expansion faction/alien rule family | Done. `tests/test_expansion_factions.c` adds synthetic rule checks and opt-in owner coverage for seven expansion factions, arrival, diplomacy, economy, five-round replay, and native save round trips, with zero proprietary identifiers. |
 | L4-02 | P-09/29: one expansion landmark/native/ogre/pod family | Generation, interaction and combat observations match |
 | L4-03 | P-30: one expansion component/ability/payload | Workshop restrictions and effects tested |
 | L4-04 | P-31/32: one expansion facility/project/tech semantic family | Entire runtime catalogues accounted for; base ruleset unaffected |

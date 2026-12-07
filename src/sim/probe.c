@@ -70,7 +70,7 @@ static int32_t reactor_power_of(const smac_world *w, const smac_sim_proto *p)
 static int has_algorithmic(const smac_world *w, const smac_sim_unit *u)
 {
     const smac_sim_proto *p = &w->protos[u->proto_id];
-    return (p->ability_flags & SMAC_ABIL_ALGORITHMIC) ||
+    return (smac_sim_unit_abilities(w, u) & SMAC_ABIL_ALGORITHMIC) ||
            (smac_sim_faction_has_project(w, u->faction_id, "Nethack Terminus") &&
             reactor_power_of(w, p) >= 2);
 }
@@ -269,7 +269,7 @@ static int validate_and_cost(const smac_world *w, uint32_t unit_id, const smac_p
             if (tu->proto_id >= w->proto_count || !w->protos[tu->proto_id].active) return -1;
             const smac_sim_proto *tp = &w->protos[tu->proto_id];
             raw = (int64_t)(tp->cost > 0 ? tp->cost : 1) * 40 + ((int64_t)tu->morale + 1) * 20;
-            if (tp->ability_flags & SMAC_ABIL_POLYMORPHIC) raw *= 2;
+            if (smac_sim_unit_abilities(w, tu) & SMAC_ABIL_POLYMORPHIC) raw *= 2;
         }
         if (order->high_security) raw *= 2;
         break;
@@ -329,6 +329,7 @@ static void apply_probe_effect(smac_world *w, smac_sim_unit *u, const smac_probe
     switch (order->mission) {
     case SMAC_PROBE_INFILTRATE:
         w->factions[fac].diplo_flags[def] |= SMAC_DIPLO_INFILTRATED;
+        smac_sim_sync_tech_share(w, fac);
         break;
     case SMAC_PROBE_STEAL_TECH: {
         int16_t tech = order->target_tech >= 0 ? order->target_tech : first_stealable(w, fac, def, -1);

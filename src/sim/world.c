@@ -224,7 +224,9 @@ int smac_world_tile_visible(const smac_world *w, int32_t x, int32_t y, uint8_t f
 int32_t smac_sim_unit_sight_radius(const smac_world *w, const smac_sim_unit *u)
 {
     return (w && u && u->proto_id < w->proto_count &&
-            (w->protos[u->proto_id].ability_flags & SMAC_ABIL_DEEP_RADAR)) ? 2 : 1;
+            ((smac_sim_unit_abilities(w, u) & SMAC_ABIL_DEEP_RADAR) ||
+             (smac_sim_faction_is_alien(w, u->faction_id) &&
+              (w->protos[u->proto_id].offense > 0 || w->protos[u->proto_id].is_psi_weapon)))) ? 2 : 1;
 }
 
 int smac_sim_tile_has_friendly_sensor(const smac_world *w, int32_t x, int32_t y, uint8_t faction_id)

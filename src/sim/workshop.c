@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "sim/internal.h"
+#include "fmt/txt.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -201,13 +202,16 @@ int smac_world_proto_legal(const smac_world *w, uint8_t faction_id, const smac_p
 
     if (!spec->ability_flags) return 1;
     if (!r->abilities) return 0;
+    uint32_t free_mask = smac_sim_faction_free_abilities(w, faction_id, spec->chassis_id,
+                                                        spec->weapon_id, spec->armor_id);
     unsigned limit = has_prereq(w, faction_id, smac_sim_rule_tech_idx(r, 52)) ? 2 : 1;
     unsigned count = 0;
     for (unsigned i = 0; i < 32; ++i) {
         if (!(spec->ability_flags & (UINT32_C(1) << i))) continue;
-        if (++count > limit || i >= r->ability_count ||
+        if (i >= r->ability_count ||
             !has_prereq(w, faction_id, r->abilities[i].preq_idx) ||
             !legal_ability(&r->abilities[i], ch, wp, df)) return 0;
+        if (!(free_mask & (UINT32_C(1) << i)) && ++count > limit) return 0;
     }
     return 1;
 }
@@ -240,6 +244,42 @@ int smac_sim_faction_has_freeproto(const smac_world *w, uint8_t faction_id)
         if (ascii_equal_ci(f->mods[i].kind, "FREEPROTO")) return 1;
     }
     return 0;
+}
+
+uint32_t smac_sim_faction_free_abilities(const smac_world *w, uint8_t faction_id,
+                                         uint8_t chassis_id, uint8_t weapon_id,
+                                         uint8_t armor_id)
+{
+    if (!active_faction(w, faction_id) || !w->rules || !w->rules->abilities ||
+        !valid_components(w->rules, chassis_id, weapon_id, armor_id, 0))
+        return 0;
+    const smac_rules *r = w->rules;
+    const smac_faction *f = smac_sim_faction_rules(w, faction_id);
+    if (!f) return 0;
+    const smac_chassis *ch = &r->chassis[chassis_id];
+    const smac_weapon *wp = &r->weapons[weapon_id];
+    const smac_defense *df = &r->defenses[armor_id];
+    uint32_t mask = 0;
+    for (size_t i = 0; i < f->mod_count && i < SMAC_RULES_MAX_MODS; ++i) {
+        int32_t idx;
+        if (!smac_txt_ieq(f->mods[i].kind, "FREEABIL") ||
+            smac_txt_parse_i32(f->mods[i].value, &idx) ||
+            idx < 0 || idx >= 32 || (size_t)idx >= r->ability_count)
+            continue;
+        if (has_prereq(w, faction_id, r->abilities[idx].preq_idx) &&
+            legal_ability(&r->abilities[idx], ch, wp, df))
+            mask |= UINT32_C(1) << (unsigned)idx;
+    }
+    return mask;
+}
+
+uint32_t smac_sim_unit_abilities(const smac_world *w, const smac_sim_unit *u)
+{
+    const smac_sim_proto *p = u ? active_proto(w, u->proto_id) : NULL;
+    if (!p) return 0;
+    return p->ability_flags |
+           smac_sim_faction_free_abilities(w, u->faction_id, p->chassis_id,
+                                           p->weapon_id, p->armor_id);
 }
 
 static int tried_components(const smac_sim_faction *f, const smac_sim_proto *p)
@@ -354,13 +394,17 @@ int smac_world_design_proto(smac_world *w, uint8_t faction_id, const smac_proto_
     const smac_chassis *ch = &r->chassis[spec->chassis_id];
     const smac_weapon *wp = &r->weapons[spec->weapon_id];
     const smac_defense *df = &r->defenses[spec->armor_id];
+    uint32_t free_mask = smac_sim_faction_free_abilities(w, faction_id, spec->chassis_id,
+                                                        spec->weapon_id, spec->armor_id);
     smac_sim_proto p = {
         .active = 1, .chassis_id = spec->chassis_id, .weapon_id = spec->weapon_id,
         .armor_id = spec->armor_id, .reactor_id = spec->reactor_id,
         .triad = (uint8_t)ch->triad, .speed = (uint8_t)clamp(ch->speed, 0, 255),
         .carry_capacity = smac_sim_calc_proto_carry(r, spec->chassis_id, spec->weapon_id,
                                                    spec->reactor_id, spec->ability_flags),
-        .cost = (uint8_t)smac_world_proto_cost(w, spec),
+        .cost = (uint8_t)smac_sim_calc_proto_cost(r, spec->chassis_id, spec->weapon_id,
+                                                 spec->armor_id, spec->reactor_id,
+                                                 spec->ability_flags & ~free_mask),
         .plan = design_plan(ch, wp, df, spec->ability_flags), .preq_tech = SMAC_PREQ_NONE,
         .offense = (int16_t)clamp(wp->offense, 0, INT16_MAX),
         .defense = (int16_t)clamp(df->defense, 0, INT16_MAX),
@@ -437,8 +481,9 @@ int32_t smac_sim_unit_max_moves_thirds(const smac_world *w, const smac_sim_unit 
     int32_t speed = p->speed;
     int32_t rate = smac_sim_rule_i32(w->rules, 0, 0, 3);
     int missile = proto_is_missile(w, p);
-    if (p->ability_flags & SMAC_ABIL_ANTIGRAV) speed += p->triad == 2 ? 2 : 1;
-    if (p->ability_flags & SMAC_ABIL_SLOW_UNIT) --speed;
+    uint32_t abil = smac_sim_unit_abilities(w, u);
+    if (abil & SMAC_ABIL_ANTIGRAV) speed += p->triad == 2 ? 2 : 1;
+    if (abil & SMAC_ABIL_SLOW_UNIT) --speed;
     if (u->morale == 6 && !missile) ++speed;
     if (p->triad == 1 && smac_sim_faction_has_project(w, u->faction_id, "Maritime Control Center"))
         speed += 2;
@@ -458,7 +503,7 @@ int32_t smac_sim_air_max_range(const smac_world *w, const smac_sim_unit *u)
     const smac_chassis *ch = proto_chassis(w, p);
     int32_t range = ch ? ch->range : 1;
     if (range <= 0) return 0;
-    if ((!ch || !ch->missile) && (p->ability_flags & SMAC_ABIL_FUEL_NANOCELLS) &&
+    if ((!ch || !ch->missile) && (smac_sim_unit_abilities(w, u) & SMAC_ABIL_FUEL_NANOCELLS) &&
         range < INT32_MAX) ++range;
     return range;
 }
@@ -467,11 +512,11 @@ uint8_t smac_sim_transport_capacity(const smac_world *w, const smac_sim_unit *tr
 {
     const smac_sim_proto *p = transport ? active_proto(w, transport->proto_id) : NULL;
     if (!p) return 0;
-    /* Workshop designs already have the Heavy Transport multiplier baked in. */
-    if (p->carry_capacity) return p->carry_capacity;
-    if (p->triad != 1 || !(p->ability_flags & SMAC_ABIL_CARRIER_DECK)) return 0;
-    return smac_sim_calc_proto_carry(w->rules, p->chassis_id, p->weapon_id,
-                                   p->reactor_id, p->ability_flags);
+    uint32_t abil = smac_sim_unit_abilities(w, transport);
+    uint8_t calc = smac_sim_calc_proto_carry(w->rules, p->chassis_id, p->weapon_id,
+                                             p->reactor_id, abil);
+    if (calc > 0) return calc;
+    return p->carry_capacity;
 }
 
 size_t smac_sim_transport_load_count(const smac_world *w, uint32_t transport_id)
@@ -497,11 +542,11 @@ int smac_sim_transport_can_carry(const smac_world *w, const smac_sim_unit *trans
     const smac_sim_proto *t = active_proto(w, transport->proto_id);
     const smac_sim_proto *p = active_proto(w, passenger->proto_id);
     if (!p || proto_is_missile(w, p)) return 0;
-    if (t->triad == 1 && (t->ability_flags & SMAC_ABIL_CARRIER_DECK)) {
+    if (t->triad == 1 && (smac_sim_unit_abilities(w, transport) & SMAC_ABIL_CARRIER_DECK)) {
         if (p->triad == 2) return 1;
         if (t->plan != 7) return 0;
     }
-    return t->triad <= 2 && t->carry_capacity && p->triad == 0;
+    return t->triad <= 2 && smac_sim_transport_capacity(w, transport) && p->triad == 0;
 }
 
 static int64_t upgrade_component_delta(int32_t old_cost, int32_t new_cost)

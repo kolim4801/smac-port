@@ -36,6 +36,18 @@ static int pair(const smac_world *w, uint8_t a, uint8_t b)
     return a != b && active(w, a) && active(w, b);
 }
 
+static int alien_rivals(const smac_world *w, uint8_t a, uint8_t b)
+{
+    return pair(w, a, b) && smac_sim_faction_is_alien(w, a) && smac_sim_faction_is_alien(w, b);
+}
+
+static int any_alien_alive(const smac_world *w)
+{
+    for (uint8_t f = 1; f < SMAC_SIM_MAX_FACTIONS; ++f)
+        if (live_fac(w, f) && smac_sim_faction_is_alien(w, f)) return 1;
+    return 0;
+}
+
 static void scrub_inactive_diplomacy(smac_world *w)
 {
     for (uint8_t a = 0; a < SMAC_SIM_MAX_FACTIONS; ++a) {
@@ -74,6 +86,14 @@ static void contact(smac_world *w, uint8_t a, uint8_t b)
 {
     w->factions[a].diplo_flags[b] |= SMAC_DIPLO_COMMLINK;
     w->factions[b].diplo_flags[a] |= SMAC_DIPLO_COMMLINK;
+    if (alien_rivals(w, a, b)) {
+        unsigned clear = STANCE | SMAC_DIPLO_SURRENDERED | SMAC_DIPLO_DEMAND_WITHDRAW;
+        w->factions[a].diplo_flags[b] =
+            (uint16_t)((w->factions[a].diplo_flags[b] & ~clear) | SMAC_DIPLO_VENDETTA);
+        w->factions[b].diplo_flags[a] =
+            (uint16_t)((w->factions[b].diplo_flags[a] & ~clear) | SMAC_DIPLO_VENDETTA);
+        w->factions[a].truce_turns[b] = w->factions[b].truce_turns[a] = 0;
+    }
 }
 
 static void set_stance(smac_world *w, uint8_t a, uint8_t b, uint16_t stance)
@@ -187,12 +207,13 @@ int32_t smac_sim_base_commerce(const smac_world *w, size_t index)
     if (!w || index >= w->base_count) return 0;
     const smac_sim_base *b = &w->bases[index];
     uint8_t fac = b->faction_id;
+    if (smac_sim_faction_is_alien(w, fac)) return 0;
     if (!b->alive || !active(w, fac) || w->factions[fac].sanctions_turns) return 0;
 
     uint16_t partners[SMAC_SIM_MAX_FACTIONS] = {0};
     unsigned partner_count = 0;
     for (uint8_t f = 1; f < SMAC_SIM_MAX_FACTIONS; ++f) {
-        if (w->factions[f].sanctions_turns) continue;
+        if (w->factions[f].sanctions_turns || smac_sim_faction_is_alien(w, f)) continue;
         partners[f] = smac_world_diplo_flags(w, fac, f) & COMMERCE_STANCE;
         if (partners[f]) ++partner_count;
     }
@@ -526,6 +547,14 @@ void smac_sim_record_atrocity(smac_world *w, uint8_t offender, uint8_t victim, i
         if (pair(w, offender, victim)) change_attitude(w, victim, offender, -30);
         return;
     }
+    if (!major && pair(w, offender, victim) &&
+        smac_sim_faction_is_alien(w, offender) != smac_sim_faction_is_alien(w, victim)) {
+        declare_war(w, offender, victim);
+        mark_atrocity_victim(w, offender, victim);
+        w->factions[victim].attitude[offender] = -100;
+        recalc_bases(w);
+        return;
+    }
     smac_sim_faction *f = &w->factions[offender];
     uint8_t *count = major ? &f->major_atrocities : &f->minor_atrocities;
     if (*count < 255) ++*count;
@@ -668,6 +697,11 @@ static int validate_offer_terms(const smac_world *w, const smac_diplo_offer *o)
         (o->give_base_id && o->give_base_id == o->want_base_id) ||
         (o->give_energy > 0 && w->factions[from].energy_credits < o->give_energy) ||
         (o->want_energy > 0 && w->factions[to].energy_credits < o->want_energy))
+        return 0;
+
+    if (alien_rivals(w, from, to) &&
+        (o->kind == SMAC_OFFER_TRUCE || o->kind == SMAC_OFFER_TREATY ||
+         o->kind == SMAC_OFFER_PACT || o->kind == SMAC_OFFER_SURRENDER))
         return 0;
 
     switch (o->kind) {
@@ -973,7 +1007,7 @@ int smac_world_can_convene_council(const smac_world *w, uint8_t fac, uint8_t pro
     switch (prop) {
     case SMAC_PROPOSAL_SUPREME_LEADER:
         return (w->game_rules & SMAC_RULE_VICTORY_DIPLOMATIC) != 0 &&
-               !w->victory_type && !w->game_continued;
+               !w->victory_type && !w->game_continued && !any_alien_alive(w);
     case SMAC_PROPOSAL_SALVAGE_CORE: return !s->core_salvaged;
     case SMAC_PROPOSAL_GLOBAL_TRADE_PACT: return !s->global_trade_pact;
     case SMAC_PROPOSAL_REPEAL_TRADE_PACT: return s->global_trade_pact;
@@ -1133,7 +1167,7 @@ static void finish_council_session(smac_world *w)
                 w->council.governor_faction = winner;
                 w->council.last_passed = 1;
                 smac_sim_update_contacts(w);
-            } else if (!w->victory_type && !w->game_continued &&
+            } else if (!w->victory_type && !w->game_continued && !any_alien_alive(w) &&
                        (w->game_rules & SMAC_RULE_VICTORY_DIPLOMATIC) &&
                        total > 0 && (va > vb ? va : vb) * 4 >= total * 3) {
                 uint8_t defiant_mask = 0;

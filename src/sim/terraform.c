@@ -103,15 +103,19 @@ static int slot_is_legal(const smac_world *w, const smac_sim_unit *u,
                          const smac_sim_tile *t, uint8_t slot, int sea)
 {
     uint32_t items = t->items;
+    int sea_improvement_legal = !sea || t->altitude_level == SMAC_MAP_SEA_LEVEL_MAX ||
+                                (smac_sim_faction_is_aquatic(w, u->faction_id) &&
+                                 faction_has_rule_tech(w, u->faction_id, 57));
     switch (slot) {
     case 0:
-        return !(items & (SMAC_ITEM_FARM | SMAC_ITEM_BOREHOLE)) && (sea || t->rockiness < 2);
+        return !(items & (SMAC_ITEM_FARM | SMAC_ITEM_BOREHOLE)) &&
+               (sea ? sea_improvement_legal : t->rockiness < 2);
     case 1:
         return !sea && (items & SMAC_ITEM_FARM) && !(items & SMAC_ITEM_ENRICHER);
     case 2:
-        return !(items & (SMAC_ITEM_MINE | SMAC_ITEM_BOREHOLE));
+        return !(items & (SMAC_ITEM_MINE | SMAC_ITEM_BOREHOLE)) && sea_improvement_legal;
     case 3:
-        return !(items & (SMAC_ITEM_SOLAR | SMAC_ITEM_BOREHOLE));
+        return !(items & (SMAC_ITEM_SOLAR | SMAC_ITEM_BOREHOLE)) && sea_improvement_legal;
     case 4:
         return !sea && !(items & (SMAC_ITEM_FOREST | SMAC_ITEM_BOREHOLE));
     case 5:
@@ -192,12 +196,12 @@ static uint16_t work_needed(const smac_world *w, const smac_sim_tile *t, uint8_t
 
 static int32_t former_rate(const smac_world *w, const smac_sim_unit *u, uint8_t terrain_idx)
 {
-    const smac_sim_proto *p = &w->protos[u->proto_id];
+    uint32_t abil = smac_sim_unit_abilities(w, u);
     int32_t rate = 2;
     if (terrain_idx != 10 && smac_sim_faction_has_project(w, u->faction_id, "Weather Paradigm"))
         rate = 3;
-    if (p->ability_flags & SMAC_ABIL_SUPER_FORMER) rate *= 2;
-    if (terrain_idx == 10 && (p->ability_flags & SMAC_ABIL_FUNGICIDE_TANKS)) rate *= 2;
+    if (abil & SMAC_ABIL_SUPER_FORMER) rate *= 2;
+    if (terrain_idx == 10 && (abil & SMAC_ABIL_FUNGICIDE_TANKS)) rate *= 2;
     return rate;
 }
 

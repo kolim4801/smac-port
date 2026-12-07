@@ -303,13 +303,22 @@ static int ai_garrison(const smac_sim_proto *p)
            (p->defense > 0 || p->is_psi_armor);
 }
 
+static int ai_base_garrison(const smac_sim_proto *p, int sea)
+{
+    if (!sea) return ai_garrison(p);
+    return p->triad == 1 && (p->plan <= 2 || p->plan == 6) &&
+           (p->offense > 0 || p->is_psi_weapon) && (p->defense > 0 || p->is_psi_armor);
+}
+
 static int ai_base_defended(const smac_world *w, const smac_sim_base *b)
 {
+    const smac_sim_tile *t = smac_world_tile_at_const(w, b->x, b->y);
+    int sea = t && t->altitude_level <= SMAC_MAP_SEA_LEVEL_MAX;
     for (size_t i = 0; i < w->unit_count; ++i) {
         const smac_sim_unit *u = &w->units[i];
         if (u->alive && !u->transport_id && u->faction_id == b->faction_id &&
             u->x == b->x && u->y == b->y && u->proto_id < w->proto_count &&
-            ai_garrison(&w->protos[u->proto_id])) return 1;
+            ai_base_garrison(&w->protos[u->proto_id], sea)) return 1;
     }
     return 0;
 }
@@ -317,7 +326,11 @@ static int ai_base_defended(const smac_world *w, const smac_sim_base *b)
 static int ai_prod_emergency(const smac_world *w, const smac_sim_base *b,
                              uint8_t facility, uint16_t id, int defended)
 {
-    if (!facility) return !defended && id < w->proto_count && ai_garrison(&w->protos[id]);
+    if (!facility) {
+        const smac_sim_tile *t = smac_world_tile_at_const(w, b->x, b->y);
+        int sea = t && t->altitude_level <= SMAC_MAP_SEA_LEVEL_MAX;
+        return !defended && id < w->proto_count && ai_base_garrison(&w->protos[id], sea);
+    }
     return (b->state_flags & SMAC_BASE_FLAG_RIOT) && w->rules->facilities &&
            id < w->rules->facility_count && ai_riot_facility(&w->rules->facilities[id]);
 }
@@ -627,6 +640,7 @@ static void ai_manage_diplomacy(smac_world *w, uint8_t fac, smac_ai_turn_stats *
         ++stats->diplo_actions;
 
     my_pow = smac_sim_ai_faction_power(w, fac);
+    int is_alien = smac_sim_faction_is_alien(w, fac);
     int sent_offer = 0, declared_war = 0;
     for (uint8_t other = 1; other < SMAC_SIM_MAX_FACTIONS && !(sent_offer && declared_war); ++other) {
         if (other == fac || !active_fac(w, other)) continue;
@@ -635,7 +649,7 @@ static void ai_manage_diplomacy(smac_world *w, uint8_t fac, smac_ai_turn_stats *
         int32_t att = smac_world_faction_attitude(w, fac, other);
         int64_t their_pow = smac_sim_ai_faction_power(w, other);
         int offer_available = 0;
-        if (!sent_offer) {
+        if (!sent_offer && !(is_alien && smac_sim_faction_is_alien(w, other))) {
             smac_diplo_offer offer = {
                 .from_faction = fac, .to_faction = other, .give_tech = -1, .want_tech = -1
             };

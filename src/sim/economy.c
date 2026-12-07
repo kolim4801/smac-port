@@ -119,6 +119,9 @@ int smac_world_tile_yield(const smac_world *w, int32_t x, int32_t y,
             if (t->landmarks & SMAC_LM_GEOTHERMAL) ++energy;
         }
     }
+    if (faction_id > 0 && sea && t->altitude_level == SMAC_MAP_SEA_LEVEL_MAX &&
+        !(items & (SMAC_ITEM_BASE | SMAC_ITEM_MONOLITH | SMAC_ITEM_BOREHOLE)) &&
+        smac_sim_faction_is_aquatic(w, faction_id)) ++minerals;
     nutrients += v.nutrients;
     minerals += v.minerals;
     energy += v.energy;
@@ -130,8 +133,7 @@ int smac_world_tile_yield(const smac_world *w, int32_t x, int32_t y,
 
 int smac_sim_unit_needs_support(const smac_world *w, const smac_sim_unit *u)
 {
-    return w && u && !(u->proto_id < w->proto_count &&
-                       (w->protos[u->proto_id].ability_flags & SMAC_ABIL_CLEAN_REACTOR));
+    return w && u && !(smac_sim_unit_abilities(w, u) & SMAC_ABIL_CLEAN_REACTOR);
 }
 
 static void slot_coordinates(const smac_sim_base *b, uint8_t slot, int32_t *x, int32_t *y)
@@ -277,6 +279,16 @@ int smac_sim_faction_has_mod(const smac_world *w, uint8_t faction_id, const char
         if (smac_txt_ieq(f->mods[i].kind, kind)) return 1;
     }
     return 0;
+}
+
+int smac_sim_faction_is_alien(const smac_world *w, uint8_t faction_id)
+{
+    return smac_sim_faction_has_mod(w, faction_id, "ALIEN");
+}
+
+int smac_sim_faction_is_aquatic(const smac_world *w, uint8_t faction_id)
+{
+    return smac_sim_faction_has_mod(w, faction_id, "AQUATIC");
 }
 
 int smac_sim_faction_has_mod_value(const smac_world *w, uint8_t faction_id, const char *kind,
@@ -427,6 +439,16 @@ void smac_sim_recalc_base(smac_world *w, size_t base_idx)
         total_e += v.energy;
     }
 
+    if (smac_sim_faction_is_alien(w, b->faction_id) && w->rules && w->rules->facilities) {
+        int64_t fac_n = 0, proj_n = 0;
+        for (uint16_t fid = 0; fid < 128 && fid < facility_count; ++fid) {
+            if (!smac_sim_base_has_facility(b, fid)) continue;
+            if (w->rules->facilities[fid].is_project) ++proj_n;
+            else ++fac_n;
+        }
+        total_e += (fac_n + 1) / 2 + (proj_n / 2) * 5;
+    }
+
     int64_t raw_e = total_e;
     int is_hq = facility_count > 0 && smac_sim_base_has_facility(b, 0);
     int32_t faction_econ = smac_world_faction_social(w, b->faction_id, SMAC_SOCIO_ECONOMY);
@@ -491,6 +513,7 @@ void smac_sim_recalc_base(smac_world *w, size_t base_idx)
     int32_t police_cap = police <= -2 ? 0 : police <= 0 ? 1 : police == 1 ? 2 : 3;
     int32_t normal_police = 0, nonlethal_police = 0;
     int32_t supported = 0;
+    int worm_police = smac_sim_faction_has_mod(w, b->faction_id, "WORMPOLICE");
     for (size_t i = 0; i < w->unit_count; ++i) {
         const smac_sim_unit *u = &w->units[i];
         if (!u->alive) continue;
@@ -500,7 +523,8 @@ void smac_sim_recalc_base(smac_world *w, size_t base_idx)
             u->x != b->x || u->y != b->y || u->proto_id >= w->proto_count) continue;
         const smac_sim_proto *p = &w->protos[u->proto_id];
         if (p->triad == 0 && (p->offense > 0 || p->is_psi_weapon)) {
-            if (p->ability_flags & SMAC_ABIL_NON_LETHAL) ++nonlethal_police;
+            if ((smac_sim_unit_abilities(w, u) & SMAC_ABIL_NON_LETHAL) != 0 ||
+                (p->is_psi_weapon && worm_police)) ++nonlethal_police;
             else ++normal_police;
         }
     }

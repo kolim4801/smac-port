@@ -216,23 +216,34 @@ static void activate(smac_world *w, unsigned f, uint8_t mask, uint8_t *seat,
     snprintf(p->leader_name, sizeof(p->leader_name), "%.*s", leader_max, leader);
 }
 
-static void grant_starting_techs(smac_world *w, uint8_t f, const smac_faction *rf)
+static void grant_named_tech(smac_world *w, uint8_t f, const char *id)
 {
     smac_sim_faction *p = &w->factions[f];
+    size_t id_len = strlen(id);
+    for (size_t t = 0; t < w->rules->tech_count && t < 128; ++t) {
+        if (!ci_eq_n(id, id_len, w->rules->techs[t].id, sizeof(w->rules->techs[t].id)))
+            continue;
+        uint64_t bit = UINT64_C(1) << (t % 64);
+        if (!(p->tech_mask[t / 64] & bit)) {
+            p->tech_mask[t / 64] |= bit;
+            ++p->tech_count;
+        }
+        break;
+    }
+}
+
+static void grant_starting_techs(smac_world *w, uint8_t f, const smac_faction *rf)
+{
     for (size_t m = 0; m < rf->mod_count && m < SMAC_RULES_MAX_MODS; ++m) {
         if (!ci_eq_n(rf->mods[m].kind, sizeof(rf->mods[m].kind), "TECH", 4))
             continue;
-        for (size_t t = 0; t < w->rules->tech_count && t < 128; ++t) {
-            if (!ci_eq_n(rf->mods[m].value, sizeof(rf->mods[m].value),
-                         w->rules->techs[t].id, sizeof(w->rules->techs[t].id)))
-                continue;
-            uint64_t bit = UINT64_C(1) << (t % 64);
-            if (!(p->tech_mask[t / 64] & bit)) {
-                p->tech_mask[t / 64] |= bit;
-                ++p->tech_count;
-            }
-            break;
-        }
+        char id[sizeof(rf->mods[m].value) + 1] = {0};
+        memcpy(id, rf->mods[m].value, sizeof(rf->mods[m].value));
+        grant_named_tech(w, f, id);
+    }
+    if (smac_sim_faction_is_alien(w, f)) {
+        grant_named_tech(w, f, "PrPsych");
+        grant_named_tech(w, f, "FldMod");
     }
 }
 
@@ -265,43 +276,137 @@ static void grant_bonus_starting_techs(smac_world *w, uint8_t f, const smac_fact
     p->research_target = -1;
 }
 
-static int faction_has_tech_init(const smac_world *w, uint8_t f, int16_t preq)
+static int faction_has_tech_init(const smac_world *w, uint8_t f, int32_t preq)
 {
     if (preq == SMAC_PREQ_NONE) return 1;
     if (preq < 0 || preq >= 128 || f >= SMAC_SIM_MAX_FACTIONS) return 0;
     return (w->factions[f].tech_mask[preq / 64] & (UINT64_C(1) << (preq % 64))) != 0;
 }
 
+static void seed_aquatic_protos(smac_world *w, uint8_t f)
+{
+    if (!w || !w->rules || !w->protos) return;
+    const smac_rules *r = w->rules;
+    if (!r->chassis || !r->weapons || !r->defenses ||
+        !r->chassis_count || !r->weapon_count || !r->defense_count) return;
+
+    size_t chassis = r->chassis_count;
+    for (size_t i = 0; i < r->chassis_count && i <= UINT8_MAX; ++i) {
+        const smac_chassis *c = &r->chassis[i];
+        if (c->triad != 1 || c->missile) continue;
+        if (chassis == r->chassis_count) chassis = i;
+        if (faction_has_tech_init(w, f, c->preq_idx)) {
+            chassis = i;
+            break;
+        }
+    }
+    if (chassis == r->chassis_count) return;
+
+    size_t colony_wp = r->weapon_count, former_wp = r->weapon_count, combat_wp = r->weapon_count;
+    size_t fallback_colony = r->weapon_count, fallback_former = r->weapon_count;
+    size_t fallback_combat = r->weapon_count;
+    for (size_t i = 0; i < r->weapon_count && i <= UINT8_MAX; ++i) {
+        const smac_weapon *wp = &r->weapons[i];
+        int legal = faction_has_tech_init(w, f, wp->preq_idx);
+        if (wp->offense == 0 && wp->mode == 8) {
+            if (fallback_colony == r->weapon_count) fallback_colony = i;
+            if (legal && colony_wp == r->weapon_count) colony_wp = i;
+        } else if (wp->offense == 0 && wp->mode == 9) {
+            if (fallback_former == r->weapon_count) fallback_former = i;
+            if (legal && former_wp == r->weapon_count) former_wp = i;
+        } else if (wp->offense > 0 && wp->mode < 11) {
+            if (fallback_combat == r->weapon_count) fallback_combat = i;
+            if (legal && (combat_wp == r->weapon_count || wp->cost < r->weapons[combat_wp].cost))
+                combat_wp = i;
+        }
+    }
+    const size_t weapons[] = {
+        colony_wp < r->weapon_count ? colony_wp : fallback_colony,
+        former_wp < r->weapon_count ? former_wp : fallback_former,
+        combat_wp < r->weapon_count ? combat_wp : fallback_combat,
+    };
+    const uint8_t plans[] = {8, 9, 6};
+    size_t slot = (size_t)f * 64;
+    for (size_t i = 0; i < sizeof(plans) / sizeof(plans[0]); ++i) {
+        if (weapons[i] == r->weapon_count) continue;
+        while (slot < w->proto_count && slot / 64 == f && w->protos[slot].active) ++slot;
+        if (slot >= w->proto_count || slot / 64 != f) break;
+
+        smac_sim_proto *p = &w->protos[slot++];
+        *p = (smac_sim_proto){
+            .active = 1, .chassis_id = (uint8_t)chassis, .weapon_id = (uint8_t)weapons[i],
+            .armor_id = 0, .reactor_id = 0, .plan = plans[i],
+            .flags = SMAC_PROTO_FLAG_PROTOTYPED, .preq_tech = SMAC_PREQ_NONE,
+        };
+        resolve_stats(p, r);
+        int64_t cost = smac_sim_calc_proto_cost(r, p->chassis_id, p->weapon_id,
+                                               p->armor_id, p->reactor_id, 0);
+        p->cost = (uint8_t)(cost < 1 ? 1 : cost > UINT8_MAX ? UINT8_MAX : cost);
+        p->carry_capacity = smac_sim_calc_proto_carry(r, p->chassis_id, p->weapon_id,
+                                                     p->reactor_id, 0);
+        const char *chassis_name = r->chassis[chassis].name;
+        const char *weapon_name = r->weapons[weapons[i]].name;
+        if (*weapon_name)
+            snprintf(p->name, sizeof(p->name), "%.15s %.16s", chassis_name, weapon_name);
+        else
+            snprintf(p->name, sizeof(p->name), "%.32s", chassis_name);
+    }
+}
+
 static int spawn_start(smac_world *w, uint8_t f)
 {
     if (!w->tile_count || !w->protos) return -1;
-    size_t colony = w->proto_count, combat = w->proto_count;
-    for (size_t j = 0; j < w->proto_count; ++j) {
-        const smac_sim_proto *p = &w->protos[j];
-        if (!p->active || p->triad != 0 || !faction_has_tech_init(w, f, p->preq_tech)) continue;
-        if (p->plan == 8 && colony == w->proto_count) colony = j;
-        if ((p->offense > 0 || p->is_psi_weapon) &&
-            (combat == w->proto_count || j == 2)) combat = j;
-    }
-    if (colony == w->proto_count) return -1;
-    size_t i = smac_rng_below(&w->rng, (uint32_t)w->tile_count);
+    int is_aquatic = smac_sim_faction_is_aquatic(w, f);
+    int is_alien = smac_sim_faction_is_alien(w, f);
+    if (is_aquatic) seed_aquatic_protos(w, f);
+
+    size_t colony, combat;
+    size_t start = smac_rng_below(&w->rng, (uint32_t)w->tile_count);
     int best = -1, x = 0, y = 0;
-    for (size_t n = 0; n < w->tile_count; ++n, i = (i + 1) % w->tile_count) {
-        const smac_sim_tile *t = &w->tiles[i];
-        if (t->altitude_level <= SMAC_MAP_SEA_LEVEL_MAX || (t->items & (SMAC_ITEM_UNIT | SMAC_ITEM_BASE))) continue;
-        int ty = (int)(i / (w->axis_x / 2u));
-        int tx = 2 * (int)(i % (w->axis_x / 2u)) + (ty & 1);
-        int distance = 4;
-        for (size_t j = 0; j < w->unit_count; ++j) {
-            if (!w->units[j].alive) continue;
-            int32_t d = smac_sim_distance(w, tx, ty, w->units[j].x, w->units[j].y);
-            if (d < distance) distance = (int)d;
+    int want_sea;
+    for (want_sea = is_aquatic ? 1 : 0; want_sea >= 0; --want_sea) {
+        colony = combat = w->proto_count;
+        for (size_t j = 0; j < w->proto_count; ++j) {
+            const smac_sim_proto *p = &w->protos[j];
+            if (!p->active || p->triad != want_sea ||
+                (j < 64 ? !faction_has_tech_init(w, f, p->preq_tech) : j / 64 != f)) continue;
+            if (p->plan == 8 && colony == w->proto_count) colony = j;
+            if ((p->offense > 0 || p->is_psi_weapon) &&
+                (combat == w->proto_count || (!want_sea && j == 2))) combat = j;
         }
-        int score = 2 * distance + !(t->items & SMAC_ITEM_FUNGUS);
-        if (score > best) { best = score; x = tx; y = ty; }
-        if (score == 9) break;
+        if (colony == w->proto_count) continue;
+
+        size_t i = start;
+        for (size_t n = 0; n < w->tile_count; ++n, i = (i + 1) % w->tile_count) {
+            const smac_sim_tile *t = &w->tiles[i];
+            if ((t->altitude_level <= SMAC_MAP_SEA_LEVEL_MAX) != want_sea ||
+                (t->items & (SMAC_ITEM_UNIT | SMAC_ITEM_BASE))) continue;
+            int ty = (int)(i / (w->axis_x / 2u));
+            int tx = 2 * (int)(i % (w->axis_x / 2u)) + (ty & 1);
+            int distance = 4;
+            for (size_t j = 0; j < w->unit_count; ++j) {
+                if (!w->units[j].alive) continue;
+                int32_t d = smac_sim_distance(w, tx, ty, w->units[j].x, w->units[j].y);
+                if (d < distance) distance = (int)d;
+            }
+            int score = 2 * distance + !(t->items & SMAC_ITEM_FUNGUS);
+            if (want_sea && t->altitude_level == SMAC_MAP_SEA_LEVEL_MAX) score += 10;
+            if (score > best) { best = score; x = tx; y = ty; }
+            if (score == (want_sea ? 19 : 9)) break;
+        }
+        if (best >= 0) break;
     }
     if (best < 0 || smac_sim_add_unit(w, f, (uint16_t)colony, x, y, -1, NULL)) return -1;
+    if (is_alien) {
+        for (size_t j = 0; j < w->rules->unit_count && j < w->proto_count; ++j) {
+            const smac_sim_proto *p = &w->protos[j];
+            if (p->active && p->triad == 0 && p->offense > 0 && w->rules->units[j].icon == 6) {
+                combat = j;
+                break;
+            }
+        }
+        if (smac_sim_add_unit(w, f, (uint16_t)colony, x, y, -1, NULL)) return -1;
+    }
     if (combat < w->proto_count &&
         smac_sim_add_unit(w, f, (uint16_t)combat, x, y, -1, NULL)) return -1;
 
@@ -312,7 +417,8 @@ static int spawn_start(smac_world *w, uint8_t f)
         if (!smac_txt_ieq(rf->mods[m].kind, "UNIT") ||
             smac_txt_parse_i32(rf->mods[m].value, &uidx)) continue;
         if (uidx >= 0 && (size_t)uidx < w->proto_count &&
-            w->protos[uidx].active && w->protos[uidx].triad != 1) {
+            w->protos[uidx].active &&
+            (w->protos[uidx].triad == want_sea || w->protos[uidx].triad == 2)) {
             if (smac_sim_add_unit(w, f, (uint16_t)uidx, x, y, -1, NULL)) return -1;
         }
     }
@@ -349,24 +455,29 @@ int smac_world_init_from_map(smac_world *w, const smac_rules *r, const smac_map 
     tmp.turn = 1;
     tmp.year = 2101;
     if (copy_map_into_world(&tmp, map) || smac_sim_populate_protos_from_rules(&tmp, r)) goto fail;
-    for (uint8_t f = 1; f < SMAC_SIM_MAX_FACTIONS && f <= r->faction_count; ++f) {
-        const smac_faction *p = &r->factions[f - 1];
+    size_t faction_offset = (r->is_expansion && r->faction_count > SMAC_SIM_MAX_FACTIONS - 1)
+        ? r->faction_count - (SMAC_SIM_MAX_FACTIONS - 1) : 0;
+    for (uint8_t f = 1; f < SMAC_SIM_MAX_FACTIONS && faction_offset + f <= r->faction_count; ++f) {
+        const smac_faction *p = &r->factions[faction_offset + f - 1];
         activate(&tmp, f, mask, &seat, p->file_stem,
                  p->formal_name, (int)sizeof(p->formal_name) - 1,
                  p->leader_name, (int)sizeof(p->leader_name) - 1);
         tmp.factions[f].energy_credits = sat_add_i32(tmp.factions[f].energy_credits,
             smac_sim_faction_mod_sum_i32(&tmp, f, "ENERGY"));
         grant_starting_techs(&tmp, f, p);
+        if (smac_sim_faction_is_alien(&tmp, f))
+            for (size_t i = 0; i < tmp.tile_count; ++i)
+                tmp.tiles[i].visibility_mask |= (uint8_t)(1u << f);
         active_mask |= (uint8_t)(1u << f);
     }
     if ((mask & ~active_mask) != 0) goto fail;
-    for (uint8_t f = 1; f < SMAC_SIM_MAX_FACTIONS && f <= r->faction_count; ++f) {
-        const smac_faction *p = &r->factions[f - 1];
+    for (uint8_t f = 1; f < SMAC_SIM_MAX_FACTIONS && faction_offset + f <= r->faction_count; ++f) {
+        const smac_faction *p = &r->factions[faction_offset + f - 1];
         grant_bonus_starting_techs(&tmp, f, p);
         if (spawn_start(&tmp, f)) goto fail;
     }
-    for (uint8_t f = 1; f < SMAC_SIM_MAX_FACTIONS && f <= r->faction_count; ++f) {
-        const smac_faction *p = &r->factions[f - 1];
+    for (uint8_t f = 1; f < SMAC_SIM_MAX_FACTIONS && faction_offset + f <= r->faction_count; ++f) {
+        const smac_faction *p = &r->factions[faction_offset + f - 1];
         uint8_t other = 1;
         for (size_t m = 0; m < p->mod_count && m < SMAC_RULES_MAX_MODS; ++m) {
             if (!ci_eq_n(p->mods[m].kind, sizeof(p->mods[m].kind), "COMMFREQ", 8))

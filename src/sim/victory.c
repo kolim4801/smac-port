@@ -40,6 +40,13 @@ static int live_fac(const smac_world *w, uint8_t fac)
            w->factions[fac].active && !w->factions[fac].eliminated;
 }
 
+static int any_alien_alive(const smac_world *w)
+{
+    for (uint8_t f = 1; f < SMAC_SIM_MAX_FACTIONS; ++f)
+        if (live_fac(w, f) && smac_sim_faction_is_alien(w, f)) return 1;
+    return 0;
+}
+
 static int is_surrendered_to(const smac_world *w, uint8_t fac, uint8_t master)
 {
     return live_fac(w, fac) && live_fac(w, master) &&
@@ -318,7 +325,7 @@ void smac_sim_on_project_completed(smac_world *w, uint8_t fac, uint16_t fac_id)
 void smac_sim_on_diplomatic_victory(smac_world *w, uint8_t winner)
 {
     if (live_fac(w, winner) && !w->victory_type && !w->game_continued &&
-        (w->game_rules & SMAC_RULE_VICTORY_DIPLOMATIC))
+        (w->game_rules & SMAC_RULE_VICTORY_DIPLOMATIC) && !any_alien_alive(w))
         record_victory(w, SMAC_VICTORY_DIPLOMATIC, winner, coop_winners_mask(w, winner));
 }
 
@@ -351,7 +358,7 @@ int smac_world_check_victory(smac_world *w)
     uint8_t leader = w->council_supreme_leader;
     if (leader) {
         if (!live_fac(w, leader) || is_surrendered_to_any(w, leader) ||
-            !(w->game_rules & SMAC_RULE_VICTORY_DIPLOMATIC)) {
+            !(w->game_rules & SMAC_RULE_VICTORY_DIPLOMATIC) || any_alien_alive(w)) {
             w->council_supreme_leader = 0;
             w->council_defied_mask = 0;
         } else {

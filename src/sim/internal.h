@@ -49,6 +49,10 @@ void smac_sim_auto_assign_workers(smac_world *w, size_t base_idx);
 void smac_sim_adjust_workers(smac_world *w, size_t base_idx);
 const smac_faction *smac_sim_faction_rules(const smac_world *w, uint8_t faction_id);
 int smac_sim_faction_has_mod(const smac_world *w, uint8_t faction_id, const char *kind);
+int smac_sim_faction_is_alien(const smac_world *w, uint8_t faction_id);
+int smac_sim_faction_is_aquatic(const smac_world *w, uint8_t faction_id);
+uint32_t smac_sim_faction_free_abilities(const smac_world *w, uint8_t faction_id,
+                                        uint8_t chassis_id, uint8_t weapon_id, uint8_t armor_id);
 int smac_sim_faction_has_mod_value(const smac_world *w, uint8_t faction_id, const char *kind,
                                    const char *value);
 int32_t smac_sim_faction_mod_i32(const smac_world *w, uint8_t faction_id, const char *kind,
@@ -60,6 +64,7 @@ int32_t smac_sim_faction_social_rating(const smac_world *w, uint8_t faction_id, 
 int32_t smac_sim_faction_intrinsic_social(const smac_world *w, uint8_t faction_id,
                                          smac_socio_stat stat);
 int smac_sim_faction_has_tech(const smac_world *w, uint8_t faction_id, int16_t preq);
+void smac_sim_sync_tech_share(smac_world *w, uint8_t fac);
 int smac_sim_faction_has_project(const smac_world *w, uint8_t faction_id, const char *name_substr);
 int smac_sim_specialist_legal(const smac_world *w, uint8_t faction_id, uint8_t citizen_idx);
 uint8_t smac_sim_default_specialist(const smac_world *w, uint8_t faction_id);
@@ -69,6 +74,7 @@ int smac_sim_base_can_build(const smac_world *w, const smac_sim_base *b,
                             uint8_t is_facility, uint16_t item_id);
 int32_t smac_sim_base_free_support(const smac_world *w, uint8_t faction_id);
 int smac_sim_unit_needs_support(const smac_world *w, const smac_sim_unit *u);
+uint32_t smac_sim_unit_abilities(const smac_world *w, const smac_sim_unit *u);
 int smac_sim_base_has_facility(const smac_sim_base *b, uint16_t id);
 int smac_sim_populate_protos_from_rules(smac_world *w, const smac_rules *rules);
 void smac_sim_sync_active_seat(smac_world *w);
