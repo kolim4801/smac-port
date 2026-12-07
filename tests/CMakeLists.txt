@@ -362,3 +362,8 @@ add_executable(test_catalogue_audit test_catalogue_audit.c)
 target_include_directories(test_catalogue_audit PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(test_catalogue_audit PRIVATE smac_ui smac_sim smac_render smac_audio smac_rules smac_fmt smac_vfs smac_input smac_core m)
 add_test(NAME catalogue_audit COMMAND test_catalogue_audit)
+
+add_executable(test_long_game test_long_game.c)
+target_include_directories(test_long_game PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(test_long_game PRIVATE smac_sim smac_rules smac_fmt smac_vfs smac_core m)
+add_test(NAME long_game COMMAND test_long_game)
