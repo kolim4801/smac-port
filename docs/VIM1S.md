@@ -114,3 +114,12 @@ Physical VIM1S board was `[OFFLINE]` via `aio-remote status` during L4-14 verifi
 Per §7, budgets are measured on the cgroup-limited ARM64 proxy from L2, confirmed on
 this board at the L4 gate, and become regression gates (`perf-check`) afterwards
 (family precedent).
+
+## 6. L5-07 sustained hardware status (2026-12-07)
+
+Sustained VIM1S thermal and memory drift telemetry remains **Pending physical VIM1S power-on**:
+`aio-remote status` confirmed `vim1s` is `[OFFLINE]`. These checks are blocked until
+the physical board is powered on; no sustained VIM1S hardware metrics are reported.
+Section 5 records the verified L4-14 ARM64 cross-build, `qemu-aarch64` verification,
+and MSI Claw handheld checks; those results do not establish sustained VIM1S thermal
+or memory drift acceptance.
