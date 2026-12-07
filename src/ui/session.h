@@ -2,6 +2,7 @@
 #ifndef SMAC_UI_SESSION_H
 #define SMAC_UI_SESSION_H
 
+#include "audio/audio.h"
 #include "fmt/scenario_txt.h"
 #include "rules/rules.h"
 #include "sim/world.h"
@@ -34,6 +35,7 @@ typedef struct smac_session {
     smac_world world;
     smac_iso_assets assets;
     smac_ui_state ui;
+    smac_audio_engine audio;
     uint32_t *fb;
     unsigned vw;
     unsigned vh;
@@ -46,5 +48,7 @@ int smac_session_format_scenario_msg(const smac_session *s, smac_scenario_msg_ki
                                      uint8_t faction_id, char *out, size_t out_cap);
 int smac_session_render(smac_session *s);
 int smac_session_write_ppm(const smac_session *s, const char *path);
+int smac_session_play_cue(smac_session *s, smac_audio_cue cue);
+size_t smac_session_mix_audio(smac_session *s, int16_t *out_stereo, size_t frames);
 
 #endif

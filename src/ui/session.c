@@ -348,6 +348,11 @@ int smac_session_open(smac_session *s, const smac_session_cfg *cfg, smac_seats *
     if (cfg->save_path && *cfg->save_path &&
         smac_ui_set_save_path(&tmp.ui, cfg->save_path) != 0) goto fail;
 
+    smac_audio_init(&tmp.audio, tmp.vfs,
+                    (cfg->has_seed ? cfg->seed : UINT64_C(0x534d4143)) ^ UINT64_C(0xA0D10));
+    (void)smac_audio_set_theme(&tmp.audio,
+        tmp.world.ruleset_is_expansion ? SMAC_AUDIO_THEME_SET_A : SMAC_AUDIO_THEME_START);
+
     smac_session_close(s);
     *s = tmp;
     s->world.rules = &s->rules;
@@ -361,6 +366,7 @@ fail:
 void smac_session_close(smac_session *s)
 {
     if (!s) return;
+    smac_audio_free(&s->audio);
     free(s->fb);
     smac_ui_free(&s->ui);
     smac_iso_assets_free(&s->assets);
@@ -421,4 +427,16 @@ int smac_session_write_ppm(const smac_session *s, const char *path)
     if (fclose(file) != 0) failed = 1;
     free(row);
     return failed ? -1 : 0;
+}
+
+int smac_session_play_cue(smac_session *s, smac_audio_cue cue)
+{
+    if (!s || !s->loaded) return -1;
+    return smac_audio_play_cue(&s->audio, cue);
+}
+
+size_t smac_session_mix_audio(smac_session *s, int16_t *out_stereo, size_t frames)
+{
+    if (!s || !s->loaded) return 0u;
+    return smac_audio_mix(&s->audio, out_stereo, frames);
 }

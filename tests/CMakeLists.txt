@@ -331,3 +331,13 @@ add_test(NAME visual_parity COMMAND test_visual_parity)
 set_tests_properties(visual_parity PROPERTIES
   TIMEOUT 180
   ENVIRONMENT "SDL_VIDEODRIVER=offscreen;SDL_AUDIODRIVER=dummy;ASAN_OPTIONS=detect_leaks=0")
+
+add_executable(test_audio test_audio.c)
+target_include_directories(test_audio PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(test_audio PRIVATE smac_ui smac_sim smac_render smac_audio smac_rules smac_fmt smac_vfs smac_input smac_core m)
+add_test(NAME audio COMMAND test_audio)
+if(SMAC_CTEST_REQUIRE_LIBAV_CODEC)
+  set_tests_properties(audio PROPERTIES TIMEOUT 180 ENVIRONMENT "SMAC_REQUIRE_LIBAV=1")
+else()
+  set_tests_properties(audio PROPERTIES TIMEOUT 180)
+endif()

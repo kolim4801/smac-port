@@ -388,10 +388,11 @@ if(SMAC_USE_LIBAV_FORMAT)
 endif()
 target_link_libraries(smac_rules PUBLIC smac_fmt smac_vfs m)
 target_link_libraries(smac_sim PUBLIC smac_rules smac_fmt smac_vfs smac_input smac_core m)
-target_link_libraries(smac_ui PUBLIC smac_sim smac_render m)
+target_link_libraries(smac_ui PUBLIC smac_sim smac_render smac_audio m)
 target_link_libraries(smac_input PRIVATE PkgConfig::SDL2 smac_core m)
 target_link_libraries(smac_vfs PUBLIC smac_core)
-target_link_libraries(smac_audio PUBLIC m)
+target_sources(smac_audio PRIVATE src/audio/amb_sched.c)
+target_link_libraries(smac_audio PUBLIC smac_fmt smac_vfs smac_core m)
 
 add_executable(smacport src/main.c)
 target_link_libraries(smacport PRIVATE

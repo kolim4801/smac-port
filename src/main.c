@@ -30,6 +30,7 @@ struct app {
   struct smac_input *input;
   uint32_t input_events;
   smac_session session;
+  SDL_AudioDeviceID audio_dev;
   int has_session;
   int dirty;
 };
@@ -65,8 +66,11 @@ static void on_tick(void *user, uint32_t index)
              ev.player);
     if (a->has_session) {
       if (smac_ui_handle_event(&a->session.ui, &a->session.world,
-                               smac_input_seats(a->input), &ev) > 0)
+                               smac_input_seats(a->input), &ev) > 0) {
         a->dirty = 1;
+        if (ev.cmd == SMAC_CMD_MENU || ev.cmd == SMAC_CMD_SELECT)
+          (void)smac_session_play_cue(&a->session, SMAC_AUDIO_CUE_MENU_CLICK);
+      }
       if (a->session.ui.quit_requested) {
         SDL_Event q;
 
@@ -74,6 +78,14 @@ static void on_tick(void *user, uint32_t index)
         q.type = SDL_QUIT;
         SDL_PushEvent(&q);
       }
+    }
+  }
+  if (a->has_session && a->audio_dev != 0) {
+    if (SDL_GetQueuedAudioSize(a->audio_dev) < (uint32_t)SMAC_AUDIO_SAMPLE_RATE) {
+      int16_t pcm[512 * 2];
+      size_t mixed = smac_session_mix_audio(&a->session, pcm, 512u);
+      if (mixed > 0u)
+        (void)SDL_QueueAudio(a->audio_dev, pcm, (uint32_t)(mixed * 2u * sizeof(int16_t)));
     }
   }
 }
@@ -591,6 +603,17 @@ int main(int argc, char **argv)
     }
     a.has_session = 1;
     a.dirty = smac_session_render(&a.session) != 0;
+    if (!headless && SDL_InitSubSystem(SDL_INIT_AUDIO) == 0) {
+      SDL_AudioSpec want;
+      SDL_zero(want);
+      want.freq = (int)SMAC_AUDIO_SAMPLE_RATE;
+      want.format = AUDIO_S16SYS;
+      want.channels = (Uint8)SMAC_AUDIO_CHANNELS;
+      want.samples = 1024;
+      a.audio_dev = SDL_OpenAudioDevice(NULL, 0, &want, NULL, 0);
+      if (a.audio_dev != 0)
+        SDL_PauseAudioDevice(a.audio_dev, 0);
+    }
   }
 
   memset(&cfg, 0, sizeof(cfg));
@@ -618,6 +641,10 @@ int main(int argc, char **argv)
   smac_log(SMAC_LOG_INFO, "input", "%u commands routed",
            (unsigned)a.input_events);
 cleanup:
+  if (a.audio_dev != 0) {
+    SDL_CloseAudioDevice(a.audio_dev);
+    a.audio_dev = 0;
+  }
   if (a.has_session)
     smac_session_close(&a.session);
   smac_input_destroy(a.input);
