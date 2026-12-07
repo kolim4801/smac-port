@@ -725,6 +725,10 @@ int smac_world_init_from_sav(smac_world *w, const smac_rules *r, const smac_sav 
         if (v->unit_id < 0 || (size_t)v->unit_id >= sav->prototype_count) goto fail;
         if (smac_sim_add_unit(&tmp, v->faction_id, (uint16_t)v->unit_id,
                               vx, vy, home, NULL)) goto fail;
+        smac_sim_unit *unit = &tmp.units[tmp.unit_count - 1];
+        unit->morale = v->raw[36] <= 6u ? v->raw[36] : 6u;
+        if (v->order == 1u) unit->order = SMAC_ORDER_SENTRY;
+        else if (v->order == 2u) unit->order = SMAC_ORDER_HOLD;
     }
     for (size_t i = 0; i < tmp.tile_count; ++i) {
         tmp.tiles[i].visibility_mask = smac_tile_visibility_mask(&sav->map.tiles[i]);

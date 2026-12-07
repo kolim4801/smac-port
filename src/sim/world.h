@@ -759,6 +759,23 @@ int smac_world_load_native(const uint8_t *buf, size_t len,
 
 /* out_map must be zero-initialized or own an initialized map. */
 int smac_world_export_map(const smac_world *w, uint32_t flags, uint32_t seed, smac_map *out_map);
+enum {
+    SMAC_SAV_LOSS_NONE = 0,
+    SMAC_SAV_LOSS_VARIANT = 1u << 0,
+    SMAC_SAV_LOSS_MAP_DIMENSIONS = 1u << 1,
+    SMAC_SAV_LOSS_FACTIONS = 1u << 2,
+    SMAC_SAV_LOSS_CUSTOM_FACTIONS = 1u << 3,
+    SMAC_SAV_LOSS_BASE_RECORDS = 1u << 4,
+    SMAC_SAV_LOSS_PROJECT_OR_ORBITAL = 1u << 5,
+    SMAC_SAV_LOSS_UNIT_STATE = 1u << 6,
+    SMAC_SAV_LOSS_DIPLO_OR_COUNCIL = 1u << 7,
+    SMAC_SAV_LOSS_VICTORY_OR_EVENTS = 1u << 8,
+    SMAC_SAV_LOSS_SCENARIO = 1u << 9,
+    SMAC_SAV_LOSS_PROTOTYPE = 1u << 10
+};
+/* out_sav must be zero-initialized or own valid state; unchanged on error. */
+int smac_world_export_sav(const smac_world *w, const smac_sav *template_sav,
+                          smac_sav *out_sav, uint32_t *out_loss_flags);
 int smac_editor_set_elevation(smac_world *w, int32_t x, int32_t y, uint8_t radius, uint8_t altitude_level);
 int smac_editor_set_rockiness(smac_world *w, int32_t x, int32_t y, uint8_t radius, uint8_t rockiness);
 int smac_editor_set_rainfall(smac_world *w, int32_t x, int32_t y, uint8_t radius, uint8_t rainfall_raw);

@@ -360,7 +360,7 @@ target_sources(smac_fmt PRIVATE src/fmt/pcx.c src/fmt/txt.c src/fmt/map.c src/fm
   src/fmt/scenario_txt.c)
 target_sources(smac_sim PRIVATE src/sim/world.c src/sim/economy.c src/sim/init.c
   src/sim/actions.c src/sim/persist.c src/sim/socio.c src/sim/terraform.c src/sim/workshop.c src/sim/combat.c
-  src/sim/diplomacy.c
+  src/sim/diplomacy.c src/sim/legacy_sav.c
   src/sim/probe.c
   src/sim/ai.c src/sim/ai_units.c src/sim/victory.c src/sim/worldgen.c src/sim/editor.c)
 target_sources(smac_ui PRIVATE src/ui/layout.c src/ui/ui_screens.c

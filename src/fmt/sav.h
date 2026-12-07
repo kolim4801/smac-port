@@ -26,6 +26,8 @@ enum {
     SMAC_SAV_PROTOTYPE_COUNT = 512,
     SMAC_SAV_PROTOTYPE_BYTES = 52,
     SMAC_SAV_PROTOTYPE_BLOCK_BYTES = 30720,
+    SMAC_SAV_PROTOTYPE_TAIL_BYTES = SMAC_SAV_PROTOTYPE_BLOCK_BYTES -
+        SMAC_SAV_PROTOTYPE_COUNT * SMAC_SAV_PROTOTYPE_BYTES,
     SMAC_SAV_VEH_BYTES = 52,
     SMAC_SAV_BASE_BYTES_SMAC = 304,
     SMAC_SAV_BASE_BYTES_SMAX = 308,
@@ -147,6 +149,12 @@ typedef struct smac_sav {
     uint32_t scenario_end_year;
     smac_sav_faction_meta factions[SMAC_SAV_MAX_FACTIONS];
     smac_map map;
+    uint8_t *pre_map;
+    size_t pre_map_len;
+    uint8_t *post_map_fixed;
+    uint8_t *replay_data;
+    uint8_t *proto_tail;
+    uint8_t *tail_raw;
     uint32_t replay_bytes;
     smac_sav_continent continents[SMAC_SAV_CONTINENT_COUNT];
     smac_sav_prototype *prototypes;
@@ -172,6 +180,15 @@ typedef struct smac_sav {
  * On error, leave *out untouched.
  */
 int smac_sav_decode(const uint8_t *data, size_t len, smac_sav_variant variant, smac_sav *out);
+
+/* Deep copy; out must be zero-initialized or own valid state. Atomic on error. */
+int smac_sav_clone(const smac_sav *src, smac_sav *out);
+
+/*
+ * Encode strictly validated plaintext v86 state. Reject obfuscated, malformed,
+ * or inconsistent state without changing either output. Caller frees *out_buf.
+ */
+int smac_sav_encode(const smac_sav *sav, uint8_t **out_buf, size_t *out_len);
 
 /*
  * Perform a zero-allocation, read-only peek at the plaintext v86 header and
