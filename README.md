@@ -4,15 +4,23 @@ A clean-room native engine for **Sid Meier's Alpha Centauri** and its **Alien
 Crossfire** expansion, targeting **Linux x86_64 and ARM64**. C11 and SDL2, with
 CMake/Ninja. Minimum hardware: **Khadas VIM1S**, using GLES2 or software rendering.
 
-**Status (2026-11-27).** L0 host foundations and initial VIM1S KMSDRM/replay
-bring-up are in place (`edb99e7`..`d42581f`), while `L0-06`–`L0-08`, `L0-12`, and
-`L0-13` remain partial (physical input/device gates and L2+ real-sim budgets
-still open). All 12 host CTest tests and `check-clean` pass. OWN-1 installed-tree
-intake is staged ([1,771-file GOG Planetary Pack v1.1 manifest](manifests/gog-1.1-pracx-ddraw-en-installed.sha256),
-`8e1a4c8`); pristine-vs-PRACX patch separation, offline installer/manual intake,
-and census remain partial/open under `L1-01`/`L1-02` and `OPEN-002`. L1 format
-reverse engineering is active (`e8851ce`, `a981912`, `5fbc452`). Six modules
-remain skeletons: `vfs`, `fmt`, `rules`, `sim`, `ui`, and `audio`.
+**Status (2026-12-07).** All 10 C11 modules (`core`, `platform`, `render`,
+`input`, `vfs`, `fmt`, `rules`, `sim`, `ui`, `audio`) are implemented. Verification
+covers 52 host x86_64 CTest targets in each of Release and ASan, an ARM64
+cross-build with `qemu-aarch64` (43/43 non-display/non-perf tests plus `--replay 60` (`bd2acc471cbbc983`)),
+and MSI Claw `1920x1200@120Hz` Wayland/GLES2 handheld testing.
+
+**Scope qualification:** local hotseat for up to 6 humans mixed with AI, plus
+lossless plaintext legacy v86 `.sav`/`.SC` interchange. **No online/network
+multiplayer server, no split-screen, no remote/PBEM modes, no 7th human.**
+Any parity claim must carry this multiplayer scope qualification; unqualified
+“full parity” is not claimed.
+
+**Hardware acceptance:** `L4-14` and `L5-07` physical VIM1S workload and sustained
+thermal/memory telemetry remain **Pending physical VIM1S power-on** (`vim1s`
+`[OFFLINE]`). Earlier `L0-6` VIM1S KMSDRM/replay bring-up, ARM64 `qemu-aarch64`
+verification and MSI Claw Wayland/GLES2 checks are complete; they do not close
+the pending physical-board gates. See [VIM1S evidence](docs/VIM1S.md).
 
 ## Build and test
 
@@ -51,12 +59,13 @@ seventh-human capability are explicitly outside this owner-defined scope.
 ## Game data and development
 
 You need your own lawful copy of the game and expansion. No original code, assets,
-rules tables, fonts, audio or movies are distributed here. Planned intake verifies
-SHA-256 manifests and reads a private user-data copy without modifying the source
-installation. Original rules/faction text is interpreted at runtime.
+game strings, rules tables, fonts, audio or movies are distributed here. Intake
+verifies SHA-256 manifests and reads a private user-data copy without modifying the
+source installation. Original rules/faction text is interpreted at runtime.
 
-L0 host tests use synthetic assets. First-hand format RE uses the verified owner
-copy. Physical VIM1S and device tests use OWN-2/OWN-3. New implementation and
+Public host tests use synthetic assets; owner-corpus checks are opt-in and private.
+First-hand format RE uses the verified owner copy. Physical VIM1S and device tests
+use OWN-2/OWN-3. New implementation and
 helpers must be C11; no Python or C++ core. Use `build/` or `/srv/storage/tmp` and
 `TMPDIR=/srv/storage/tmp`, never `/tmp`. One agent writes this repository at a time.
 

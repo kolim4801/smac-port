@@ -1,10 +1,25 @@
-# Architecture proposal
+# Architecture
 
-Status as of 2026-11-27. `core`, `platform`, `render`, and `input` have L0
-foundations implemented (`edb99e7`..`d42581f`). `vfs`, `fmt`, `rules`, `sim`,
-`ui`, and `audio` remain L1+ stubs. Scope, evidence, budgets and OPEN/OWN
-definitions are authoritative in
+Status as of 2026-12-07. All 10 C11 modules (`core`, `platform`, `render`,
+`input`, `vfs`, `fmt`, `rules`, `sim`, `ui`, `audio`) are implemented. Verified
+coverage includes 52 host x86_64 CTest targets in each of Release and ASan,
+ARM64 cross-build + `qemu-aarch64` (43/43 non-display/non-perf tests and `--replay 60` (`bd2acc471cbbc983`)),
+and MSI Claw `1920x1200@120Hz` Wayland/GLES2 handheld testing.
+Scope, evidence, budgets and OPEN/OWN definitions are authoritative in
 [MASTER-PLAN](docs/plan/MASTER-PLAN.md). Decisions are in [DECISIONS](DECISIONS.md).
+
+**Scope qualification:** local hotseat for up to 6 humans mixed with AI, plus
+lossless plaintext legacy v86 `.sav`/`.SC` interchange. **No online/network
+multiplayer server, no split-screen, no remote/PBEM modes, no 7th human.**
+Parity claims always include this qualification; unqualified “full parity” is
+not claimed. Owner data is required; no proprietary game payload or game strings
+are included in the repository or release packages.
+
+**Hardware acceptance:** `L4-14` and `L5-07` physical VIM1S workload and sustained
+thermal/memory telemetry remain **Pending physical VIM1S power-on** (`vim1s`
+`[OFFLINE]`). Earlier `L0-6` VIM1S KMSDRM/replay bring-up, ARM64 `qemu-aarch64`
+and MSI Claw Wayland/GLES2 verification are complete, as documented in
+[VIM1S evidence](docs/VIM1S.md); they do not close the pending board gates.
 
 ## Module map
 
@@ -96,29 +111,32 @@ That requires owner-build differential probes from the master inventory.
 
 Use one draw-list contract for tiles, images, glyphs, clipping and ordered layers.
 On ARM request SDL2 `opengles2`, inspect the actual renderer, and explicitly fall
-back to `software` if initialization fails. SDL documents both backends; the
-availability of either on the target image still needs testing.
+back to `software` if initialization fails. Software/GLES2 pixel parity is tested;
+earlier VIM1S KMSDRM/GLES2 bring-up and current MSI Claw Wayland/GLES2 checks are
+recorded in [VIM1S evidence](docs/VIM1S.md).
 [SDL2 renderer documentation](https://wiki.libsdl.org/SDL2/SDL_HINT_RENDER_DRIVER).
 
 Logical UI coordinates support scalable hit targets while preserving original
 information. Palette expansion, transparent indices, unit-part ordering and glyph
-metrics follow format notes. CVR rendering may use CPU-generated cached views;
-that representation is provisional until OPEN-007 resolves composition and memory
-cost. Software output must preserve features, not replace units with placeholders.
+metrics follow format notes. CVR voxel rendering uses bounded CPU-generated cached
+views, precomputed transforms and presentation-only animation. Software output
+preserves the same features and is checked against GLES2 output.
 Cache eviction and resolution changes affect presentation only.
 
 Movies and speech consume queued presentation events. Skipping a movie or disabling
 an animation must not change the completed simulation outcome. Audio callbacks
 consume prepared buffers without blocking, allocating or mutating simulation.
 Dynamic music is a format/scheduler task, not permission to ship substitute tracks.
-WVE is publicly identified as EA TQI/ADPCM; owner probing and decoder selection
-remain open. [Format survey](docs/formats/research-notes.md#3-community-format-knowledge-inventory).
+WVE playback uses the approved runtime codec path for EA TQI/ADPCM; FLC decoding
+is native C11. Movie cadence, audio sync and active-player pause/skip controls are
+implemented and tested. [Format survey](docs/formats/research-notes.md#3-community-format-knowledge-inventory).
 
-SDL2 is the approved runtime dependency. Font, codec and extraction libraries are
-**candidates only**: record licence, installed/linked size, ARM availability and
-distribution effects before adoption. Optional runtime codec libraries must not be
-bundled or statically LGPL-linked, per LEGAL §6. Full media playback remains a
-release requirement, even if a development configuration can report it unavailable.
+SDL2 is the required runtime dependency. D-015/D-016 approve dynamically loaded
+system codec/font libraries, with size/licence evidence in [DECISIONS](DECISIONS.md).
+New dependencies still require that justification before adoption. Optional runtime
+codec/font libraries and owner fonts are not bundled; no static LGPL linkage is
+permitted, per LEGAL §6. Full media playback remains a release requirement, even
+if a development configuration can report it unavailable.
 
 ## Input authority and hotseat
 
@@ -135,11 +153,13 @@ cannot seize authority mid-turn merely by moving another device. Save/restore an
 disconnect recovery use the same ownership state machine. Deferred human diplomacy
 is processed on the recipient's turn, not with an inactive controller.
 
-SDL2 keyboard events do not distinguish physical keyboards; enforceable multi-seat
-keyboard/mouse routing therefore needs an investigated Linux backend or explicit
-shared-seat limitation. [SDL2 keyboard-event API](https://wiki.libsdl.org/SDL2/SDL_KeyboardEvent).
-OPEN-014 is a correctness gate. OS lifecycle events remain separate. No network
-authentication, split-screen rendering or remote player service is introduced.
+SDL2 keyboard events do not distinguish physical keyboards. D-017 therefore uses
+one shared mouse/keyboard seat, one touch seat and per-instance controller seats;
+multi-human hotseat locks out automatic mid-turn adoption. [SDL2 keyboard-event API](https://wiki.libsdl.org/SDL2/SDL_KeyboardEvent).
+Inactive/stale input and disconnect/reconnect flows are tested; physical-device
+acceptance remains subject to the hardware gates. OS lifecycle events remain
+separate. No network authentication, split-screen rendering or remote player
+service is introduced.
 
 ## Save and interchange strategy
 
@@ -156,10 +176,12 @@ Two layers are required; they must not be conflated:
    executable. Original-format editor output remains in scope. Native-only saves
    are not sufficient evidence for P-41 completion.
 
-Do not promise a particular original field layout or compression scheme before
-OWN-1/OPEN-005/006/017. Map native concepts to observed legacy state explicitly;
-retain unknown fields only when provenance and invariants make doing so safe. A
-lossy export must fail with a precise reason, never drop factions, queued diplomacy
+Verified legacy interchange covers lossless plaintext v86 `.sav`/`.SC` containers,
+including bit-exact round trips and exports opened in both original executables
+(`L4-08`). This does not promise obfuscated or other legacy variants. Map native
+concepts to observed legacy state explicitly; retain unknown fields only when
+provenance and invariants make doing so safe. A lossy export must fail with a
+precise reason, never drop factions, queued diplomacy
 or rule state silently. Port-specific physical-device bindings live in native/local
 metadata, not invented bytes in original saves. Native import must handle original
 games with more humans than the authorized six via a clear unsupported-mode error,
@@ -179,4 +201,6 @@ duplicating full game resources for each human. Record aggregate peak allocation
 RSS and GPU memory, plus cold-load/round/frame latency. Exact limits and workload
 definitions are in [MASTER-PLAN §7](docs/plan/MASTER-PLAN.md#7-vim1s-budgets--acceptance-criteria).
 The software path, real ARM hardware and six-player isolation are gates, not optional
-post-release work. No measured result exists at this planning baseline.
+post-release work. Recorded host, ARM64/QEMU and MSI Claw results are summarized
+above and in [VIM1S evidence](docs/VIM1S.md). Physical VIM1S workload and sustained
+telemetry acceptance remain pending under `L4-14`/`L5-07`.

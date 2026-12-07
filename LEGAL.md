@@ -4,8 +4,9 @@
    It is not affiliated with, endorsed by or sponsored by Firaxis Games, 2K, Electronic
    Arts or GOG. "Sid Meier's Alpha Centauri", "Alien Crossfire" and related marks belong
    to their owners and are used only to describe compatibility.
-2. **No game content.** This repository contains no game code, data, art, audio, video,
-   text or trademarks. You need your own legally purchased copy (owner uses the GOG
+2. **No game content.** This repository and release packages contain no proprietary
+   game code, data, art, audio, video or game strings. Compatibility names are used
+   only as described in §1. You need your own legally purchased copy (owner uses the GOG
    edition of Sid Meier's Alpha Centauri including Alien Crossfire). Game data is
    verified by hash and extracted to a user data dir; the original install is never
    modified; nothing is redistributed.
@@ -17,9 +18,13 @@
    graphics patches, scenario communities) is read and digested; their code/data are
    never copied in; licences of quoted facts are noted in
    docs/formats/research-notes.md.
-5. **Fixtures.** Test fixtures in tests/ are derived structured dumps of the owner's
-   own files used only for format verification in tests; they are not redistributed in
-   releases (kept out of dist artefacts).
+5. **Fixtures.** Public test fixtures in tests/ are author-created synthetic data.
+   Owner-derived fixtures, saves, game text and reference captures remain private,
+   outside git and release packages; opt-in owner-corpus tests read private data.
 6. **Licences.** Our code: GPL-3.0-or-later. Our docs: CC BY 4.0. Optional runtime
    dependencies (e.g. video codec libraries via dlopen) are never bundled; nothing LGPL
    is linked statically into release binaries.
+7. **Compatibility scope.** Local hotseat supports up to 6 humans mixed with AI,
+   plus lossless plaintext legacy v86 `.sav`/`.SC` interchange. No online/network
+   multiplayer server, split-screen, remote/PBEM modes or 7th human are included.
+   Parity claims must carry this qualification; unqualified “full parity” is not claimed.

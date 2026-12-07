@@ -1,8 +1,17 @@
 # Roadmap — bounded implementation slices
 
-Status as of 2026-11-27. `ROADMAP.md` is the canonical tracked slice tracker.
+Status as of 2026-12-07. `ROADMAP.md` is the canonical tracked slice tracker.
 [MASTER-PLAN §8](docs/plan/MASTER-PLAN.md#8-roadmap-l0l5) owns milestone gates,
-§1 owns feature scope, and §7 owns budgets. `check-clean` and the L0 CTests are active.
+§1 owns feature scope, and §7 owns budgets. Verification covers 52 host x86_64
+CTest targets in each of Release and ASan, ARM64 cross-build + `qemu-aarch64`,
+MSI Claw `1920x1200@120Hz` Wayland/GLES2, and `check-clean`.
+
+**Scope qualification:** local hotseat for up to 6 humans mixed with AI, plus
+lossless plaintext legacy v86 `.sav`/`.SC` interchange. No online/network multiplayer
+server, no split-screen, no remote/PBEM modes, no 7th human; never claim unqualified
+“full parity”. `L4-14`/`L5-07` remain **Pending physical VIM1S power-on** (`vim1s`
+`[OFFLINE]`); earlier `L0-6` board bring-up, ARM64/QEMU and MSI Claw verification
+are complete ([VIM1S evidence](docs/VIM1S.md)).
 
 ## Dispatch contract
 
@@ -175,7 +184,7 @@ dependency must have its D-* justification before integration.
 | L5-05 | One parser/persistence malformed-input class | Done. `tests/test_malformed.c` covers all 12 parsers and native persistence with bounded synthetic null/truncation, syntax/version, size/count, offset and payload corruption cases; verifies populated text/dialog/audio/map outputs, decoded samples, and native world hash/serialized bytes remain intact on errors. |
 | L5-06 | One clean user-data import/update/packaging path | Done. `tools/package-release.sh` packages source and x86_64/optional ARM64 releases, verifies licence/docs presence and absence of game payload extensions in every archive, checks SHA-256 sums, and runs extracted offline replay/missing-data smoke tests plus optional owner-data boot with unchanged file hashes. |
 | L5-07 | One final VIM1S workload / sustained run | Pending physical VIM1S power-on (aio-remote status: vim1s [OFFLINE]; sustained thermal and memory drift checks blocked until physical board is powered on; ARM64 cross-build, QEMU verification, and MSI Claw handheld benchmarks recorded under L4-14 / docs/VIM1S.md). |
-| L5-08 | Final scope/OPEN/docs audit, split by document if needed | All acceptance blockers resolved; local-only exclusions visible |
+| L5-08 | Final scope/OPEN/docs audit, split by document if needed | Done (2026-12-07). Audited `README.md`, `ARCHITECTURE.md`, `ROADMAP.md`, and `LEGAL.md`; updated all 10 implemented C11 modules, owner-data/zero-payload policy, and explicit multiplayer qualification: local hotseat up to 6 humans mixed with AI + lossless plaintext legacy v86 `.sav`/`.SC` interchange; no online/network multiplayer server, split-screen, remote/PBEM modes or 7th human; no unqualified full-parity claim. Final full verification gate passed on current HEAD + working tree: `check-clean: clean`; host x86_64 Release CTest `50/50` non-perf + `2/2` perf (`52/52` total), including `SMAC_OWNER_DIR` `perf_l2`; host x86_64 ASan `-j2` CTest `52/52`; ARM64 cross-build `readelf -d` `NEEDED` `[libm.so.6, libSDL2-2.0.so.0, libc.so.6]`; ARM64 `qemu-aarch64` CTest `43/43` non-display/non-perf tests (`catalogue_audit`, `long_game`, `hotseat_flows`, `malformed` all green) plus `--replay 60` (`digest=bd2acc471cbbc983 ok`). The `test_malformed.c` non-libav WVE fix is verified across all targets. MSI Claw `1920x1200@120Hz` Wayland/GLES2 handheld evidence remains recorded. `L4-14`/`L5-07` remain Pending physical VIM1S power-on (`vim1s` `[OFFLINE]`); final physical workload/sustained telemetry acceptance remains open per `docs/VIM1S.md`. |
 
 **L5 gate:** every in-scope inventory child verified, base and expansion playable
 through all endings, all original authoring/data workflows supported, every screen

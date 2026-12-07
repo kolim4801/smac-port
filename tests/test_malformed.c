@@ -442,8 +442,11 @@ static void chunk_cases(corpus *c)
     memcpy(w + 28, "pIQT", 4); put32(w + 32, 12);
     put16(w + 36, 2); put16(w + 38, 2);
     memcpy(w + 40, "SCEl", 4); put32(w + 44, 8);
-    /* No video frames: independently malformed even with valid dimensions. */
-    reject(c, WVE, "WVE missing video body", w, sizeof w);
+    uint8_t w_no_vid[36] = {'S', 'C', 'H', 'l', 16, 0, 0, 0, 'P', 'T', 0, 0, 0xff};
+    memcpy(w_no_vid + 16, "SCCl", 4); put32(w_no_vid + 20, 12);
+    memcpy(w_no_vid + 28, "SCEl", 4); put32(w_no_vid + 32, 8);
+    /* No pIQT chunks: malformed with or without libavformat headers. */
+    reject(c, WVE, "WVE missing video body", w_no_vid, sizeof w_no_vid);
     reject(c, WVE, "WVE truncated header", w, 7);
     reject(c, WVE, "WVE truncated chunk body", w, sizeof w - 1);
     w[0] = 0; reject(c, WVE, "WVE magic/tag", w, sizeof w); w[0] = 'S';
