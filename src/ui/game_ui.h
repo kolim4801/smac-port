@@ -29,7 +29,9 @@ typedef enum smac_ui_screen {
     SMAC_UI_SCREEN_FILES,
     SMAC_UI_SCREEN_RECONNECT,
     SMAC_UI_SCREEN_HOTSEAT,
-    SMAC_UI_SCREEN_EDITOR
+    SMAC_UI_SCREEN_EDITOR,
+    SMAC_UI_SCREEN_TITLE,
+    SMAC_UI_SCREEN_SETUP
 } smac_ui_screen;
 
 enum {
@@ -146,6 +148,12 @@ typedef struct smac_ui_state {
     uint32_t text_target_id;
     char text_buf[64];
     uint8_t menu_cursor;         /* 0..SMAC_UI_MENU_COUNT-1 */
+    uint8_t title_cursor;
+    uint8_t setup_focus_zone;    /* 0 = factions, 1 = size, 2 = difficulty, 3 = buttons */
+    uint8_t setup_faction_idx;   /* 0..6, corresponding to faction slots 1..7 */
+    uint8_t setup_world_size;
+    uint8_t setup_difficulty;
+    uint8_t setup_btn_idx;       /* 0 = Launch, 1 = Back */
     uint8_t menu_confirm_retire;
     uint8_t orders_confirm_disband;
     uint8_t confirm_end_turn;

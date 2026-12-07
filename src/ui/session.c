@@ -18,8 +18,12 @@ static const uint64_t UI_FONT_HASH = 0x6c0b013a45b13ad2ULL;
 static const uint64_t CONSOLE2_X_PCX_HASH = 0xcef5f40d2628f581ULL;
 static const uint64_t CONSOLE_X_PCX_HASH = 0x16ee42258f704c17ULL;
 static const uint64_t INTERFACE_PCX_HASH = 0xb42e5a9cac4d026dULL;
+static const uint64_t NEWICONS_PCX_HASH = 0x0372e021e687ad90ULL;
 static const uint64_t CONSOLE_EXTRAS_HASH = 0x344265f7e84bd0b8ULL;
 static const uint64_t MENU_PCX_HASH = 0xb3335489bfe4daa7ULL;
+static const uint64_t OPENINGA_PCX_HASH = 0x6c9e46b79caf8ccfULL;
+static const uint64_t XOPENINGA_PCX_HASH = 0x18189589d5496749ULL;
+static const uint64_t PICKFAC_PCX_HASH = 0xa3687e5467e7c15bULL;
 static const uint64_t DESWIN_PCX_HASH = 0x0b49956d9bea5c6eULL;
 static const uint64_t SOCWIN_PCX_HASH = 0xbcf64ffdf3c66c7fULL;
 static const uint64_t FRAME_PCX_HASH = 0xc25c8ea0f25c59bbULL;
@@ -265,6 +269,11 @@ static void load_assets(smac_session *s)
         smac_iso_assets_load_interface_pcx(&s->assets, buf, len);
         free(buf);
     }
+    path = find_by_hash(s->vfs, NEWICONS_PCX_HASH);
+    if (path && smac_vfs_read_file(s->vfs, path, 4u * small_limit, &buf, &len) == 0) {
+        smac_iso_assets_load_newicons_pcx(&s->assets, buf, len);
+        free(buf);
+    }
     path = find_by_hash(s->vfs, CONSOLE_EXTRAS_HASH);
     if (path && smac_vfs_read_file(s->vfs, path, 4u * small_limit, &buf, &len) == 0) {
         smac_iso_assets_load_console_extras_pcx(&s->assets, buf, len);
@@ -273,6 +282,17 @@ static void load_assets(smac_session *s)
     path = find_by_hash(s->vfs, MENU_PCX_HASH);
     if (path && smac_vfs_read_file(s->vfs, path, 2u * small_limit, &buf, &len) == 0) {
         smac_iso_assets_load_menu_pcx(&s->assets, buf, len);
+        free(buf);
+    }
+    path = find_by_hash(s->vfs, s->world.ruleset_is_expansion
+                        ? XOPENINGA_PCX_HASH : OPENINGA_PCX_HASH);
+    if (path && smac_vfs_read_file(s->vfs, path, 4u * small_limit, &buf, &len) == 0) {
+        smac_iso_assets_load_sprite_pcx(&s->assets.title_bg, buf, len, 0, 0, 0, 0, 0, 0);
+        free(buf);
+    }
+    path = find_by_hash(s->vfs, PICKFAC_PCX_HASH);
+    if (path && smac_vfs_read_file(s->vfs, path, 4u * small_limit, &buf, &len) == 0) {
+        smac_iso_assets_load_sprite_pcx(&s->assets.pickfac_bg, buf, len, 520, 5, 250, 74, 0, 1);
         free(buf);
     }
     path = find_by_hash(s->vfs, FRAME_PCX_HASH);
@@ -347,6 +367,57 @@ static void load_assets(smac_session *s)
     }
 }
 
+static int apply_start_screen(smac_session *s, const smac_session_cfg *cfg)
+{
+    if (!cfg->has_start_screen) return 0;
+    smac_ui_screen previous = s->ui.screen;
+    switch ((smac_ui_screen)cfg->start_screen) {
+    case SMAC_UI_SCREEN_BASE: {
+        uint32_t base_id = 0;
+        for (size_t i = 0; i < s->world.base_count; ++i) {
+            const smac_sim_base *base = &s->world.bases[i];
+            if (!base->alive || base->faction_id != s->world.active_faction) continue;
+            base_id = base->id;
+            break;
+        }
+        /* Only an explicit generated-world preview may consume a Colony Pod. */
+        if (!base_id && cfg->use_worldgen) {
+            for (size_t i = 0; i < s->world.unit_count; ++i) {
+                const smac_sim_unit *unit = &s->world.units[i];
+                if (!unit->alive || unit->faction_id != s->world.active_faction ||
+                    unit->proto_id >= s->world.proto_count ||
+                    s->world.protos[unit->proto_id].plan != 8) continue;
+                if (smac_world_found_base(&s->world, unit->id, NULL, &base_id) != 0)
+                    return -1;
+                s->ui.selected_unit_id = 0;
+                break;
+            }
+        }
+        if (base_id) smac_ui_open_base_screen(&s->ui, base_id);
+        break;
+    }
+    case SMAC_UI_SCREEN_SOCIO: smac_ui_open_socio(&s->ui, &s->world); break;
+    case SMAC_UI_SCREEN_WORKSHOP: smac_ui_open_workshop(&s->ui, &s->world); break;
+    case SMAC_UI_SCREEN_DIPLO: smac_ui_open_diplo(&s->ui, &s->world); break;
+    case SMAC_UI_SCREEN_COUNCIL: smac_ui_open_council(&s->ui, &s->world); break;
+    case SMAC_UI_SCREEN_DATALINKS: smac_ui_open_datalinks(&s->ui, &s->world, 0, 0); break;
+    case SMAC_UI_SCREEN_REPORTS: smac_ui_open_reports(&s->ui, &s->world, 0); break;
+    case SMAC_UI_SCREEN_MAP:
+    case SMAC_UI_SCREEN_TITLE:
+    case SMAC_UI_SCREEN_SETUP:
+    case SMAC_UI_SCREEN_ENDING:
+        s->ui.screen = (smac_ui_screen)cfg->start_screen;
+        break;
+    default: return -1;
+    }
+    /* Keep private game screens behind the initial hotseat curtain. */
+    if (previous == SMAC_UI_SCREEN_HANDOVER || previous == SMAC_UI_SCREEN_RECONNECT) {
+        s->ui.reconnect_return_screen = (uint8_t)s->ui.screen;
+        s->ui.screen = previous;
+    }
+    return 0;
+}
+
 int smac_session_open(smac_session *s, const smac_session_cfg *cfg, smac_seats *seats_opt)
 {
     if (!s || !cfg || !cfg->data_dir || !*cfg->data_dir || !cfg->vw || !cfg->vh)
@@ -395,6 +466,10 @@ int smac_session_open(smac_session *s, const smac_session_cfg *cfg, smac_seats *
         tmp.ui.show_minimap = 1;
     }
     if (smac_ui_advance_ai_and_handover(&tmp.ui, &tmp.world, seats_opt) != 0) goto fail;
+    tmp.ui.setup_world_size = cfg->use_worldgen ? cfg->gen_opts.world_size_idx : 2;
+    tmp.ui.setup_difficulty = cfg->use_worldgen ? cfg->gen_opts.difficulty
+        : tmp.world.factions[tmp.world.active_faction].difficulty;
+    if (apply_start_screen(&tmp, cfg) != 0) goto fail;
     if (tmp.world.scenario.active && tmp.ui.screen == SMAC_UI_SCREEN_MAP) {
         const smac_dialog_entry *intro = smac_dialog_script_find_scenario_msg(
             &tmp.scenario_script, SMAC_SCEN_MSG_INTRO);

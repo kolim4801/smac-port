@@ -333,32 +333,123 @@ int smac_ui_handle_workshop_event(smac_ui_state *ui, smac_world *w,
     }
 }
 
+static void draw_workshop_radar(const smac_ui_state *ui, const smac_world *w,
+                                const smac_ui_layout *lay, smac_iso_assets *assets,
+                                uint32_t *fb, unsigned vw, unsigned vh, const char *name)
+{
+    smac_ui_rect left = lay->ws_comp_next[0], right = lay->ws_comp_prev[3];
+    smac_ui_rect radar = {left.x + left.w + 12, lay->ws_panel.y + 34,
+                         right.x - left.x - left.w - 24,
+                         lay->ws_proto_rows[0].y - lay->ws_panel.y - 42};
+    if (radar.w <= 0 || radar.h <= 0) return;
+    smac_ui_draw_panel(fb, vw, vh, radar, 0x050E12FFu, 0x354D3AFFu);
+    if (assets && assets->workshop_bg.rgba)
+        smac_iso_blit_sprite(fb, vw, vh, &assets->workshop_bg,
+                             radar.x + 3, radar.y + 3,
+                             (uint32_t)(radar.w - 6), (uint32_t)(radar.h - 6));
+    smac_ui_draw_label_color(assets, fb, vw, vh,
+        (smac_ui_rect){radar.x + 6, radar.y + 4, radar.w - 12, 18}, name, 1, 0xEACB78FFu);
+    smac_proto_spec spec;
+    build_spec(ui, &spec);
+    char text[96];
+    snprintf(text, sizeof text, "COST: %" PRId32 "   %s", smac_world_proto_cost(w, &spec),
+             smac_world_proto_legal(w, w->active_faction, &spec) ? "PROTOTYPE COMPLETE" : "ILLEGAL DESIGN");
+    smac_ui_draw_label_color(assets, fb, vw, vh,
+        (smac_ui_rect){radar.x + 6, radar.y + 23, radar.w - 12, 16}, text, 1, 0x94DCC2FFu);
+
+    const smac_rules *r = w->rules;
+    const smac_chassis *ch = r && r->chassis && ui->ws_chassis < r->chassis_count
+        ? &r->chassis[ui->ws_chassis] : NULL;
+    const smac_weapon *wp = r && r->weapons && ui->ws_weapon < r->weapon_count
+        ? &r->weapons[ui->ws_weapon] : NULL;
+    const smac_defense *ar = r && r->defenses && ui->ws_armor < r->defense_count
+        ? &r->defenses[ui->ws_armor] : NULL;
+    const uint8_t values[] = {ui->ws_weapon, ui->ws_armor, ui->ws_chassis,
+                              ui->ws_reactor, ui->ws_abil1, ui->ws_abil2};
+    static const char *const keys[] = {"W", "A", "C", "R", "SP1", "SP2"};
+    int32_t pitch = (radar.h - 62) / 7;
+    if (pitch > 16) pitch = 16;
+    if (pitch > 0) {
+        smac_ui_draw_label_color(assets, fb, vw, vh,
+            (smac_ui_rect){radar.x + 8, radar.y + 43, 54, pitch}, "DATA", 0, 0x9ABFD6FFu);
+        for (unsigned i = 0; i < 6; ++i) {
+            if (i >= 4 && !values[i]) snprintf(text, sizeof text, "%s: -", keys[i]);
+            else snprintf(text, sizeof text, "%s: %u", keys[i],
+                          (unsigned)values[i] + (i < 4 ? 1u : 0u));
+            smac_ui_draw_label_color(assets, fb, vw, vh,
+                (smac_ui_rect){radar.x + 8, radar.y + 43 + (int32_t)(i + 1) * pitch, 54, pitch},
+                text, 0, 0x9ABFD6FFu);
+        }
+    }
+    unsigned slot = SMAC_ISO_MODEL_INFANTRY;
+    if (wp && wp->offense == 0 && wp->mode == 8) slot = SMAC_ISO_MODEL_COLONY;
+    else if (wp && wp->offense == 0 && wp->mode == 9) slot = SMAC_ISO_MODEL_FORMER;
+    else if (ch && ch->triad == 2) slot = SMAC_ISO_MODEL_AIR;
+    else if (ch && ch->triad == 1) slot = SMAC_ISO_MODEL_FOIL;
+    else if (ch && ch->speed >= 2) slot = SMAC_ISO_MODEL_ROVER;
+    if (assets && assets->has_model[slot] && radar.h >= 80) {
+        uint16_t sw = (uint16_t)(radar.w > 128 ? 128 : radar.w - 8);
+        uint16_t sh = (uint16_t)(radar.h > 170 ? 104 : radar.h - 66);
+        uint8_t facing = (uint8_t)((ui->anim_tick / 8u) & 7u);
+        uint32_t rgb = smac_iso_faction_color_ex(assets, w->active_faction, SMAC_ISO_COLOR_VEHICLE);
+        const smac_voxel_sprite *voxel = smac_voxel_cache_get(&assets->voxel_cache,
+            slot + 1u, &assets->models[slot], 0, facing, rgb, sw, sh);
+        if (voxel) {
+            smac_iso_sprite sprite = {.rgba = voxel->rgba, .w = voxel->width, .h = voxel->height};
+            smac_iso_blit_sprite(fb, vw, vh, &sprite, radar.x + (radar.w - sw) / 2,
+                                 radar.y + 43 + (radar.h - 66 - sh) / 2, sw, sh);
+        }
+    }
+    snprintf(text, sizeof text, "%" PRId32 "-%" PRId32 "-%" PRId32,
+             wp ? wp->offense : 0, ar ? ar->defense : 0, ch ? ch->speed : 0);
+    smac_ui_draw_label_color(assets, fb, vw, vh,
+        (smac_ui_rect){radar.x + 6, radar.y + radar.h - 22, radar.w - 12, 18},
+        text, 1, 0xAECFDEFFu);
+}
+
 void smac_ui_render_workshop(const smac_ui_state *ui, const smac_world *w,
                              const smac_ui_layout *lay, smac_iso_assets *assets,
                              uint32_t *fb, unsigned vw, unsigned vh)
 {
     static const char *const buttons[] = {"Create", "Obsolete", "Retire", "Upgrade", "Close"};
-    static const char *const components[] = {"Chassis", "Weapon", "Armor", "Reactor",
-                                             "Ability 1", "Ability 2"};
+    static const char *const components[] = {"Chassis", "Weapon", "Shielding", "Reactor",
+                                             "Special Ability 1", "Special Ability 2"};
     const uint8_t values[] = {ui->ws_chassis, ui->ws_weapon, ui->ws_armor, ui->ws_reactor,
                               ui->ws_abil1, ui->ws_abil2};
     uint8_t fac = w->active_faction;
     smac_ui_rect panel = lay->ws_panel;
     if (!workshop_faction_valid(fac) || panel.w <= 0 || panel.h <= 0) return;
 
-    smac_ui_draw_panel(fb, vw, vh, panel, 0x101822FFu, 0x3A5872FFu);
+    int wide = vw >= 760 && vh >= 520;
+    smac_ui_draw_panel(fb, vw, vh, panel, 0x091318FFu, 0x607466FFu);
     char label[128];
     smac_proto_spec spec;
     build_spec(ui, &spec);
-    snprintf(label, sizeof label, "Credits %" PRId32 "  Draft: %s Cost %" PRId32,
+    snprintf(label, sizeof label, "DESIGN WORKSHOP   Credits %" PRId32 "   %s   COST: %" PRId32,
              w->factions[fac].energy_credits,
              smac_world_proto_legal(w, fac, &spec) ? "Legal" : "Illegal",
              smac_world_proto_cost(w, &spec));
-    smac_ui_draw_label(assets, fb, vw, vh,
-                       (smac_ui_rect){panel.x + 12, panel.y + 2, panel.w - 24, 28}, label, 0);
+    smac_ui_draw_label_color(assets, fb, vw, vh,
+        (smac_ui_rect){panel.x + 12, panel.y + 2, panel.w - 24, 28}, label, 1, 0xEACB78FFu);
 
     uint16_t ids[128];
     uint16_t count = collect_protos(w, fac, ids);
+    if (wide) {
+        const char *name = NULL;
+        if (ui->ws_proto_cursor < count) {
+            const smac_sim_proto *p = &w->protos[ids[ui->ws_proto_cursor]];
+            if (p->chassis_id == spec.chassis_id && p->weapon_id == spec.weapon_id &&
+                p->armor_id == spec.armor_id && p->reactor_id == spec.reactor_id &&
+                p->ability_flags == spec.ability_flags) name = p->name;
+        }
+        if (!name) {
+            workshop_component ch = component_at(w->rules, 0, ui->ws_chassis);
+            workshop_component wp = component_at(w->rules, 1, ui->ws_weapon);
+            snprintf(label, sizeof label, "%s %s", wp.name ? wp.name : "--", ch.name ? ch.name : "--");
+            name = label;
+        }
+        draw_workshop_radar(ui, w, lay, assets, fb, vw, vh, name);
+    }
     for (unsigned row = 0; row < SMAC_UI_WS_VISIBLE_ROWS; ++row) {
         unsigned index = ui->ws_proto_scroll + row;
         if (index >= count) break;
@@ -368,9 +459,11 @@ void smac_ui_render_workshop(const smac_ui_state *ui, const smac_world *w,
                  p->obsolete_mask & (1u << fac) ? " [OBS]" : "");
         smac_ui_rect rect = lay->ws_proto_rows[row];
         int selected = index == ui->ws_proto_cursor;
-        smac_ui_draw_panel(fb, vw, vh, rect, selected ? 0x263F56FFu : 0x182634FFu,
-                           selected && ui->ws_focus_zone == 0 ? 0x80BDDFFFu : 0x3A5872FFu);
-        smac_ui_draw_label(assets, fb, vw, vh, rect, label, 0);
+        smac_ui_draw_panel(fb, vw, vh, rect, selected ? 0x1D3939FFu : 0x0C1C22FFu,
+                           selected && ui->ws_focus_zone == 0 ? 0x80BDDFFFu : 0x354D48FFu);
+        rect.x += 5; rect.w -= 10;
+        smac_ui_draw_label_color(assets, fb, vw, vh, rect, label, 0,
+                                 selected ? 0xEACB78FFu : 0x9EC7D4FFu);
     }
 
     for (unsigned row = 0; row < SMAC_UI_WS_COMP_COUNT; ++row) {
@@ -378,10 +471,17 @@ void smac_ui_render_workshop(const smac_ui_state *ui, const smac_world *w,
         smac_ui_rect value = {prev.x + prev.w, prev.y, next.x - prev.x - prev.w, prev.h};
         int focused = ui->ws_focus_zone == 1 && row == ui->ws_comp_row;
         workshop_component component = component_at(w->rules, row, values[row]);
-        snprintf(label, sizeof label, "%s: %s", components[row],
-                 component.name ? component.name : "--");
+        smac_ui_rect card = {prev.x - 4, prev.y - (wide ? 18 : 0),
+                            next.x + next.w - prev.x + 8, prev.h + (wide ? 22 : 0)};
+        smac_ui_draw_panel(fb, vw, vh, card, 0x08161CFFu, focused ? 0x48D0F0FFu : 0x486456FFu);
+        if (wide) {
+            smac_ui_draw_label_color(assets, fb, vw, vh,
+                (smac_ui_rect){card.x + 4, card.y + 2, card.w - 8, 16}, components[row], 1, 0xA9BFDAFFu);
+            snprintf(label, sizeof label, "%s", component.name ? component.name : "--");
+        } else snprintf(label, sizeof label, "%s: %s", components[row], component.name ? component.name : "--");
         smac_ui_draw_button(assets, fb, vw, vh, prev, "<", focused);
-        smac_ui_draw_label(assets, fb, vw, vh, value, label, 1);
+        value.x += 3; value.w -= 6;
+        smac_ui_draw_label_color(assets, fb, vw, vh, value, label, 1, 0xA2C8D8FFu);
         smac_ui_draw_button(assets, fb, vw, vh, next, ">", focused);
     }
     for (unsigned btn = 0; btn < SMAC_UI_WS_BTN_COUNT; ++btn)

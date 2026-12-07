@@ -337,24 +337,55 @@ void smac_ui_render_reports(const smac_ui_state *ui, const smac_world *w,
     int scroll = keep_visible(cursor, ui->rep_scroll, count);
     char label[64 + SMAC_RULES_MAX_NAME];
 
-    smac_ui_draw_panel(fb, vw, vh, panel, 0x101822FFu, 0x3A5872FFu);
-    smac_ui_rect header = {panel.x + 12, panel.y + 2, panel.w - 24, 16};
-    snprintf(label, sizeof label, "Reports: %.8s (%d/%d)", report_tabs[tab],
-             count ? cursor + 1 : 0, count);
-    smac_ui_draw_label(assets, fb, vw, vh, header, label, 0);
+    smac_ui_draw_panel(fb, vw, vh, panel, 0x09151EFFu, 0x777A98FFu);
+    smac_ui_rect header = {panel.x + 12, panel.y + 3, panel.w - 24, 26};
+    if (assets && fac && assets->faction_art[fac].logo.rgba) {
+        smac_iso_blit_sprite(fb, vw, vh, &assets->faction_art[fac].logo,
+                             header.x, header.y, 26, 26);
+        header.x += 32; header.w -= 32;
+    }
+    snprintf(label, sizeof label, "REPORTS  %.8s %d/%d   EC: %" PRId32 "   M.Y. %" PRIu32,
+             report_tabs[tab], count ? cursor + 1 : 0, count,
+             w->factions[fac].energy_credits, w->year);
+    smac_ui_draw_label_color(assets, fb, vw, vh, header, label, 0, 0xEACB78FFu);
 
-    for (int t = 0; t < SMAC_UI_REP_TAB_COUNT; ++t)
-        smac_ui_draw_button(assets, fb, vw, vh, lay->rep_tabs[t], report_tabs[t], t == tab);
+    for (int t = 0; t < SMAC_UI_REP_TAB_COUNT; ++t) {
+        smac_ui_rect r = lay->rep_tabs[t];
+        int selected = t == tab;
+        smac_ui_draw_panel(fb, vw, vh, r, selected ? 0x5C5C89FFu : 0x343A60FFu,
+                           selected ? 0xCBCBF1FFu : 0x777EAFFFu);
+        smac_iso_draw_rect(fb, vw, vh, r.x + 1, r.y + 1, r.w - 2, 1,
+                           selected ? 0xE3DCFFFFu : 0xAAA8D4FFu);
+        smac_iso_draw_rect(fb, vw, vh, r.x + 1, r.y + r.h - 2, r.w - 2, 1, 0x191B32FFu);
+        smac_ui_rect text = {r.x + 5, r.y + 2, r.w - 10, r.h - 4};
+        /* Report.pcx has seven 29x35 icon cells per state, three states.
+           Use matching badges for the existing functional report tabs. */
+        static const int32_t badge_cols[] = {2, 4, 0, 1};
+        if (assets && assets->report_icons.rgba && assets->report_icons.w >= 204 &&
+            assets->report_icons.h >= 105 && text.w >= 60 && text.h >= 12) {
+            int32_t size = text.h < 24 ? text.h : 24;
+            int32_t col = t < 4 ? badge_cols[t] : t;
+            smac_ui_draw_crop(fb, vw, vh, &assets->report_icons,
+                (smac_ui_rect){3 + 29 * col, 3 + (selected ? 35 : 70), 23, 28},
+                (smac_ui_rect){text.x, text.y + (text.h - size) / 2, size * 23 / 28, size});
+            text.x += size; text.w -= size;
+        }
+        smac_ui_draw_label_color(assets, fb, vw, vh, text, report_tabs[t], 1,
+                                 selected ? 0xFFF0BBFFu : 0xD1D6F1FFu);
+    }
 
     int i = nth_rep_item(w, fac, tab, scroll);
     for (int row = 0; row < SMAC_UI_REP_VISIBLE_ROWS; ++row) {
         smac_ui_rect rect = lay->rep_rows[row];
         int selected = i >= 0 && scroll + row == cursor;
-        smac_ui_draw_panel(fb, vw, vh, rect, selected ? 0x263F56FFu : 0x182634FFu,
-                           selected && ui->rep_focus_zone == 0 ? 0x80BDDFFFu : 0x3A5872FFu);
+        smac_ui_draw_panel(fb, vw, vh, rect,
+                           selected ? 0x203D48FFu : row & 1 ? 0x0C1C26FFu : 0x112630FFu,
+                           selected && ui->rep_focus_zone == 0 ? 0x80BDDFFFu : 0x334D5AFFu);
         if (i >= 0) {
             report_label(w, fac, tab, i, label, sizeof label);
-            smac_ui_draw_label(assets, fb, vw, vh, rect, label, 0);
+            rect.x += 6; rect.w -= 12;
+            smac_ui_draw_label_color(assets, fb, vw, vh, rect, label, 0,
+                                     selected ? 0xEAD79AFFu : 0xB2CEDBFFu);
             i = next_rep_item(w, fac, tab, i + 1);
         }
     }

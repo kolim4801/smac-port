@@ -278,7 +278,7 @@ void smac_iso_draw_rect(uint32_t *fb, unsigned vw, unsigned vh, int32_t x,
 /* Five columns per glyph, low bit at the top. */
 static const uint8_t *bitmap(unsigned c)
 {
-    static const char keys[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-+/:.,()!?% ";
+    static const char keys[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-+/:.,()!?%=<> ";
     static const uint8_t glyphs[][5] = {
         {126,9,9,9,126}, {127,73,73,73,54}, {62,65,65,65,34},
         {127,65,65,34,28}, {127,73,73,65,65}, {127,9,9,1,1},
@@ -294,7 +294,8 @@ static const uint8_t *bitmap(unsigned c)
         {1,1,113,9,7}, {54,73,73,73,54}, {6,73,73,41,30},
         {8,8,8,8,8}, {8,8,62,8,8}, {64,48,8,6,1}, {0,0,36,0,0},
         {0,0,64,0,0}, {0,64,48,0,0}, {0,28,34,65,0}, {0,65,34,28,0},
-        {0,0,95,0,0}, {2,1,81,9,6}, {67,35,8,98,97}, {0}
+        {0,0,95,0,0}, {2,1,81,9,6}, {67,35,8,98,97},
+        {20,20,20,20,20}, {8,20,34,65,0}, {0,65,34,20,8}, {0}
     };
     if (!c) return glyphs[sizeof(glyphs) / sizeof(glyphs[0]) - 1];
     if (c >= 'a' && c <= 'z') c = c - 'a' + 'A';

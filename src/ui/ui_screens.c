@@ -395,10 +395,10 @@ int smac_ui_handle_base_event(smac_ui_state *ui, smac_world *w,
             ui->base_action_idx = action;
             return activate_base_action(ui, w, ui->base_action_idx);
         }
-        for (uint8_t s = 1; s < SMAC_SIM_BASE_RADIUS_TILES; ++s) {
-            if (!smac_ui_rect_contains(&lay->base_slots[s], (int32_t)ev->x, (int32_t)ev->y)) continue;
-            ui->base_radius_slot = s;
-            return activate_base(ui, w, s, NULL);
+        int slot = smac_ui_base_pick_slot(lay, w, base, (int32_t)ev->x, (int32_t)ev->y);
+        if (slot > 0) {
+            ui->base_radius_slot = (uint8_t)slot;
+            return activate_base(ui, w, (uint8_t)slot, NULL);
         }
         for (size_t row = 0; row < SMAC_UI_PROD_VISIBLE_ROWS; ++row) {
             if (!smac_ui_rect_contains(&lay->base_prod_rows[row], (int32_t)ev->x, (int32_t)ev->y))

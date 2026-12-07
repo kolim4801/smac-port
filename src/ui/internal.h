@@ -41,6 +41,9 @@ enum {
     SMAC_UI_TEXT_KEY_ROWS = 4,
     SMAC_UI_TEXT_KEY_COLS = 10,
     SMAC_UI_TEXT_BTN_COUNT = 4,
+    SMAC_UI_TITLE_BTN_COUNT = 5,
+    SMAC_UI_SETUP_FACTION_COUNT = 7,
+    SMAC_UI_SETUP_BTN_COUNT = 2,
     SMAC_UI_CONSOLE_REF_W = 1024,
     SMAC_UI_CONSOLE_REF_H = 257,
 };
@@ -69,8 +72,17 @@ typedef struct smac_ui_layout {
     smac_ui_rect base_prod_rows[SMAC_UI_PROD_VISIBLE_ROWS];
     smac_ui_rect base_close_btn;
     smac_ui_rect base_actions[SMAC_UI_BASE_ACT_COUNT], base_info_box;
+    smac_ui_rect base_map_box, base_dock_rect, base_gov_bar;
+    smac_ui_rect base_tab_btns[3], base_res_box, base_energy_box;
+    smac_ui_rect base_nutrient_box, base_commerce_box, base_facility_box;
     smac_ui_rect menu_panel;
     smac_ui_rect menu_items[SMAC_UI_MENU_COUNT];
+    smac_ui_rect title_panel, title_buttons[SMAC_UI_TITLE_BTN_COUNT];
+    smac_ui_rect setup_panel, setup_faction_cards[SMAC_UI_SETUP_FACTION_COUNT];
+    smac_ui_rect setup_portrait, setup_logo, setup_bio, setup_mods;
+    smac_ui_rect setup_world_prev, setup_world_next, setup_world_label;
+    smac_ui_rect setup_difficulty_prev, setup_difficulty_next, setup_difficulty_label;
+    smac_ui_rect setup_btns[SMAC_UI_SETUP_BTN_COUNT];
     smac_ui_rect socio_panel, socio_cells[SMAC_RULES_SOCIO_CATEGORIES][4];
     smac_ui_rect socio_alloc_dec[3], socio_alloc_inc[3], socio_apply_btn, socio_close_btn;
     smac_ui_rect ws_panel, ws_proto_rows[SMAC_UI_WS_VISIBLE_ROWS];
@@ -117,6 +129,10 @@ void smac_ui_compute_layout(unsigned vw, unsigned vh, smac_ui_layout *out);
 void smac_ui_compute_layout_for_ui(const smac_ui_state *ui, unsigned vw, unsigned vh,
                                     smac_ui_layout *out);
 int smac_ui_rect_contains(const smac_ui_rect *r, int32_t px, int32_t py);
+smac_iso_camera smac_ui_base_map_camera(const smac_ui_layout *lay,
+                                        const smac_sim_base *base);
+int smac_ui_base_pick_slot(const smac_ui_layout *lay, const smac_world *w,
+                           const smac_sim_base *base, int32_t px, int32_t py);
 const smac_sim_unit *smac_ui_find_unit(const smac_world *w, uint32_t unit_id);
 const smac_sim_base *smac_ui_find_base(const smac_world *w, uint32_t base_id);
 size_t smac_ui_count_prod(const smac_world *w, uint32_t base_id);
@@ -155,6 +171,12 @@ void smac_ui_draw_panel(uint32_t *fb, unsigned vw, unsigned vh, smac_ui_rect r,
                         uint32_t bg_rgba, uint32_t border_rgba);
 void smac_ui_draw_label(smac_iso_assets *assets, uint32_t *fb, unsigned vw, unsigned vh,
                         smac_ui_rect r, const char *text, int centered);
+void smac_ui_draw_label_color(smac_iso_assets *assets, uint32_t *fb, unsigned vw, unsigned vh,
+                              smac_ui_rect r, const char *text, int centered, uint32_t rgba);
+void smac_ui_draw_crop(uint32_t *fb, unsigned vw, unsigned vh, const smac_iso_sprite *sprite,
+                       smac_ui_rect source, smac_ui_rect dest);
+void smac_ui_draw_sprite_fit(uint32_t *fb, unsigned vw, unsigned vh,
+                             const smac_iso_sprite *sprite, smac_ui_rect dest);
 void smac_ui_draw_button(smac_iso_assets *assets, uint32_t *fb, unsigned vw, unsigned vh,
                          smac_ui_rect r, const char *text, int focused);
 void smac_ui_open_socio(smac_ui_state *ui, const smac_world *w);

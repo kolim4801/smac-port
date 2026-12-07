@@ -138,6 +138,8 @@ typedef struct smac_iso_assets {
     smac_iso_sprite holobook_bg;
     smac_iso_sprite hof_bg;
     smac_iso_sprite menu_slats[3];
+    smac_iso_sprite title_bg;
+    smac_iso_sprite pickfac_bg;
 } smac_iso_assets;
 
 typedef struct smac_iso_camera {
@@ -163,6 +165,8 @@ int smac_iso_assets_load_console_pcx(smac_iso_assets *a, const uint8_t *pcx,
                                      size_t len);
 int smac_iso_assets_load_interface_pcx(smac_iso_assets *a, const uint8_t *pcx,
                                        size_t len);
+int smac_iso_assets_load_newicons_pcx(smac_iso_assets *a, const uint8_t *pcx,
+                                      size_t len);
 int smac_iso_assets_load_console_extras_pcx(smac_iso_assets *a, const uint8_t *pcx,
                                             size_t len);
 int smac_iso_assets_load_menu_pcx(smac_iso_assets *a, const uint8_t *pcx,

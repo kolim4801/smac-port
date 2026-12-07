@@ -3,6 +3,7 @@
 
 #include <inttypes.h>
 #include <stdio.h>
+#include <string.h>
 
 static int clamp_index(int index, int low, int high)
 {
@@ -549,6 +550,13 @@ void smac_ui_render_datalinks(const smac_ui_state *ui, const smac_world *w,
     snprintf(label, sizeof label, "Datalinks: %s (%d/%d)", category_names[cat],
              count ? cursor + 1 : 0, count);
     smac_ui_draw_panel(fb, vw, vh, panel, 0x101822FFu, 0x3A5872FFu);
+    if (assets && assets->holobook_bg.rgba && panel.w > 8 && panel.h > 8) {
+        smac_iso_blit_sprite(fb, vw, vh, &assets->holobook_bg,
+                             panel.x + 4, panel.y + 4, (uint32_t)(panel.w - 8),
+                             (uint32_t)(panel.h - 8));
+        smac_iso_draw_rect(fb, vw, vh, panel.x + 4, panel.y + 4,
+                           panel.w - 8, panel.h - 8, 0x07111DD0u);
+    }
     smac_ui_rect header = {panel.x + 12, panel.y + 2, panel.w - 24, 16};
     smac_ui_draw_label(assets, fb, vw, vh, header, label, 0);
 
@@ -562,12 +570,33 @@ void smac_ui_render_datalinks(const smac_ui_state *ui, const smac_world *w,
     }
 
     smac_ui_rect box = lay->dl_detail_box;
-    smac_ui_draw_panel(fb, vw, vh, box, 0x141F2CFFu, 0x3A5872FFu);
+    /* Leave the book visible as a narrow frame within the detail contract. */
+    smac_ui_rect detail = {box.x + 3, box.y + 3, box.w - 6, box.h - 6};
+    smac_ui_draw_panel(fb, vw, vh, detail, 0x141F2CFFu, 0x3A5872FFu);
+    int32_t art_w = 0;
+    if (cat == DL_FACTIONS && count && assets) {
+        const char *stem = w->rules->factions[cursor].file_stem;
+        for (uint8_t f = 1; f < SMAC_SIM_MAX_FACTIONS; ++f) {
+            /* Rules entries need not have the same order as world faction IDs. */
+            if (!stem[0] || strcmp(stem, w->factions[f].file_stem) != 0) continue;
+            const smac_iso_faction_art *art = &assets->faction_art[f];
+            if (!art->portrait_dl.rgba && !art->logo.rgba) break;
+            art_w = detail.w / 3;
+            smac_ui_rect portrait = {detail.x + detail.w - art_w, detail.y + 4,
+                                     art_w - 4, (detail.h - 12) * 3 / 4};
+            smac_ui_draw_sprite_fit(fb, vw, vh, &art->portrait_dl, portrait);
+            smac_ui_rect logo = {portrait.x, portrait.y + portrait.h + 4,
+                                 portrait.w, detail.h - portrait.h - 16};
+            smac_ui_draw_sprite_fit(fb, vw, vh, &art->logo, logo);
+            break;
+        }
+    }
     char lines[4][96];
     datalinks_details(w, cat == DL_TECHS ? active_faction(w) : 0, cat, cursor, lines);
-    int32_t line_h = box.h / 4;
+    int32_t line_h = detail.h / 4;
     for (int i = 0; i < 4; ++i) {
-        smac_ui_rect line = {box.x + 4, box.y + i * line_h, box.w - 8, line_h};
+        smac_ui_rect line = {detail.x + 4, detail.y + i * line_h,
+                             detail.w - art_w - 8, line_h};
         smac_ui_draw_label(assets, fb, vw, vh, line, lines[i], 0);
     }
 

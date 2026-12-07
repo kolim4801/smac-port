@@ -132,6 +132,7 @@ static void usage(FILE *out)
           "  --data-dir DIR     load real game data from read-only DIR\n"
           "  --overlay DIR      overlay directory overriding base data files\n"
           "  --ruleset R        smac|smax (default: smac)\n"
+          "  --screen NAME      map|title|setup|base|workshop|socio|diplo|council|datalinks|reports|ending\n"
           "  --map RELPATH      relative map path inside data-dir\n"
           "  --scenario PATH    scenario/save path (relative to data-dir or absolute)\n"
           "  --generate         generate a world (requires --data-dir, excludes --map and --scenario)\n"
@@ -325,6 +326,7 @@ int main(int argc, char **argv)
   const char *settings_path = "smacport.ini";
   const char *save_path = "smacport-save.smac";
   smac_session_cfg scfg = {
+    .start_screen = SMAC_UI_SCREEN_MAP,
     .gen_opts = {
       .world_size_idx = 2,
       .ocean_level = 1,
@@ -456,6 +458,32 @@ int main(int argc, char **argv)
         return 2;
       }
       scfg.use_expansion = strcmp(v, "smax") == 0;
+      continue;
+    }
+    if (strcmp(argv[i], "--screen") == 0) {
+      static const struct {
+        const char *name;
+        smac_ui_screen screen;
+      } screens[] = {
+        {"map", SMAC_UI_SCREEN_MAP}, {"title", SMAC_UI_SCREEN_TITLE},
+        {"setup", SMAC_UI_SCREEN_SETUP}, {"base", SMAC_UI_SCREEN_BASE},
+        {"workshop", SMAC_UI_SCREEN_WORKSHOP}, {"socio", SMAC_UI_SCREEN_SOCIO},
+        {"diplo", SMAC_UI_SCREEN_DIPLO}, {"council", SMAC_UI_SCREEN_COUNCIL},
+        {"datalinks", SMAC_UI_SCREEN_DATALINKS}, {"reports", SMAC_UI_SCREEN_REPORTS},
+        {"ending", SMAC_UI_SCREEN_ENDING},
+      };
+      const char *v = argv[++i];
+      size_t n = 0;
+      for (; n < sizeof screens / sizeof screens[0]; ++n) {
+        if (v == NULL || strcmp(v, screens[n].name) != 0) continue;
+        scfg.has_start_screen = 1;
+        scfg.start_screen = (uint8_t)screens[n].screen;
+        break;
+      }
+      if (n == sizeof screens / sizeof screens[0]) {
+        fprintf(stderr, "smacport: invalid screen: %s\n", v != NULL ? v : "(missing)");
+        return 2;
+      }
       continue;
     }
     if (strcmp(argv[i], "--map") == 0) {

@@ -189,6 +189,38 @@ int smac_iso_assets_load_interface_pcx(smac_iso_assets *a, const uint8_t *pcx,
     return 0;
 }
 
+int smac_iso_assets_load_newicons_pcx(smac_iso_assets *a, const uint8_t *pcx,
+                                      size_t len)
+{
+    smac_pcx_image img;
+    smac_iso_sprite faces[3] = {{0}};
+    uint8_t mask[32] = {0};
+    int result = -1;
+
+    if (!a || !pcx || !len || smac_pcx_decode(pcx, len, &img) != 0)
+        return -1;
+    if (img.width < 200 || img.height < 550)
+        goto done;
+    smac_pcx_mask_set(mask, 255);
+    smac_pcx_mask_set(mask, 244);
+    smac_pcx_mask_set(mask, 245);
+    for (unsigned i = 0; i < 3; ++i)
+        if (extract_sprite(&img, (uint16_t)(1 + i * 78), 501, 38, 48,
+                           0, 0, mask, &faces[i]) != 0)
+            goto done;
+    for (unsigned i = 0; i < 3; ++i) {
+        sprite_free(&a->citizen_faces[i]);
+        a->citizen_faces[i] = faces[i];
+        faces[i] = (smac_iso_sprite){0};
+    }
+    result = 0;
+done:
+    for (unsigned i = 0; i < 3; ++i)
+        sprite_free(&faces[i]);
+    smac_pcx_free(&img);
+    return result;
+}
+
 int smac_iso_assets_load_console_extras_pcx(smac_iso_assets *a, const uint8_t *pcx,
                                             size_t len)
 {
@@ -285,6 +317,8 @@ void smac_iso_assets_free_extra(smac_iso_assets *a)
     sprite_free(&a->report_icons);
     sprite_free(&a->holobook_bg);
     sprite_free(&a->hof_bg);
+    sprite_free(&a->title_bg);
+    sprite_free(&a->pickfac_bg);
 }
 
 uint32_t smac_iso_faction_color_ex(const smac_iso_assets *a, uint8_t faction_id,

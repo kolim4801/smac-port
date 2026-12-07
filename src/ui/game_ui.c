@@ -201,7 +201,8 @@ void smac_ui_init(smac_ui_state *ui, const smac_world *w, smac_seats *seats,
                   unsigned vw, unsigned vh) {
     if (!ui) return;
     *ui = (smac_ui_state){.viewport_w = vw ? vw : 800, .viewport_h = vh ? vh : 600,
-        .pointer_device = -1, .anim_tick = 0,
+        .screen = SMAC_UI_SCREEN_MAP, .pointer_device = -1, .anim_tick = 0,
+        .setup_world_size = 2, .setup_difficulty = 2,
         .cam = {.tile_w = SMAC_ISO_DEFAULT_TILE_W, .tile_h = SMAC_ISO_DEFAULT_TILE_H,
                 .elev_px = SMAC_ISO_DEFAULT_ELEV_PX}};
     ui->prefs = (smac_ui_prefs){.show_grid = 1, .confirm_actions = 1, .autosave_turn = 0,
@@ -214,6 +215,10 @@ void smac_ui_init(smac_ui_state *ui, const smac_world *w, smac_seats *seats,
         return;
     }
     unsigned f = w->active_faction;
+    if (f > 0 && f < SMAC_SIM_MAX_FACTIONS) {
+        ui->setup_faction_idx = (uint8_t)(f - 1);
+        ui->setup_difficulty = w->factions[f].difficulty;
+    }
     if (!live_human(w, f)) {
         curtain(ui, 0, seats);
     } else if (smac_ui_count_humans(w) >= 2) {
@@ -449,6 +454,128 @@ static void pan(smac_iso_camera *cam, const smac_world *w, int32_t dx, int32_t d
     cam->center_x = smac_world_wrap_x(w, (int32_t)(new_x % w->axis_x));
     cam->center_y = (int32_t)new_y;
 }
+static int launch_setup(smac_ui_state *ui, smac_world *w, smac_seats *seats)
+{
+    if (!w->rules || ui->setup_faction_idx >= SMAC_UI_SETUP_FACTION_COUNT ||
+        ui->setup_faction_idx >= w->rules->faction_count)
+        return status(ui, "Faction unavailable");
+    smac_world_gen_opts opts = {.world_size_idx = ui->setup_world_size,
+        .difficulty = ui->setup_difficulty, .ocean_level = 1, .erosion_level = 1,
+        .cloud_cover = 1, .native_life = 1, .game_rules = SMAC_RULE_DEFAULT_VICTORY};
+    uint8_t humans = (uint8_t)(1u << (ui->setup_faction_idx + 1));
+    if (smac_world_init_generated(w, w->rules, &opts, w->rng.s[0], humans) != 0)
+        return status(ui, "World generation failed");
+    free(ui->checkpoint_buf);
+    ui->checkpoint_buf = NULL;
+    ui->checkpoint_len = 0;
+    smac_ui_scrub_drafts(ui);
+    ui->viewer_faction = ui->pending_faction = 0;
+    ui->selected_unit_id = ui->open_base_id = 0;
+    ui->bar_focus = ui->editor_paint_mode = 0;
+    ui->cursor_from_pointer = 0;
+    ui->pointer_device = -1;
+    (void)smac_ui_advance_ai_and_handover(ui, w, seats);
+    return 1;
+}
+
+static int title_action(smac_ui_state *ui, smac_world *w, smac_seats *seats)
+{
+    switch (ui->title_cursor) {
+    case 0: return launch_setup(ui, w, seats);
+    case 1:
+        ui->screen = SMAC_UI_SCREEN_SETUP;
+        ui->setup_focus_zone = ui->setup_btn_idx = 0;
+        return 1;
+    case 2: return smac_ui_do_load(ui, w, seats);
+    case 3: smac_ui_open_hotseat(ui, seats); return 1;
+    case 4: ui->quit_requested = 1; return 1;
+    default: return 0;
+    }
+}
+
+static void adjust_setup(smac_ui_state *ui, int dir)
+{
+    uint8_t *value = ui->setup_focus_zone == 0 ? &ui->setup_faction_idx
+        : ui->setup_focus_zone == 1 ? &ui->setup_world_size
+        : ui->setup_focus_zone == 2 ? &ui->setup_difficulty : &ui->setup_btn_idx;
+    int count = ui->setup_focus_zone == 0 ? SMAC_UI_SETUP_FACTION_COUNT
+        : ui->setup_focus_zone == 1 ? 5
+        : ui->setup_focus_zone == 2 ? SMAC_RULES_DIFF_LEVELS : SMAC_UI_SETUP_BTN_COUNT;
+    *value = (uint8_t)((*value + count + dir) % count);
+}
+
+static int handle_title_setup_event(smac_ui_state *ui, smac_world *w, smac_seats *seats,
+                                    const smac_ui_layout *lay, const smac_input_event *ev)
+{
+    int title = ui->screen == SMAC_UI_SCREEN_TITLE;
+    int back = ev->cmd == SMAC_CMD_CURSOR_UP || ev->cmd == SMAC_CMD_CURSOR_LEFT;
+    switch (ev->cmd) {
+    case SMAC_CMD_CANCEL: case SMAC_CMD_NAV_BACK: case SMAC_CMD_MENU:
+        if (title) ui->title_cursor = SMAC_UI_TITLE_BTN_COUNT - 1;
+        else ui->screen = SMAC_UI_SCREEN_TITLE;
+        return 1;
+    case SMAC_CMD_CONTEXT:
+        ui->cursor_from_pointer = 0;
+        if (title) ui->title_cursor = (ui->title_cursor + 1) % SMAC_UI_TITLE_BTN_COUNT;
+        else ui->setup_focus_zone = (ui->setup_focus_zone + 1) % 4;
+        return 1;
+    case SMAC_CMD_CURSOR_UP: case SMAC_CMD_CURSOR_DOWN:
+    case SMAC_CMD_CURSOR_LEFT: case SMAC_CMD_CURSOR_RIGHT:
+        ui->cursor_from_pointer = 0;
+        if (title)
+            ui->title_cursor = (ui->title_cursor + (back ? SMAC_UI_TITLE_BTN_COUNT - 1 : 1))
+                               % SMAC_UI_TITLE_BTN_COUNT;
+        else if (ev->cmd == SMAC_CMD_CURSOR_UP || ev->cmd == SMAC_CMD_CURSOR_DOWN)
+            ui->setup_focus_zone = (ui->setup_focus_zone + (back ? 3 : 1)) % 4;
+        else adjust_setup(ui, back ? -1 : 1);
+        return 1;
+    case SMAC_CMD_SELECT:
+        if (ui->cursor_from_pointer) {
+            int32_t x = (int32_t)ev->x, y = (int32_t)ev->y;
+            if (title) {
+                for (uint8_t i = 0; i < SMAC_UI_TITLE_BTN_COUNT; ++i) {
+                    if (!smac_ui_rect_contains(&lay->title_buttons[i], x, y)) continue;
+                    ui->title_cursor = i;
+                    return title_action(ui, w, seats);
+                }
+            } else {
+                for (uint8_t i = 0; i < SMAC_UI_SETUP_FACTION_COUNT; ++i) {
+                    if (!smac_ui_rect_contains(&lay->setup_faction_cards[i], x, y)) continue;
+                    ui->setup_focus_zone = 0;
+                    ui->setup_faction_idx = i;
+                    return 1;
+                }
+                const smac_ui_rect *arrows[] = {&lay->setup_world_prev, &lay->setup_world_next,
+                    &lay->setup_difficulty_prev, &lay->setup_difficulty_next};
+                for (unsigned i = 0; i < 4; ++i) {
+                    if (!smac_ui_rect_contains(arrows[i], x, y)) continue;
+                    ui->setup_focus_zone = (uint8_t)(1 + i / 2);
+                    adjust_setup(ui, (i & 1) ? 1 : -1);
+                    return 1;
+                }
+                for (uint8_t i = 0; i < SMAC_UI_SETUP_BTN_COUNT; ++i) {
+                    if (!smac_ui_rect_contains(&lay->setup_btns[i], x, y)) continue;
+                    ui->setup_focus_zone = 3;
+                    ui->setup_btn_idx = i;
+                    if (!i) return launch_setup(ui, w, seats);
+                    ui->screen = SMAC_UI_SCREEN_TITLE;
+                    return 1;
+                }
+            }
+            return 0;
+        }
+        if (title) return title_action(ui, w, seats);
+        if (ui->setup_focus_zone < 3) {
+            ui->setup_focus_zone = (ui->setup_focus_zone + 1) % 4;
+            return 1;
+        }
+        if (!ui->setup_btn_idx) return launch_setup(ui, w, seats);
+        ui->screen = SMAC_UI_SCREEN_TITLE;
+        return 1;
+    default: return 0;
+    }
+}
+
 static int handle_active_screen_event(smac_ui_state *ui, smac_world *w, smac_seats *seats,
                                       const smac_input_event *ev, const smac_device *dev) {
     if (ev->cmd == SMAC_CMD_CURSOR || (dev && dev->kind == SMAC_DEV_TOUCH &&
@@ -465,6 +592,8 @@ static int handle_active_screen_event(smac_ui_state *ui, smac_world *w, smac_sea
     smac_ui_compute_layout_for_ui(ui, ui->viewport_w, ui->viewport_h, &lay);
     if (ui->screen == SMAC_UI_SCREEN_ENDING)
         return smac_ui_handle_ending_event(ui, w, seats, &lay, ev);
+    if (ui->screen == SMAC_UI_SCREEN_TITLE || ui->screen == SMAC_UI_SCREEN_SETUP)
+        return handle_title_setup_event(ui, w, seats, &lay, ev);
     if (!live_human(w, w->active_faction)) return 0;
     if (ui->screen == SMAC_UI_SCREEN_BASE) return smac_ui_handle_base_event(ui, w, &lay, ev);
     if (ui->screen == SMAC_UI_SCREEN_MENU) return smac_ui_handle_menu_event(ui, w, seats, &lay, ev);
@@ -663,16 +792,22 @@ int smac_ui_handle_event(smac_ui_state *ui, smac_world *w, smac_seats *seats, co
                 smac_ui_sync_ending(ui, w);
             } else {
                 uint8_t screen = ui->reconnect_return_screen;
-                ui->screen = screen <= SMAC_UI_SCREEN_EDITOR &&
+                ui->screen = (screen <= SMAC_UI_SCREEN_EDITOR ||
+                              screen == SMAC_UI_SCREEN_TITLE || screen == SMAC_UI_SCREEN_SETUP) &&
                              screen != SMAC_UI_SCREEN_HANDOVER && screen != SMAC_UI_SCREEN_RECONNECT
                                  ? (smac_ui_screen)screen : SMAC_UI_SCREEN_MAP;
             }
         } else {
-            ui->bar_focus = ui->open_base_id = 0;
+            ui->bar_focus = 0;
             if (ending) {
                 smac_ui_sync_ending(ui, w);
             } else {
-                ui->screen = SMAC_UI_SCREEN_MAP;
+                uint8_t screen = ui->reconnect_return_screen;
+                ui->screen = (screen <= SMAC_UI_SCREEN_EDITOR ||
+                              screen == SMAC_UI_SCREEN_TITLE || screen == SMAC_UI_SCREEN_SETUP) &&
+                             screen != SMAC_UI_SCREEN_HANDOVER && screen != SMAC_UI_SCREEN_RECONNECT
+                                 ? (smac_ui_screen)screen : SMAC_UI_SCREEN_MAP;
+                if (ui->screen != SMAC_UI_SCREEN_BASE) ui->open_base_id = 0;
                 select_first(ui, w);
             }
         }

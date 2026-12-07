@@ -407,7 +407,41 @@ void smac_ui_render_diplo(const smac_ui_state *ui, const smac_world *w,
     const smac_diplo_offer *incoming = target ? find_offer(w, target, fac) : NULL;
     int32_t credits = w->factions[fac].energy_credits;
     char label[128];
-    smac_ui_draw_panel(fb, vw, vh, panel, 0x101822FFu, 0x3A5872FFu);
+    smac_ui_draw_panel(fb, vw, vh, panel, 0x050F12FFu, 0x78908AFFu);
+    /* The comms banner ends before either fixed control column begins. */
+    int32_t banner_bottom = lay->diplo_fac_rows[0].y;
+    if (lay->diplo_param_prev[0].y < banner_bottom)
+        banner_bottom = lay->diplo_param_prev[0].y;
+    smac_ui_rect header = {panel.x + 12, panel.y + 4, panel.w - 24,
+                           banner_bottom - panel.y - 8};
+    if (target && assets && header.h > 0) {
+        const smac_iso_faction_art *art = &assets->faction_art[target];
+        int32_t art_w = header.w / 3;
+        smac_ui_rect banner = {header.x + header.w - art_w, header.y, art_w, header.h};
+        smac_ui_draw_panel(fb, vw, vh, banner, 0x071513FFu, 0xA2ADA0FFu);
+        smac_ui_rect image = {banner.x + 3, banner.y + 3, banner.w / 4 - 3, banner.h - 6};
+        smac_ui_draw_sprite_fit(fb, vw, vh, &art->portrait_diplo, image);
+        image.x = banner.x + banner.w / 4;
+        image.w = banner.w / 2;
+        smac_ui_draw_sprite_fit(fb, vw, vh, &art->diplo_landscape, image);
+        image.x += image.w;
+        image.w = banner.w / 4 - 3;
+        smac_ui_draw_sprite_fit(fb, vw, vh, &art->council_logo, image);
+        header.w -= art_w + 4;
+    }
+    uint32_t flags = target ? smac_world_diplo_flags(w, fac, target) : 0;
+    if (flags & (SMAC_DIPLO_TREATY | SMAC_DIPLO_PACT)) {
+        int32_t badge_w = header.w / 4;
+        if (badge_w > 64) badge_w = 64;
+        for (unsigned i = 0; i < 2; ++i) {
+            if (!(flags & (i ? SMAC_DIPLO_PACT : SMAC_DIPLO_TREATY))) continue;
+            smac_ui_rect badge = {header.x + header.w - badge_w, header.y, badge_w, header.h};
+            smac_ui_draw_panel(fb, vw, vh, badge, 0x244A3AFFu, 0xC6B778FFu);
+            smac_ui_draw_label_color(assets, fb, vw, vh, badge, i ? "PACT" : "TREATY",
+                                     1, 0xC4E8BEFFu);
+            header.w -= badge_w + 4;
+        }
+    }
     if (!target)
         snprintf(label, sizeof label, "Credits %" PRId32 "  No contacts", credits);
     else if (w->factions[target].is_human)
@@ -416,8 +450,7 @@ void smac_ui_render_diplo(const smac_ui_state *ui, const smac_world *w,
     else
         snprintf(label, sizeof label, "Credits %" PRId32 "  %s  Attitude %" PRId32,
                  credits, stance(w, fac, target), smac_world_faction_attitude(w, target, fac));
-    smac_ui_draw_label(assets, fb, vw, vh,
-                       (smac_ui_rect){panel.x + 12, panel.y + 2, panel.w - 24, 28}, label, 0);
+    smac_ui_draw_label_color(assets, fb, vw, vh, header, label, 0, 0xC4E8BEFFu);
 
     for (uint8_t row = 0; row < count && row < SMAC_UI_DIPLO_VISIBLE_FACS; ++row) {
         uint8_t other = contacts[row];
