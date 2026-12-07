@@ -224,7 +224,8 @@ void smac_ui_render_council(const smac_ui_state *ui, const smac_world *w,
     snprintf(label, sizeof label, "Votes %" PRId32 "  Governor: %s  Trade: %s  Charter: %s",
              smac_world_council_votes(w, fac), council_faction_name(w, s->governor_faction),
              s->global_trade_pact ? "On" : "Off", s->charter_repealed ? "Repealed" : "In force");
-    smac_ui_rect header = {panel.x + 12, panel.y + 2, panel.w - 24 - emblem_w, 16};
+    smac_ui_rect header = {panel.x + 12, panel.y + 2, panel.w - 24 - emblem_w,
+        smac_ui_text_height(assets, SMAC_ISO_FONT_UI, vw, vh, 16)};
     smac_ui_draw_label(assets, fb, vw, vh, header, label, 0);
 
     if (!s->session_active) {

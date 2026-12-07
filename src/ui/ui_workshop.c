@@ -338,9 +338,14 @@ static void draw_workshop_radar(const smac_ui_state *ui, const smac_world *w,
                                 uint32_t *fb, unsigned vw, unsigned vh, const char *name)
 {
     smac_ui_rect left = lay->ws_comp_next[0], right = lay->ws_comp_prev[3];
-    smac_ui_rect radar = {left.x + left.w + 12, lay->ws_panel.y + 34,
-                         right.x - left.x - left.w - 24,
-                         lay->ws_proto_rows[0].y - lay->ws_panel.y - 42};
+    int32_t pad = smac_ui_scale_px(12, vw, vh);
+    int32_t line_h = smac_ui_text_height(assets, SMAC_ISO_FONT_UI, vw, vh, 18);
+    int32_t cost_h = smac_ui_text_height(assets, SMAC_ISO_FONT_UI, vw, vh, 16);
+    int32_t cost_y = line_h + 5, data_y = cost_y + cost_h + 4;
+    smac_ui_rect radar = {left.x + left.w + pad,
+                         lay->ws_panel.y + smac_ui_scale_px(34, vw, vh),
+                         right.x - left.x - left.w - 2 * pad,
+                         lay->ws_proto_rows[0].y - lay->ws_panel.y - smac_ui_scale_px(42, vw, vh)};
     if (radar.w <= 0 || radar.h <= 0) return;
     smac_ui_draw_panel(fb, vw, vh, radar, 0x050E12FFu, 0x354D3AFFu);
     if (assets && assets->workshop_bg.rgba)
@@ -348,14 +353,14 @@ static void draw_workshop_radar(const smac_ui_state *ui, const smac_world *w,
                              radar.x + 3, radar.y + 3,
                              (uint32_t)(radar.w - 6), (uint32_t)(radar.h - 6));
     smac_ui_draw_label_color(assets, fb, vw, vh,
-        (smac_ui_rect){radar.x + 6, radar.y + 4, radar.w - 12, 18}, name, 1, 0xEACB78FFu);
+        (smac_ui_rect){radar.x + 6, radar.y + 4, radar.w - 12, line_h}, name, 1, 0xEACB78FFu);
     smac_proto_spec spec;
     build_spec(ui, &spec);
     char text[96];
     snprintf(text, sizeof text, "COST: %" PRId32 "   %s", smac_world_proto_cost(w, &spec),
              smac_world_proto_legal(w, w->active_faction, &spec) ? "PROTOTYPE COMPLETE" : "ILLEGAL DESIGN");
     smac_ui_draw_label_color(assets, fb, vw, vh,
-        (smac_ui_rect){radar.x + 6, radar.y + 23, radar.w - 12, 16}, text, 1, 0x94DCC2FFu);
+        (smac_ui_rect){radar.x + 6, radar.y + cost_y, radar.w - 12, cost_h}, text, 1, 0x94DCC2FFu);
 
     const smac_rules *r = w->rules;
     const smac_chassis *ch = r && r->chassis && ui->ws_chassis < r->chassis_count
@@ -367,17 +372,18 @@ static void draw_workshop_radar(const smac_ui_state *ui, const smac_world *w,
     const uint8_t values[] = {ui->ws_weapon, ui->ws_armor, ui->ws_chassis,
                               ui->ws_reactor, ui->ws_abil1, ui->ws_abil2};
     static const char *const keys[] = {"W", "A", "C", "R", "SP1", "SP2"};
-    int32_t pitch = (radar.h - 62) / 7;
-    if (pitch > 16) pitch = 16;
+    int32_t pitch = (radar.h - data_y - line_h - 1) / 7;
+    if (pitch > cost_h) pitch = cost_h;
+    int32_t data_w = smac_ui_scale_px(54, vw, vh);
     if (pitch > 0) {
         smac_ui_draw_label_color(assets, fb, vw, vh,
-            (smac_ui_rect){radar.x + 8, radar.y + 43, 54, pitch}, "DATA", 0, 0x9ABFD6FFu);
+            (smac_ui_rect){radar.x + 8, radar.y + data_y, data_w, pitch}, "DATA", 0, 0x9ABFD6FFu);
         for (unsigned i = 0; i < 6; ++i) {
             if (i >= 4 && !values[i]) snprintf(text, sizeof text, "%s: -", keys[i]);
             else snprintf(text, sizeof text, "%s: %u", keys[i],
                           (unsigned)values[i] + (i < 4 ? 1u : 0u));
             smac_ui_draw_label_color(assets, fb, vw, vh,
-                (smac_ui_rect){radar.x + 8, radar.y + 43 + (int32_t)(i + 1) * pitch, 54, pitch},
+                (smac_ui_rect){radar.x + 8, radar.y + data_y + (int32_t)(i + 1) * pitch, data_w, pitch},
                 text, 0, 0x9ABFD6FFu);
         }
     }
@@ -388,22 +394,41 @@ static void draw_workshop_radar(const smac_ui_state *ui, const smac_world *w,
     else if (ch && ch->triad == 1) slot = SMAC_ISO_MODEL_FOIL;
     else if (ch && ch->speed >= 2) slot = SMAC_ISO_MODEL_ROVER;
     if (assets && assets->has_model[slot] && radar.h >= 80) {
-        uint16_t sw = (uint16_t)(radar.w > 128 ? 128 : radar.w - 8);
-        uint16_t sh = (uint16_t)(radar.h > 170 ? 104 : radar.h - 66);
+        int32_t max_w = smac_ui_scale_px(128, vw, vh);
+        int32_t max_h = smac_ui_scale_px(104, vw, vh);
+        int32_t model_h = radar.h - data_y - line_h - 5;
+        int32_t disp_w = radar.w > max_w ? max_w : radar.w - 8;
+        int32_t disp_h = model_h > max_h ? max_h : model_h;
+        int32_t req_w = disp_w, req_h = disp_h;
+        if (vw > 1024 || vh > 768) {
+            max_h = smac_ui_scale_px(96, vw, vh);
+            if (max_w > radar.w - 8) max_w = radar.w - 8;
+            if (max_h > model_h) max_h = model_h;
+            if (max_w <= 0 || max_h <= 0) return;
+            disp_w = max_w;
+            disp_h = max_h;
+            req_w = max_w < 128 ? max_w : 128;
+            req_h = max_h < 96 ? max_h : 96;
+            /* Fit the cache request with the display box's aspect ratio. */
+            if (req_w * max_h > req_h * max_w)
+                req_w = req_h * max_w / max_h;
+            else
+                req_h = req_w * max_h / max_w;
+        }
         uint8_t facing = (uint8_t)((ui->anim_tick / 8u) & 7u);
         uint32_t rgb = smac_iso_faction_color_ex(assets, w->active_faction, SMAC_ISO_COLOR_VEHICLE);
         const smac_voxel_sprite *voxel = smac_voxel_cache_get(&assets->voxel_cache,
-            slot + 1u, &assets->models[slot], 0, facing, rgb, sw, sh);
+            slot + 1u, &assets->models[slot], 0, facing, rgb, (uint16_t)req_w, (uint16_t)req_h);
         if (voxel) {
             smac_iso_sprite sprite = {.rgba = voxel->rgba, .w = voxel->width, .h = voxel->height};
-            smac_iso_blit_sprite(fb, vw, vh, &sprite, radar.x + (radar.w - sw) / 2,
-                                 radar.y + 43 + (radar.h - 66 - sh) / 2, sw, sh);
+            smac_iso_blit_sprite(fb, vw, vh, &sprite, radar.x + (radar.w - disp_w) / 2,
+                                 radar.y + data_y + (model_h - disp_h) / 2, disp_w, disp_h);
         }
     }
     snprintf(text, sizeof text, "%" PRId32 "-%" PRId32 "-%" PRId32,
              wp ? wp->offense : 0, ar ? ar->defense : 0, ch ? ch->speed : 0);
     smac_ui_draw_label_color(assets, fb, vw, vh,
-        (smac_ui_rect){radar.x + 6, radar.y + radar.h - 22, radar.w - 12, 18},
+        (smac_ui_rect){radar.x + 6, radar.y + radar.h - line_h - 4, radar.w - 12, line_h},
         text, 1, 0xAECFDEFFu);
 }
 
@@ -430,7 +455,8 @@ void smac_ui_render_workshop(const smac_ui_state *ui, const smac_world *w,
              smac_world_proto_legal(w, fac, &spec) ? "Legal" : "Illegal",
              smac_world_proto_cost(w, &spec));
     smac_ui_draw_label_color(assets, fb, vw, vh,
-        (smac_ui_rect){panel.x + 12, panel.y + 2, panel.w - 24, 28}, label, 1, 0xEACB78FFu);
+        (smac_ui_rect){panel.x + 12, panel.y + 2, panel.w - 24,
+            smac_ui_text_height(assets, SMAC_ISO_FONT_UI, vw, vh, 28)}, label, 1, 0xEACB78FFu);
 
     uint16_t ids[128];
     uint16_t count = collect_protos(w, fac, ids);
@@ -471,12 +497,14 @@ void smac_ui_render_workshop(const smac_ui_state *ui, const smac_world *w,
         smac_ui_rect value = {prev.x + prev.w, prev.y, next.x - prev.x - prev.w, prev.h};
         int focused = ui->ws_focus_zone == 1 && row == ui->ws_comp_row;
         workshop_component component = component_at(w->rules, row, values[row]);
-        smac_ui_rect card = {prev.x - 4, prev.y - (wide ? 18 : 0),
-                            next.x + next.w - prev.x + 8, prev.h + (wide ? 22 : 0)};
+        int32_t title_h = smac_ui_scale_px(18, vw, vh);
+        smac_ui_rect card = {prev.x - 4, prev.y - (wide ? title_h : 0),
+                            next.x + next.w - prev.x + 8, prev.h + (wide ? title_h + 4 : 0)};
         smac_ui_draw_panel(fb, vw, vh, card, 0x08161CFFu, focused ? 0x48D0F0FFu : 0x486456FFu);
         if (wide) {
             smac_ui_draw_label_color(assets, fb, vw, vh,
-                (smac_ui_rect){card.x + 4, card.y + 2, card.w - 8, 16}, components[row], 1, 0xA9BFDAFFu);
+                (smac_ui_rect){card.x + 4, card.y + 2, card.w - 8,
+                    smac_ui_text_height(assets, SMAC_ISO_FONT_UI, vw, vh, 16)}, components[row], 1, 0xA9BFDAFFu);
             snprintf(label, sizeof label, "%s", component.name ? component.name : "--");
         } else snprintf(label, sizeof label, "%s: %s", components[row], component.name ? component.name : "--");
         smac_ui_draw_button(assets, fb, vw, vh, prev, "<", focused);

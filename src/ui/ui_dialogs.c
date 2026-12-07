@@ -66,7 +66,8 @@ static void draw_dialog_header(smac_iso_assets *assets, uint32_t *fb, unsigned v
                                unsigned vh, smac_ui_rect panel, const char *title)
 {
     smac_ui_draw_panel(fb, vw, vh, panel, 0x101822FFu, 0x3A5872FFu);
-    smac_ui_rect header = {panel.x + 12, panel.y + 2, panel.w - 24, 16};
+    smac_ui_rect header = {panel.x + 12, panel.y + 2, panel.w - 24,
+        smac_ui_text_height(assets, SMAC_ISO_FONT_UI, vw, vh, 16)};
     smac_ui_draw_label(assets, fb, vw, vh, header, title, 0);
 }
 

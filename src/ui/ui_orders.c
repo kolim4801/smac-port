@@ -413,7 +413,8 @@ void smac_ui_render_orders(const smac_ui_state *ui, const smac_world *w,
     snprintf(label, sizeof label, "%.32s  (%d,%d)  M:%d/3",
              p && p->name[0] ? p->name : "Unit", (int)u->x, (int)u->y, (int)u->moves_thirds);
     smac_ui_draw_panel(fb, vw, vh, panel, 0x101822FFu, 0x3A5872FFu);
-    smac_ui_rect header = {panel.x + 12, panel.y + 2, panel.w - 24, 16};
+    smac_ui_rect header = {panel.x + 12, panel.y + 2, panel.w - 24,
+        smac_ui_text_height(assets, SMAC_ISO_FONT_UI, vw, vh, 16)};
     smac_ui_draw_label(assets, fb, vw, vh, header, label, 0);
 
     for (int row = 0; row < SMAC_UI_ORDERS_VISIBLE_ROWS && scroll + row < count; ++row) {

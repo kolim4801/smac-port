@@ -232,7 +232,7 @@ static int load_world(smac_session *s, const smac_session_cfg *cfg)
     return rc;
 }
 
-static void load_assets(smac_session *s)
+static void load_assets(smac_session *s, const smac_session_cfg *cfg)
 {
     uint8_t *buf = NULL;
     size_t len = 0;
@@ -350,19 +350,24 @@ static void load_assets(smac_session *s)
         }
     }
 
+    uint32_t ref_h = cfg->vh > 768u ? cfg->vh : 768u;
+    uint32_t ui_size = (uint32_t)((13u * (uint64_t)ref_h + 384u) / 768u);
+    uint32_t title_size = (uint32_t)((16u * (uint64_t)ref_h + 384u) / 768u);
+    uint16_t ui_px = (uint16_t)(ui_size > 24u ? 24u : ui_size < 13u ? 13u : ui_size);
+    uint16_t title_px = (uint16_t)(title_size > 30u ? 30u : title_size < 16u ? 16u : title_size);
     path = find_by_hash(s->vfs, UI_FONT_HASH);
     if (path && smac_vfs_read_file(s->vfs, path, small_limit, &buf, &len) == 0) {
-        smac_iso_assets_load_font_ttf(&s->assets, buf, len, 13);
+        smac_iso_assets_load_font_ttf(&s->assets, buf, len, ui_px);
         free(buf);
     }
     path = find_by_hash(s->vfs, BOLD_FONT_HASH);
     if (path && smac_vfs_read_file(s->vfs, path, small_limit, &buf, &len) == 0) {
-        smac_iso_assets_load_bold_font_ttf(&s->assets, buf, len, 13);
+        smac_iso_assets_load_bold_font_ttf(&s->assets, buf, len, ui_px);
         free(buf);
     }
     path = find_by_hash(s->vfs, TITLE_FONT_HASH);
     if (path && smac_vfs_read_file(s->vfs, path, small_limit, &buf, &len) == 0) {
-        smac_iso_assets_load_title_font_ttf(&s->assets, buf, len, 16);
+        smac_iso_assets_load_title_font_ttf(&s->assets, buf, len, title_px);
         free(buf);
     }
 }
@@ -438,7 +443,7 @@ int smac_session_open(smac_session *s, const smac_session_cfg *cfg, smac_seats *
         smac_rules_validate(&tmp.rules) != 0 || load_world(&tmp, cfg) != 0)
         goto fail;
 
-    load_assets(&tmp);
+    load_assets(&tmp, cfg);
     if (load_optional_script(tmp.vfs, SCENARIO_TXT_HASH, &tmp.scenario_script) != 0 ||
         load_optional_script(tmp.vfs, TUTOR_TXT_HASH, &tmp.tutor_script) != 0)
         goto fail;

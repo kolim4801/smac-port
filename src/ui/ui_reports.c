@@ -338,7 +338,8 @@ void smac_ui_render_reports(const smac_ui_state *ui, const smac_world *w,
     char label[64 + SMAC_RULES_MAX_NAME];
 
     smac_ui_draw_panel(fb, vw, vh, panel, 0x09151EFFu, 0x777A98FFu);
-    smac_ui_rect header = {panel.x + 12, panel.y + 3, panel.w - 24, 26};
+    smac_ui_rect header = {panel.x + 12, panel.y + 3, panel.w - 24,
+        smac_ui_text_height(assets, SMAC_ISO_FONT_UI, vw, vh, 26)};
     if (assets && fac && assets->faction_art[fac].logo.rgba) {
         smac_iso_blit_sprite(fb, vw, vh, &assets->faction_art[fac].logo,
                              header.x, header.y, 26, 26);

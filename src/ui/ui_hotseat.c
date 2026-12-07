@@ -219,7 +219,8 @@ void smac_ui_render_hotseat(const smac_ui_state *ui, const smac_ui_layout *lay,
     smac_ui_rect panel = lay->hotseat_panel;
     if (panel.w <= 0 || panel.h <= 0) return;
     smac_ui_draw_panel(fb, vw, vh, panel, 0x101822FFu, 0x3A5872FFu);
-    smac_ui_rect header = {panel.x + 12, panel.y + 2, panel.w - 24, 16};
+    smac_ui_rect header = {panel.x + 12, panel.y + 2, panel.w - 24,
+        smac_ui_text_height(assets, SMAC_ISO_FONT_UI, vw, vh, 16)};
     smac_ui_draw_label(assets, fb, vw, vh, header, "Hotseat Seats", 0);
 
     const smac_seats *seats = ui->has_seat_snapshot ? &ui->seat_snapshot : NULL;

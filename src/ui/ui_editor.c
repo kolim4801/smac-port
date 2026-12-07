@@ -814,7 +814,8 @@ void smac_ui_render_editor(const smac_ui_state *ui, const smac_world *w, const s
     smac_ui_rect panel = lay->editor_panel;
     if (panel.w <= 0 || panel.h <= 0) return;
     smac_ui_draw_panel(fb, vw, vh, panel, 0x101822FFu, 0x3A5872FFu);
-    smac_ui_draw_label(assets, fb, vw, vh, (smac_ui_rect){panel.x + 12, panel.y, panel.w - 24, 32}, "Scenario Editor", 0);
+    smac_ui_draw_label(assets, fb, vw, vh, (smac_ui_rect){panel.x + 12, panel.y, panel.w - 24,
+        smac_ui_text_height(assets, SMAC_ISO_FONT_UI, vw, vh, 32)}, "Scenario Editor", 0);
     for (unsigned i = 0; i < 4; ++i)
         smac_ui_draw_button(assets, fb, vw, vh, lay->editor_tabs[i], tabs[i], ui->editor_tab == i);
     for (unsigned r = 0; r < 6; ++r) {

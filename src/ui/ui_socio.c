@@ -202,7 +202,8 @@ void smac_ui_render_socio(const smac_ui_state *ui, const smac_world *w,
     snprintf(s, sizeof s, "Upheaval %s  Credits %" PRId32 "  Efficiency cap %" PRId32 "%%",
              quote, f->energy_credits, preview_alloc_cap(w, fac, ui->socio_draft));
     smac_ui_draw_label_color(assets, fb, vw, vh,
-        (smac_ui_rect){p.x + 12, p.y + 2, p.w - 24, 28}, s, 0, 0xEACB78FFu);
+        (smac_ui_rect){p.x + 12, p.y + 2, p.w - 24,
+            smac_ui_text_height(assets, SMAC_ISO_FONT_UI, vw, vh, 28)}, s, 0, 0xEACB78FFu);
 
     for (uint8_t cat = 0; cat < SMAC_RULES_SOCIO_CATEGORIES; ++cat) {
         smac_ui_rect first = lay->socio_cells[cat][0];
@@ -262,7 +263,7 @@ void smac_ui_render_socio(const smac_ui_state *ui, const smac_world *w,
     smac_ui_rect last = lay->socio_alloc_inc[2];
     int32_t preview_y = last.y + last.h + 2;
     int32_t preview_h = lay->socio_apply_btn.y - preview_y - 2;
-    int32_t rating_rows = preview_h >= 28 ? 2 : 1;
+    int32_t rating_rows = preview_h >= 2 * smac_ui_text_height(assets, SMAC_ISO_FONT_UI, vw, vh, 14) ? 2 : 1;
     int32_t rating_cols = 10 / rating_rows;
     int32_t rating_w = (p.w - 24) / rating_cols;
     for (size_t i = 0; i < sizeof ratings / sizeof ratings[0]; ++i) {

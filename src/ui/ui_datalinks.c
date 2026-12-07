@@ -246,7 +246,8 @@ void smac_ui_render_research(const smac_ui_state *ui, const smac_world *w,
     snprintf(label, sizeof label, "Research: %.36s  Labs:%" PRId32 " (+%" PRId32 "/t)",
              tech_name(w->rules, f->research_target), f->research_accum, labs_per_turn(w, fac));
     smac_ui_draw_panel(fb, vw, vh, panel, 0x101822FFu, 0x3A5872FFu);
-    smac_ui_rect header = {panel.x + 12, panel.y + 2, panel.w - 24, 16};
+    smac_ui_rect header = {panel.x + 12, panel.y + 2, panel.w - 24,
+        smac_ui_text_height(assets, SMAC_ISO_FONT_UI, vw, vh, 16)};
     smac_ui_draw_label(assets, fb, vw, vh, header, label, 0);
 
     if (count == 0)
@@ -557,7 +558,8 @@ void smac_ui_render_datalinks(const smac_ui_state *ui, const smac_world *w,
         smac_iso_draw_rect(fb, vw, vh, panel.x + 4, panel.y + 4,
                            panel.w - 8, panel.h - 8, 0x07111DD0u);
     }
-    smac_ui_rect header = {panel.x + 12, panel.y + 2, panel.w - 24, 16};
+    smac_ui_rect header = {panel.x + 12, panel.y + 2, panel.w - 24,
+        smac_ui_text_height(assets, SMAC_ISO_FONT_UI, vw, vh, 16)};
     smac_ui_draw_label(assets, fb, vw, vh, header, label, 0);
 
     for (int row = 0; row < SMAC_UI_DL_VISIBLE_ROWS && scroll + row < count; ++row) {

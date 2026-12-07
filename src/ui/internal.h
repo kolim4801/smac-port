@@ -115,6 +115,7 @@ typedef struct smac_ui_layout {
     smac_ui_rect handover_ready_btn;
     smac_ui_rect ending_panel, ending_continue_btn, ending_quit_btn;
     uint8_t has_console;
+    uint8_t hi_res;
     smac_ui_rect console_panel;
     smac_ui_rect console_commlink_btn;
     smac_ui_rect console_m_btn;
@@ -173,6 +174,9 @@ void smac_ui_draw_label(smac_iso_assets *assets, uint32_t *fb, unsigned vw, unsi
                         smac_ui_rect r, const char *text, int centered);
 void smac_ui_draw_label_color(smac_iso_assets *assets, uint32_t *fb, unsigned vw, unsigned vh,
                               smac_ui_rect r, const char *text, int centered, uint32_t rgba);
+int32_t smac_ui_text_height(const smac_iso_assets *assets, int role,
+                            unsigned vw, unsigned vh, int32_t reference);
+int32_t smac_ui_scale_px(int32_t reference, unsigned vw, unsigned vh);
 void smac_ui_draw_crop(uint32_t *fb, unsigned vw, unsigned vh, const smac_iso_sprite *sprite,
                        smac_ui_rect source, smac_ui_rect dest);
 void smac_ui_draw_sprite_fit(uint32_t *fb, unsigned vw, unsigned vh,

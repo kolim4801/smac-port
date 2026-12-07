@@ -333,7 +333,8 @@ void smac_ui_render_probe(const smac_ui_state *ui, const smac_world *w,
              ")  Cost %s  Sec:%s", credits, ui->probe_target_x, ui->probe_target_y,
              cost_label, security);
     smac_ui_draw_panel(fb, vw, vh, panel, 0x101822FFu, 0x3A5872FFu);
-    smac_ui_rect header = {panel.x + 12, panel.y + 2, panel.w - 24, 32};
+    smac_ui_rect header = {panel.x + 12, panel.y + 2, panel.w - 24,
+        smac_ui_text_height(assets, SMAC_ISO_FONT_UI, vw, vh, 32)};
     smac_ui_draw_label(assets, fb, vw, vh, header, label, 0);
 
     for (uint8_t i = 0; i < count; ++i) {

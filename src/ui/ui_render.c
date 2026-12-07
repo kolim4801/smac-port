@@ -124,6 +124,20 @@ static void draw_label_ex(smac_iso_assets *assets, int font_role, uint32_t *fb,
                           r.y + (r.h - height) / 2, buf, rgba);
 }
 
+int32_t smac_ui_text_height(const smac_iso_assets *assets, int role,
+                            unsigned vw, unsigned vh, int32_t reference)
+{
+    if (vw <= 1024u && vh <= 768u) return reference;
+    int32_t h = smac_iso_font_line_height(assets, role) + 2;
+    if (h < 14) h = 14;
+    return h > reference ? h : reference;
+}
+
+static int32_t text_height(canvas c, int role, int32_t reference)
+{
+    return smac_ui_text_height(c.assets, role, c.vw, c.vh, reference);
+}
+
 void smac_ui_draw_label_color(smac_iso_assets *assets, uint32_t *fb, unsigned vw, unsigned vh,
                               smac_ui_rect r, const char *s, int center, uint32_t rgba)
 {
@@ -886,7 +900,8 @@ static void draw_base_info(canvas c, smac_ui_rect r, const smac_world *w,
         else ++facilities;
     }
     int32_t commerce = smac_world_base_commerce(w, b->id);
-    int32_t text_h = c.assets && c.assets->has_font ? c.assets->font.pixel_size : 7;
+    int32_t text_h = text_height(c, SMAC_ISO_FONT_UI,
+        c.assets && c.assets->has_font ? c.assets->font.pixel_size : 7);
     char s[160];
     if (r.h >= 2 * text_h) {
         snprintf(s, sizeof s, "Commerce:%" PRId32 " Ineff:%" PRId32 " Eco:%" PRId32 " Spec:%u",
@@ -1071,8 +1086,10 @@ static void draw_base_storage(canvas c, const smac_ui_layout *lay, const smac_wo
                                const smac_sim_base *b)
 {
     smac_ui_rect r = lay->base_nutrient_box;
+    int32_t line_h = text_height(c, SMAC_ISO_FONT_UI, 14);
+    int32_t heading_h = line_h + 6;
     base_crt(c, r);
-    base_text(c, (smac_ui_rect){r.x + 2, r.y + 2, r.w - 4, 14}, "NUTRIENTS", 0xA1A4DDFFu, 1);
+    base_text(c, (smac_ui_rect){r.x + 2, r.y + 2, r.w - 4, line_h}, "NUTRIENTS", 0xA1A4DDFFu, 1);
     int32_t growth = smac_world_faction_social(w, b->faction_id, SMAC_SOCIO_GROWTH) +
         ((w->rules && w->rules->facility_count > 1 && smac_sim_base_has_facility(b, 1)) ? 2 : 0) +
         ((b->state_flags & SMAC_BASE_FLAG_GOLDEN_AGE) ? 2 : 0);
@@ -1081,7 +1098,7 @@ static void draw_base_storage(canvas c, const smac_ui_layout *lay, const smac_wo
     smac_sim_base_pop_limits(w, b->faction_id, &limit, &limit_mid);
     if (smac_sim_base_has_facility(b, 24)) limit = UINT8_MAX;
     else if (smac_sim_base_has_facility(b, 23)) limit = limit_mid;
-    smac_ui_rect grid = {r.x + 6, r.y + 20, r.w - 12, r.h - 40};
+    smac_ui_rect grid = {r.x + 6, r.y + heading_h, r.w - 12, r.h - 2 * heading_h};
     enum { COLS = 8, ROWS = 10 };
     for (int col = 0; col < COLS; ++col) {
         for (int row = 0; row < ROWS; ++row) {
@@ -1103,14 +1120,14 @@ static void draw_base_storage(canvas c, const smac_ui_layout *lay, const smac_wo
         if (growth >= 6 && b->nutrients_net >= 2) turns = 1;
         snprintf(s, sizeof s, "Growth: %" PRId64 " turns", turns);
     }
-    base_text(c, (smac_ui_rect){r.x + 3, r.y + r.h - 17, r.w - 6, 14}, s, 0x9EB6DFFFu, 1);
+    base_text(c, (smac_ui_rect){r.x + 3, r.y + r.h - line_h - 3, r.w - 6, line_h}, s, 0x9EB6DFFFu, 1);
     r = lay->base_commerce_box;
     base_crt(c, r);
-    base_text(c, (smac_ui_rect){r.x + 2, r.y + 2, r.w - 4, 14}, "COMMERCE", 0xA1A4DDFFu, 1);
+    base_text(c, (smac_ui_rect){r.x + 2, r.y + 2, r.w - 4, line_h}, "COMMERCE", 0xA1A4DDFFu, 1);
     int32_t commerce = smac_world_base_commerce(w, b->id);
     if (commerce) snprintf(s, sizeof s, "%" PRId32 " ENERGY", commerce);
     else snprintf(s, sizeof s, "NONE");
-    base_text(c, (smac_ui_rect){r.x + 3, r.y + 18, r.w - 6, r.h - 22}, s, 0x86B4DFFFu, 1);
+    base_text(c, (smac_ui_rect){r.x + 3, r.y + line_h + 4, r.w - 6, r.h - line_h - 8}, s, 0x86B4DFFFu, 1);
     r = lay->base_info_box;
     base_crt(c, r);
     int32_t credits = b->faction_id < SMAC_SIM_MAX_FACTIONS ? w->factions[b->faction_id].energy_credits : 0;
@@ -1146,7 +1163,8 @@ static void draw_base_resources(canvas c, const smac_ui_layout *lay, const smac_
                                b->minerals_net + consumption[1], b->energy_net};
     static const char *const names[3] = {"NUTRIENTS", "MINERALS", "ENERGY"};
     const uint32_t colors[3] = {0xB9D34FFFu, 0xA4CEECFFu, 0xEDC94FFFu};
-    int32_t row_h = (r.h - 18) / 3, name_w = r.w / 4, num_w = (r.w - name_w) / 2;
+    int32_t footer_h = text_height(c, SMAC_ISO_FONT_UI, 14);
+    int32_t row_h = (r.h - footer_h - 4) / 3, name_w = r.w / 4, num_w = (r.w - name_w) / 2;
     char s[96];
     for (int i = 0; i < 3; ++i) {
         int32_t y = r.y + 2 + i * row_h;
@@ -1162,11 +1180,11 @@ static void draw_base_resources(canvas c, const smac_ui_layout *lay, const smac_
                                row_h > 5 ? row_h - 4 : 1, color);
         }
     }
-    base_text(c, (smac_ui_rect){r.x + 3, r.y + r.h - 16, r.w - 6, 14},
+    base_text(c, (smac_ui_rect){r.x + 3, r.y + r.h - footer_h - 2, r.w - 6, footer_h},
               "INTAKE - CONSUMPTION = SURPLUS", 0x599B9FFFu, 1);
     r = lay->base_energy_box;
     base_crt(c, r);
-    int32_t header_h = r.h >= 60 ? 16 : 10;
+    int32_t header_h = text_height(c, SMAC_ISO_FONT_UI, r.h >= 60 ? 16 : 10);
     base_text(c, (smac_ui_rect){r.x + 2, r.y + 1, r.w - 4, header_h},
               "ENERGY ALLOCATION", 0xEAC64BFFu, 1);
     const smac_sim_faction *f = b->faction_id < SMAC_SIM_MAX_FACTIONS ? &w->factions[b->faction_id] : NULL;
@@ -1198,7 +1216,8 @@ static void draw_base_dock(canvas c, const smac_ui_layout *lay, const smac_ui_st
     panel(c, dock, 0x182028FFu, 0x87949FFFu);
     /* Bound all CRT backings and their contents to the three console apertures.
        Text is width-clamped and unit previews fit their destination rectangles. */
-    smac_ui_rect left = console_rect(scale, 5, 67, 243, 250);
+    smac_ui_rect left = lay->hi_res ? console_rect(scale, 8, 62, 240, 242) :
+                                    console_rect(scale, 5, 67, 243, 250);
     smac_ui_rect center = console_rect(scale, 244, 67, 779, 250);
     smac_ui_rect right = console_rect(scale, 780, 67, 1018, 250);
     base_crt(c, left);
@@ -1206,6 +1225,11 @@ static void draw_base_dock(canvas c, const smac_ui_layout *lay, const smac_ui_st
     base_crt(c, right);
 
     char s[192];
+    int32_t prod_right = lay->hi_res ? 125 : 232;
+    if (lay->hi_res) {
+        draw_crt_outline(c, console_rect(scale, 8, 64, 125, 240), 0x284C54FFu);
+        draw_crt_outline(c, console_rect(scale, 128, 64, 236, 240), 0x284C54FFu);
+    }
     const char *prod_name = "NONE";
     int64_t cost = 0;
     if (b->prod_is_facility) {
@@ -1220,35 +1244,56 @@ static void draw_base_dock(canvas c, const smac_ui_layout *lay, const smac_ui_st
         cost = (int64_t)smac_sim_base_unit_raw_cost(w, b, b->prod_id) *
                smac_sim_prod_row_mult(w, b->faction_id);
         smac_sim_unit preview = {.faction_id = b->faction_id};
-        draw_console_unit(c, console_rect(scale, 24, 110, 226, 188), &preview, proto, ui);
+        draw_console_unit(c, console_rect(scale, lay->hi_res ? 12 : 24, 110,
+                                         lay->hi_res ? 122 : 226, 188), &preview, proto, ui);
     }
-    console_label_colored(c, scale, 18, 72, 232, 90, "PRODUCTION",
+    console_label_colored(c, scale, 18, 72, prod_right, 90, "PRODUCTION",
                           SMAC_ISO_FONT_BOLD, 0xA1A4DDFFu, 1);
-    console_label_colored(c, scale, 18, 92, 232, 110, prod_name,
+    console_label_colored(c, scale, 18, 92, prod_right, 110, prod_name,
                           SMAC_ISO_FONT_UI, 0xA4CEECFFu, 1);
     if (b->prod_is_facility)
-        console_label_colored(c, scale, 24, 126, 226, 166, "FACILITY / PROJECT",
+        console_label_colored(c, scale, 24, 126, lay->hi_res ? 122 : 226, 166, "FACILITY / PROJECT",
                               SMAC_ISO_FONT_UI, 0x91AECEFFu, 1);
     snprintf(s, sizeof s, "%" PRId32 " / %" PRId64 " MINERALS", b->minerals_stored, cost);
-    console_label_colored(c, scale, 18, 190, 232, 210, s,
+    console_label_colored(c, scale, 18, 190, prod_right, 210, s,
                           SMAC_ISO_FONT_UI, 0xA4CEECFFu, 1);
     if (cost > 0 && b->minerals_net > 0) {
         int64_t remaining = cost - b->minerals_stored;
         int64_t turns = remaining > 0 ? (remaining + b->minerals_net - 1) / b->minerals_net : 1;
         snprintf(s, sizeof s, "%" PRId64 " TURNS", turns);
     } else snprintf(s, sizeof s, "-- TURNS");
-    console_label_colored(c, scale, 18, 214, 232, 234, s,
+    console_label_colored(c, scale, 18, 214, prod_right, 234, s,
                           SMAC_ISO_FONT_UI, 0x91AECEFFu, 1);
 
-    snprintf(s, sizeof s, "< %s >", b->name);
-    console_label_colored(c, scale, 266, 78, 758, 104, s,
-                          SMAC_ISO_FONT_TITLE, 0xEAC64BFFu, 1);
+    if (lay->hi_res) {
+        console_label_colored(c, scale, 132, 72, 232, 90, "QUEUE",
+                              SMAC_ISO_FONT_BOLD, 0xA1A4DDFFu, 1);
+        snprintf(s, sizeof s, "1. %s", prod_name);
+        console_label_colored(c, scale, 132, 100, 232, 124, s,
+                              SMAC_ISO_FONT_UI, 0xA4CEECFFu, 0);
+        console_label_colored(c, scale, 132, 132, 232, 156, "2. Empty Slot",
+                              SMAC_ISO_FONT_UI, 0x91AECEFFu, 0);
+        console_label_colored(c, scale, 132, 164, 232, 188, "3. Empty Slot",
+                              SMAC_ISO_FONT_UI, 0x91AECEFFu, 0);
+        smac_ui_rect prev = console_rect(scale, 258, 62, 284, 88);
+        smac_ui_rect next = console_rect(scale, 744, 62, 770, 88);
+        panel(c, prev, 0x65727CFFu, 0xB8C4CFFFu);
+        panel(c, next, 0x65727CFFu, 0xB8C4CFFFu);
+        base_text(c, prev, "<", 0xEDF4FFFFu, 1);
+        base_text(c, next, ">", 0xEDF4FFFFu, 1);
+        console_label_colored(c, scale, 288, 62, 740, 88, b->name,
+                              SMAC_ISO_FONT_TITLE, 0x5CE0FFFFu, 1);
+    } else {
+        snprintf(s, sizeof s, "< %s >", b->name);
+        console_label_colored(c, scale, 266, 78, 758, 104, s,
+                              SMAC_ISO_FONT_TITLE, 0xEAC64BFFu, 1);
+    }
     unsigned talents = b->talents < b->pop_size ? b->talents : b->pop_size;
     unsigned drones = b->drones < b->pop_size - talents ? b->drones : b->pop_size - talents;
     unsigned workers = b->pop_size - talents - drones;
     smac_ui_rect strip = console_rect(scale, 268, 114, 756, 172);
     if (b->pop_size && strip.w > 0 && strip.h > 0) {
-        int32_t face_h = strip.h < 48 ? strip.h : 48;
+        int32_t face_h = lay->hi_res ? strip.h * 78 / 100 : strip.h < 48 ? strip.h : 48;
         if (face_h * 38 / 48 > strip.w) face_h = strip.w * 48 / 38;
         int32_t face_w = face_h * 38 / 48;
         int32_t step = strip.w / b->pop_size;
@@ -1320,27 +1365,42 @@ static void draw_base(canvas c, const smac_ui_layout *lay, const smac_ui_state *
           0x353E50FFu, 0x8C96ABFFu);
     smac_ui_rect gov = lay->base_gov_bar;
     panel(c, gov, 0xBA6D21FFu, 0xF4C66AFFu);
-    base_text(c, gov, "GOVERNOR", 0xFFE2A0FFu, 1);
+    if (lay->hi_res) {
+        static const char *const names[] = {
+            "EXPLORE", "DISCOVER", "<  GOVERNOR  >", "BUILD", "CONQUER"
+        };
+        /* The center compartment is twice the width of either outer pair. */
+        static const int32_t edges[] = {0, 1, 2, 4, 5, 6};
+        for (unsigned i = 0; i < 5; ++i) {
+            int32_t left = gov.w * edges[i] / 6;
+            int32_t right = gov.w * edges[i + 1] / 6;
+            smac_ui_rect cell = {gov.x + left, gov.y, right - left, gov.h};
+            draw_crt_outline(c, cell, 0xF4C66AFFu);
+            base_text(c, cell, names[i], 0xFFE2A0FFu, 1);
+        }
+    } else base_text(c, gov, "GOVERNOR", 0xFFE2A0FFu, 1);
     draw_base_storage(c, lay, w, b);
     draw_base_map(c, lay, ui, w, b);
     draw_base_resources(c, lay, w, b);
 
     smac_ui_rect fac = lay->base_facility_box;
     base_crt(c, fac);
-    base_text(c, (smac_ui_rect){fac.x + 3, fac.y + 2, fac.w - 6, 14},
+    int32_t line_h = text_height(c, SMAC_ISO_FONT_UI, 14);
+    int32_t heading_h = text_height(c, SMAC_ISO_FONT_UI, 18);
+    base_text(c, (smac_ui_rect){fac.x + 3, fac.y + 2, fac.w - 6, line_h},
               "FACILITIES", 0xA1A4DDFFu, 1);
-    int32_t y = fac.y + 18;
+    int32_t y = fac.y + heading_h;
     if (w->rules && w->rules->facilities) {
         for (size_t id = 0; id < w->rules->facility_count && id < 128; ++id) {
             if (!smac_sim_base_has_facility(b, (uint16_t)id)) continue;
-            if (y + 14 > fac.y + fac.h - 2) break;
-            base_text(c, (smac_ui_rect){fac.x + 5, y, fac.w - 12, 14},
+            if (y + line_h > fac.y + fac.h - 2) break;
+            base_text(c, (smac_ui_rect){fac.x + 5, y, fac.w - 12, line_h},
                       w->rules->facilities[id].name, 0x91AECEFFu, 0);
-            y += 14;
+            y += line_h;
         }
     }
-    if (y == fac.y + 18)
-        base_text(c, (smac_ui_rect){fac.x + 4, y, fac.w - 8, 14}, "NONE", 0x91AECEFFu, 1);
+    if (y == fac.y + heading_h)
+        base_text(c, (smac_ui_rect){fac.x + 4, y, fac.w - 8, line_h}, "NONE", 0x91AECEFFu, 1);
     char s[192];
     size_t nprod = smac_ui_count_prod(w, b->id);
     for (unsigned row = 0; row < SMAC_UI_PROD_VISIBLE_ROWS; ++row) {
@@ -1398,6 +1458,11 @@ static void draw_ending(canvas c, const smac_ui_layout *lay, const smac_ui_state
     if (smac_world_is_cooperative_victory(w)) title = titles[SMAC_VICTORY_COOPERATIVE];
     smac_ui_rect p = lay->ending_panel;
     int32_t row_h = (p.h - 62) / 13;
+    if (lay->hi_res) {
+        row_h = text_height(c, SMAC_ISO_FONT_TITLE, row_h);
+        int32_t available = (lay->ending_continue_btn.y - p.y - 12) / 13;
+        if (row_h > available) row_h = available;
+    }
     smac_ui_rect row = {p.x + 12, p.y + 8, p.w - 24, row_h};
     char s[SMAC_RULES_MAX_NAME + 48];
     const uint32_t gold = 0xE8CD87FFu, mint = 0xBCE4C4FFu;
@@ -1405,6 +1470,15 @@ static void draw_ending(canvas c, const smac_ui_layout *lay, const smac_ui_state
                          0x030810FFu, 0x060F19FFu);
     if (c.assets && c.assets->hof_bg.rgba) {
         smac_iso_blit_sprite(c.fb, c.vw, c.vh, &c.assets->hof_bg, 0, 0, c.vw, c.vh);
+        if (lay->hi_res) {
+            for (unsigned y = 0; y < c.vh; ++y)
+                for (unsigned x = 0; x < c.vw; ++x) {
+                    if ((int32_t)x >= p.x && (int32_t)x < p.x + p.w &&
+                        (int32_t)y >= p.y && (int32_t)y < p.y + p.h) continue;
+                    size_t at = (size_t)y * c.vw + x;
+                    c.fb[at] = scale_rgba(c.fb[at], 35u);
+                }
+        }
     } else {
         /* Fixed coordinates keep the fallback starfield deterministic. */
         for (unsigned i = 0; i < 96 && c.vw && c.vh; ++i) {
@@ -1539,7 +1613,16 @@ static void draw_title(canvas c, const smac_ui_layout *lay, const smac_ui_state 
         smac_iso_draw_rect(c.fb, c.vw, c.vh, r.x, r.y, r.w, lip_h / 2, 0x8A9488FFu);
         smac_iso_draw_rect(c.fb, c.vw, c.vh, r.x, r.y + lip_h / 2,
                            r.w, lip_h - lip_h / 2, 0x505850FFu);
-        draw_label_ex(c.assets, SMAC_ISO_FONT_BOLD, c.fb, c.vw, c.vh,
+        if (lay->hi_res) {
+            int32_t arm = r.h / 8;
+            if (arm < 4) arm = 4;
+            panel(c, (smac_ui_rect){r.x - arm * 2, r.y - arm / 2,
+                                   r.w + arm * 2, arm}, 0x65727CFFu, 0xB8C4CFFFu);
+            panel(c, (smac_ui_rect){r.x + r.w - arm, r.y, arm, r.h + arm / 2},
+                  0x65727CFFu, 0xB8C4CFFFu);
+        }
+        draw_label_ex(c.assets, lay->hi_res ? SMAC_ISO_FONT_TITLE : SMAC_ISO_FONT_BOLD,
+            c.fb, c.vw, c.vh,
             (smac_ui_rect){r.x + 8, r.y + lip_h, r.w - 16, r.h - lip_h - 3},
             names[i], 1, active ? scale_rgba(text, 120u) : text);
     }
@@ -1560,7 +1643,7 @@ static void draw_setup(canvas c, const smac_ui_layout *lay, const smac_ui_state 
     smac_ui_rect p = lay->setup_panel;
     if (p.w <= 0 || p.h <= 0) return;
     panel(c, p, steel, 0x8A9488FFu);
-    int32_t header_h = 28, header_w = 250 * header_h / 74;
+    int32_t header_h = smac_ui_scale_px(28, c.vw, c.vh), header_w = 250 * header_h / 74;
     if (c.assets && c.assets->pickfac_bg.rgba)
         smac_iso_blit_sprite(c.fb, c.vw, c.vh, &c.assets->pickfac_bg,
             p.x + p.w - 12 - header_w, p.y + 6, (uint32_t)header_w, (uint32_t)header_h);
@@ -1575,7 +1658,8 @@ static void draw_setup(canvas c, const smac_ui_layout *lay, const smac_ui_state 
         panel(c, r, selected == i ? 0x26445CFFu : button_bg,
               selected == i && ui->setup_focus_zone == 0 ? focus : edge);
         int32_t size = r.h - 8;
-        if (size > 40) size = 40;
+        int32_t max_size = smac_ui_scale_px(40, c.vw, c.vh);
+        if (size > max_size) size = max_size;
         if (c.assets && size > 0)
             smac_iso_blit_sprite(c.fb, c.vw, c.vh, &c.assets->faction_art[i + 1].logo,
                 r.x + 4, r.y + 4, (uint32_t)size, (uint32_t)size);
