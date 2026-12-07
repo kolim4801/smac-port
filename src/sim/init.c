@@ -132,9 +132,19 @@ static uint32_t rd_u32le(const uint8_t *p)
            ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
 
-static int32_t floor_div2(int32_t v) { return v >= 0 ? v / 2 : (v - 1) / 2; }
 static int32_t floor_div3(int32_t v) { return v >= 0 ? v / 3 : (v - 2) / 3; }
 static int32_t mod3(int32_t v) { int32_t m = v % 3; return m < 0 ? m + 3 : m; }
+
+static uint32_t map_block_hash(int32_t bu, int32_t bv, uint32_t seed)
+{
+    uint32_t h = 2166136261u ^ seed ^ 133u;
+    h = (h ^ (uint32_t)bu) * 16777619u;
+    h = (h ^ (uint32_t)bv) * 16777619u;
+    h ^= h >> 16;
+    h *= 0x7feb352du;
+    h ^= h >> 15;
+    return h;
+}
 
 static uint32_t procedural_bonus_item(int32_t tx, int32_t ty, uint32_t seed)
 {
@@ -145,8 +155,9 @@ static uint32_t procedural_bonus_item(int32_t tx, int32_t ty, uint32_t seed)
     int32_t vb = v + (int32_t)((seed >> 3u) % 3u);
     if (mod3(ua) != 0 || mod3(vb) != 0) return 0u;
     int32_t bu = floor_div3(ua), bv = floor_div3(vb);
-    if (((bu + bv) & 1) != (int32_t)(seed & 1u)) return 0u;
-    int32_t kind = mod3(2 * floor_div2(bu + bv) + (int32_t)(seed % 3u)) + 1;
+    uint32_t h = map_block_hash(bu, bv, seed);
+    if ((h & 3u) != 0) return 0u;
+    unsigned kind = ((h >> 2) % 3u) + 1u;
     return kind == 1 ? SMAC_ITEM_NUTRIENT_RES
          : kind == 2 ? SMAC_ITEM_MINERAL_RES : SMAC_ITEM_ENERGY_RES;
 }
@@ -178,10 +189,16 @@ static int copy_map_into_world(smac_world *dst, const smac_map *map)
                 items |= SMAC_ITEM_SUPPLY_POD;
             int32_t ty = (int32_t)(i / (dst->axis_x / 2u));
             int32_t tx = 2 * (int32_t)(i % (dst->axis_x / 2u)) + (ty & 1);
-            if (!(items & (SMAC_ITEM_MONOLITH | SMAC_ITEM_BOREHOLE)) &&
-                (alt <= SMAC_MAP_SEA_LEVEL_MAX || !(items & SMAC_ITEM_FUNGUS))) {
+            if (alt >= 2u && /* Shelf or land; exclude deep ocean. */
+                !(items & (SMAC_ITEM_FUNGUS | SMAC_ITEM_MONOLITH | SMAC_ITEM_BOREHOLE))) {
                 items |= procedural_bonus_item(tx, ty, map->seed);
             }
+            if (!(raw_items & 0x00100000u) && alt >= 2u &&
+                !(raw_items & (SMAC_ITEM_BASE | SMAC_ITEM_UNIT)) &&
+                !(items & (SMAC_ITEM_FUNGUS | SMAC_ITEM_MONOLITH | SMAC_ITEM_BOREHOLE |
+                           SMAC_ITEM_BONUS_RES | SMAC_ITEM_SUPPLY_POD)) &&
+                map_block_hash(tx, ty, map->seed ^ 0x9e3779b9u) % 42u == 0u)
+                items |= SMAC_ITEM_SUPPLY_POD;
         }
         dst->tiles[i] = (smac_sim_tile){
             .altitude_level = alt, .contour = smac_tile_contour(t),
@@ -573,7 +590,15 @@ int smac_world_init_from_sav(smac_world *w, const smac_rules *r, const smac_sav 
         tmp.scenario.param_a = sav->scenario_param_a;
         tmp.scenario.param_b = sav->scenario_param_b;
     }
-    if (copy_map_into_world(&tmp, &sav->map) || alloc_protos(&tmp)) goto fail;
+    if (copy_map_into_world(&tmp, &sav->map)) goto fail;
+    if (sav->map.seed != 0) {
+        for (size_t i = 0; i < tmp.tile_count; ++i) {
+            uint8_t rc = (uint8_t)((sav->map.tiles[i].raw[0] >> 3) & 3u);
+            if (rc > 0u || sav->map.tiles[i].raw[6] < 0x40u)
+                tmp.tiles[i].sav_climate = (uint8_t)((rc > 2u ? 2u : rc) + 1u);
+        }
+    }
+    if (alloc_protos(&tmp)) goto fail;
     if (sav->prototype_count > tmp.proto_count) goto fail;
     for (size_t i = 0; i < sav->prototype_count; ++i) {
         const smac_sav_prototype *s = &sav->prototypes[i];

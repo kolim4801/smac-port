@@ -135,6 +135,16 @@ typedef struct smac_iso_font_cache {
 typedef struct smac_iso_assets {
     smac_iso_swatch biomes[SMAC_ISO_BIOME_COUNT];
     uint8_t has_biome[SMAC_ISO_BIOME_COUNT];
+    uint32_t *land_swatches[8][4]; /* Opaque 56x56 RGBA8888 cells. */
+    uint32_t *rocky_overlays[4];   /* Remaining atlases use 0 for transparency. */
+    uint32_t *land_fungus[15];
+    uint32_t *sea_fungus[15];
+    uint32_t *forest_blobs[15];
+    uint32_t *farm_blobs[15];
+    uint32_t *river_masks[16];
+    uint32_t *road_spokes[9];
+    uint32_t *magtube_spokes[9];
+    uint8_t has_terrain_atlases;
     smac_cvr models[SMAC_ISO_MODEL_COUNT];
     uint8_t has_model[SMAC_ISO_MODEL_COUNT];
     smac_voxel_cache voxel_cache;

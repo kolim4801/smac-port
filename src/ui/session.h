@@ -27,6 +27,7 @@ typedef struct smac_session_cfg {
     uint8_t use_worldgen;
     smac_world_gen_opts gen_opts;
     uint8_t has_start_screen;
+    uint8_t reveal_map;
     uint8_t start_screen;      /* smac_ui_screen; ignored unless has_start_screen */
 } smac_session_cfg;
 

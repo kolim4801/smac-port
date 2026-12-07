@@ -174,6 +174,7 @@ typedef struct smac_ui_state {
     char save_dir[256];
     uint8_t editor_tab, editor_focus_zone, editor_row, editor_btn_idx;
     uint8_t editor_paint_mode, editor_omniscient;
+    uint8_t reveal_map;
     uint8_t editor_brush_kind, editor_brush_radius, editor_brush_val, editor_brush_erase;
     uint8_t editor_target_faction, editor_diplo_stance, editor_fac_ai_row;
     uint16_t editor_proto_idx, editor_facility_idx;

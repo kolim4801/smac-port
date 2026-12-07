@@ -266,8 +266,12 @@ static void draw_minimap(canvas c, smac_ui_rect r, const smac_world *w, uint8_t 
             uint32_t color = 0x06080CFFu;
             if (!f || smac_world_tile_visible(w, tx, ty, f)) {
                 const smac_sim_tile *t = smac_world_tile_at_const(w, tx, ty);
-                color = t->altitude_level <= SMAC_MAP_SEA_LEVEL_MAX ? sea :
-                        (t->items & SMAC_ITEM_FUNGUS) ? 0x7A2E58FFu : land;
+                int in_sight = !f || smac_world_tile_in_sight(w, tx, ty, f);
+                color = t->altitude_level <= 1 ? 0x122646FFu :
+                        t->altitude_level == 2 ? 0x1B395EFFu :
+                        (in_sight && (t->items & SMAC_ITEM_FUNGUS)) ? 0x6E2C36FFu :
+                        ((in_sight && (t->items & SMAC_ITEM_FOREST)) || (t->landmarks & SMAC_LM_JUNGLE)) ?
+                        0x4C5E3CFFu : 0x6E563EFFu;
             }
             c.fb[row_off + (size_t)x] = color;
         }
@@ -282,8 +286,13 @@ static void draw_minimap(canvas c, smac_ui_rect r, const smac_world *w, uint8_t 
         int32_t x1 = (int32_t)(((uint64_t)(b->x / 2 + 1) * width + cols - 1) / cols);
         int32_t y0 = (int32_t)(((uint64_t)b->y * height + rows - 1) / rows);
         int32_t y1 = (int32_t)(((uint64_t)(b->y + 1) * height + rows - 1) / rows);
+        int32_t bw = 3, bh = 3;
+        x0 = (x0 + x1 - bw) / 2;
+        y0 = (y0 + y1 - bh) / 2;
+        smac_iso_draw_rect(c.fb, c.vw, c.vh, r.x + x0, r.y + y0,
+                           bw + 2, bh + 2, 0x04080EFFu);
         smac_iso_draw_rect(c.fb, c.vw, c.vh, r.x + 1 + x0, r.y + 1 + y0,
-                           x1 - x0, y1 - y0, faction_color(c, b->faction_id));
+                           bw, bh, faction_color(c, b->faction_id));
     }
     int32_t tw = cam->tile_w ? cam->tile_w : SMAC_ISO_DEFAULT_TILE_W;
     int32_t th = cam->tile_h ? cam->tile_h : SMAC_ISO_DEFAULT_TILE_H;
@@ -1748,8 +1757,8 @@ int smac_ui_render(smac_ui_state *ui, const smac_world *w, smac_iso_assets *asse
     int reconnect = ui->screen == SMAC_UI_SCREEN_RECONNECT;
     uint8_t id = (ui->screen == SMAC_UI_SCREEN_HANDOVER || reconnect)
                      ? ui->pending_faction : ui->viewer_faction;
-    uint8_t map_viewer = (ui->editor_omniscient &&
-                          (ui->screen == SMAC_UI_SCREEN_EDITOR || ui->editor_paint_mode)) ? 0 : id;
+    uint8_t map_viewer = (ui->reveal_map || (ui->editor_omniscient &&
+                          (ui->screen == SMAC_UI_SCREEN_EDITOR || ui->editor_paint_mode))) ? 0 : id;
     const smac_sim_faction *f = id < SMAC_SIM_MAX_FACTIONS ? &w->factions[id] : NULL;
     if (ui->screen == SMAC_UI_SCREEN_ENDING) {
         for (size_t i = 0; i < (size_t)vw * vh; ++i) fb[i] = 0x141A24FFu;

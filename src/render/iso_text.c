@@ -20,9 +20,28 @@ static void free_font_cache(smac_iso_font_cache *fc)
     memset(fc, 0, sizeof *fc);
 }
 
+static void free_terrain_atlases(smac_iso_assets *a)
+{
+    for (unsigned r = 0; r < 8; ++r)
+        for (unsigned c = 0; c < 4; ++c) free(a->land_swatches[r][c]);
+    for (unsigned i = 0; i < 4; ++i) free(a->rocky_overlays[i]);
+    for (unsigned i = 0; i < 15; ++i) {
+        free(a->land_fungus[i]);
+        free(a->sea_fungus[i]);
+        free(a->forest_blobs[i]);
+        free(a->farm_blobs[i]);
+    }
+    for (unsigned i = 0; i < 16; ++i) free(a->river_masks[i]);
+    for (unsigned i = 0; i < 9; ++i) {
+        free(a->road_spokes[i]);
+        free(a->magtube_spokes[i]);
+    }
+}
+
 void smac_iso_assets_free(smac_iso_assets *a)
 {
     if (!a) return;
+    free_terrain_atlases(a);
     for (unsigned i = 0; i < SMAC_ISO_BIOME_COUNT; ++i) free(a->biomes[i].rgba);
     for (unsigned i = 0; i < SMAC_ISO_MODEL_COUNT; ++i) smac_cvr_free(&a->models[i]);
     smac_voxel_cache_free(&a->voxel_cache);
@@ -53,12 +72,45 @@ static uint32_t opaque_rgb(uint32_t r, uint32_t g, uint32_t b)
     return (r << 24) | (g << 16) | (b << 8) | 255u;
 }
 
+static int terrain_transparent(unsigned idx, const uint8_t *rgb)
+{
+    return idx >= 250 || (rgb[0] >= 248 && rgb[1] <= 8 && rgb[2] >= 248) ||
+           (rgb[0] == 125 && rgb[1] == 0 && rgb[2] == 128);
+}
+
+static uint32_t *terrain_cell(const smac_pcx_image *img, unsigned x0,
+                              unsigned y0, int opaque)
+{
+    uint32_t *pixels = malloc(56u * 56u * sizeof(*pixels));
+    uint32_t r = 0, g = 0, b = 0, count = 0;
+    if (!pixels) return NULL;
+    for (unsigned y = 0; y < 56; ++y)
+        for (unsigned x = 0; x < 56; ++x) {
+            unsigned idx = img->pixels[(size_t)(y0 + y) * img->width + x0 + x];
+            const uint8_t *rgb = img->palette + 3 * idx;
+            uint32_t color = 0;
+            if (!terrain_transparent(idx, rgb)) {
+                color = opaque_rgb(rgb[0], rgb[1], rgb[2]);
+                r += rgb[0]; g += rgb[1]; b += rgb[2]; ++count;
+            }
+            pixels[y * 56u + x] = color;
+        }
+    if (opaque) {
+        uint32_t average = count ? opaque_rgb(r / count, g / count, b / count) :
+                                   opaque_rgb(0, 0, 0);
+        for (unsigned i = 0; i < 56u * 56u; ++i)
+            if (!pixels[i]) pixels[i] = average;
+    }
+    return pixels;
+}
+
 int smac_iso_assets_load_terrain_pcx(smac_iso_assets *a, const uint8_t *data, size_t len)
 {
     smac_pcx_image img;
     smac_pcx_rect cells[256], winners[SMAC_ISO_BIOME_COUNT];
     uint32_t scores[SMAC_ISO_BIOME_COUNT] = {0}, averages[SMAC_ISO_BIOME_COUNT];
     smac_iso_swatch next[SMAC_ISO_BIOME_COUNT] = {0};
+    smac_iso_assets atlas = {0};
     size_t count;
     int result = -1;
     if (!a || !data || smac_pcx_decode(data, len, &img) != 0) return -1;
@@ -117,6 +169,29 @@ int smac_iso_assets_load_terrain_pcx(smac_iso_assets *a, const uint8_t *data, si
                 }
             next[i].avg_rgba = opaque_rgb(r / (56u * 56u), g / (56u * 56u), b / (56u * 56u));
         }
+        for (unsigned r = 0; r < 8; ++r)
+            for (unsigned c = 0; c < 4; ++c)
+                if (!(atlas.land_swatches[r][c] = terrain_cell(&img, 1 + c * 57,
+                                                               115 + r * 57, 1))) goto done;
+        struct atlas_group {
+            uint32_t **cells;
+            unsigned count, cols, x, y;
+        } groups[] = {
+            {atlas.rocky_overlays, 4, 4, 1, 1},
+            {atlas.land_fungus, 15, 4, 280, 516},
+            {atlas.sea_fungus, 15, 4, 508, 516},
+            {atlas.forest_blobs, 15, 4, 526, 259},
+            {atlas.farm_blobs, 15, 4, 526, 6},
+            {atlas.river_masks, 16, 4, 280, 259},
+            {atlas.road_spokes, 9, 3, 775, 395},
+            {atlas.magtube_spokes, 9, 3, 775, 566}
+        };
+        for (unsigned g = 0; g < sizeof(groups) / sizeof(groups[0]); ++g)
+            for (unsigned i = 0; i < groups[g].count; ++i)
+                if (!(groups[g].cells[i] = terrain_cell(&img,
+                        groups[g].x + (i % groups[g].cols) * 57,
+                        groups[g].y + (i / groups[g].cols) * 57, 0))) goto done;
+        atlas.has_terrain_atlases = 1;
         result = 0;
         goto commit;
     }
@@ -170,14 +245,28 @@ int smac_iso_assets_load_terrain_pcx(smac_iso_assets *a, const uint8_t *data, si
         result = 0;
     }
 commit:
-    if (result == 0)
+    if (result == 0) {
+        free_terrain_atlases(a);
+        memcpy(a->land_swatches, atlas.land_swatches, sizeof(a->land_swatches));
+        memcpy(a->rocky_overlays, atlas.rocky_overlays, sizeof(a->rocky_overlays));
+        memcpy(a->land_fungus, atlas.land_fungus, sizeof(a->land_fungus));
+        memcpy(a->sea_fungus, atlas.sea_fungus, sizeof(a->sea_fungus));
+        memcpy(a->forest_blobs, atlas.forest_blobs, sizeof(a->forest_blobs));
+        memcpy(a->farm_blobs, atlas.farm_blobs, sizeof(a->farm_blobs));
+        memcpy(a->river_masks, atlas.river_masks, sizeof(a->river_masks));
+        memcpy(a->road_spokes, atlas.road_spokes, sizeof(a->road_spokes));
+        memcpy(a->magtube_spokes, atlas.magtube_spokes, sizeof(a->magtube_spokes));
+        a->has_terrain_atlases = atlas.has_terrain_atlases;
+        memset(&atlas, 0, sizeof(atlas));
         for (unsigned i = 0; i < SMAC_ISO_BIOME_COUNT; ++i) {
             free(a->biomes[i].rgba);
             a->biomes[i] = next[i];
             a->has_biome[i] = next[i].rgba != NULL;
             next[i].rgba = NULL;
         }
+    }
 done:
+    free_terrain_atlases(&atlas);
     for (unsigned i = 0; i < SMAC_ISO_BIOME_COUNT; ++i) free(next[i].rgba);
     smac_pcx_free(&img);
     return result;

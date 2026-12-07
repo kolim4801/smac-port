@@ -285,6 +285,36 @@ static void place_features_and_landmarks(gen_grid *g, smac_rng *rng, const smac_
     }
 }
 
+static uint8_t contour_sample(const gen_grid *g, size_t i, uint64_t seed)
+{
+    static const uint8_t low[] = {12, 26, 42, 62, 82, 102, 122, 142};
+    static const uint8_t span[] = {1, 11, 16, 15, 15, 15, 15, 15};
+    unsigned alt = g->alt[i];
+    uint32_t h = (uint32_t)i ^ (uint32_t)seed ^ (uint32_t)(seed >> 32);
+    h ^= h >> 16;
+    h *= 0x7feb352du;
+    h ^= h >> 15;
+    return (uint8_t)(low[alt] + h % span[alt]);
+}
+
+static uint8_t smooth_contour(const gen_grid *g, size_t i, uint64_t seed)
+{
+    unsigned alt = g->alt[i];
+    unsigned sum = 2u * contour_sample(g, i, seed), weight = 2;
+    int32_t y = (int32_t)(i / (g->ax / 2u));
+    int32_t x = 2 * (int32_t)(i % (g->ax / 2u)) + (y & 1);
+    /* Same-band cardinal samples preserve sea level and altitude boundaries. */
+    for (unsigned dir = 0; dir < 8; dir += 2) {
+        int32_t nx, ny;
+        if (grid_step(g->ax, g->ay, x, y, dir, &nx, &ny)) continue;
+        size_t n = tile_idx(g->ax, nx, ny);
+        if (g->alt[n] != alt) continue;
+        sum += contour_sample(g, n, seed);
+        ++weight;
+    }
+    return (uint8_t)((sum + weight / 2u) / weight);
+}
+
 int smac_map_generate(const smac_rules *rules, const smac_world_gen_opts *opts,
                       uint64_t seed, smac_map *out_map)
 {
@@ -310,8 +340,9 @@ int smac_map_generate(const smac_rules *rules, const smac_world_gen_opts *opts,
     place_features_and_landmarks(&g, &rng, rules, opts, &tmp);
     for (size_t i = 0; i < count; ++i) {
         uint8_t *raw = tmp.tiles[i].raw;
-        raw[0] = (uint8_t)(g.alt[i] << 5);
-        raw[1] = (uint8_t)(g.alt[i] * 32u);
+        uint8_t rain_bits = g.rain[i] >= 0x80u ? 2u : g.rain[i] >= 0x40u ? 1u : 0u;
+        raw[0] = (uint8_t)((g.alt[i] << 5) | (rain_bits << 3));
+        raw[1] = smooth_contour(&g, i, seed);
         raw[3] = g.region[i];
         raw[5] = (uint8_t)((g.rock[i] & 3u) << 6);
         raw[6] = g.rain[i];

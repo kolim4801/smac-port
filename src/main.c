@@ -135,6 +135,7 @@ static void usage(FILE *out)
           "  --map RELPATH      relative map path inside data-dir\n"
           "  --scenario PATH    scenario/save path (relative to data-dir or absolute)\n"
           "  --generate         generate a world (requires --data-dir, excludes --map and --scenario)\n"
+          "  --reveal           reveal the full map\n"
           "  --world-size N     generated world size (0..4, default: 2)\n"
           "  --ocean N          generated ocean level (0..2, default: 1)\n"
           "  --erosion N        generated erosion level (0..2, default: 1)\n"
@@ -377,6 +378,10 @@ int main(int argc, char **argv)
     }
     if (strcmp(argv[i], "--generate") == 0) {
       scfg.use_worldgen = 1;
+      continue;
+    }
+    if (strcmp(argv[i], "--reveal") == 0) {
+      scfg.reveal_map = 1;
       continue;
     }
     if (strcmp(argv[i], "--no-landmarks") == 0) {

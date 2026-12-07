@@ -147,6 +147,7 @@ typedef struct smac_sim_tile {
     uint8_t region;
     uint8_t rockiness;
     uint8_t rainfall_raw;
+    uint8_t sav_climate; /* 0: use rainfall_raw; 1: Arid, 2: Moist, 3: Rainy. */
     uint8_t visibility_mask;
     int8_t owner;
     uint16_t landmarks;

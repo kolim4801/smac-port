@@ -476,6 +476,7 @@ int smac_session_open(smac_session *s, const smac_session_cfg *cfg, smac_seats *
     tmp.vh = cfg->vh;
     tmp.loaded = 1;
     smac_ui_init(&tmp.ui, &tmp.world, seats_opt, tmp.vw, tmp.vh);
+    tmp.ui.reveal_map = cfg->reveal_map;
     if (seats_opt && smac_ui_count_humans(&tmp.world) >= 2) {
         int i = 0;
         for (; i < SMAC_INPUT_MAX_DEVICES; ++i)

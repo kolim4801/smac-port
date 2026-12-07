@@ -3,7 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #define SHROUD 0x000000FFu
-#define SHROUD_GRID 0x0B1B2EFFu
+#define SHROUD_GRID 0x081524FFu
 enum { TERRAIN, OBJECTS, HUD };
 typedef struct {
     uint32_t *fb;
@@ -42,29 +42,45 @@ static int32_t wrapped_x(const smac_world *w, int64_t gx) {
     return smac_world_wrap_x(w, (int32_t)(gx % (int64_t)w->axis_x));
 }
 typedef struct { int x, y, flat_y; } point;
+static const int corner_offsets[4][4][2] = {
+    {{0,0}, {-1,-1}, {1,-1}, {0,-2}}, {{0,0}, {1,-1}, {1,1}, {2,0}},
+    {{0,0}, {-1,1}, {1,1}, {0,2}}, {{0,0}, {-1,-1}, {-1,1}, {-2,0}}
+};
+static int tile_contour_val(const smac_sim_tile *t) {
+    if (!t) return 30;
+    if (t->altitude_level <= 2 && t->contour >= 60)
+        return t->altitude_level == 0 ? 12 : t->altitude_level == 1 ? 30 : 50;
+    if (t->contour > 0) return t->contour;
+    return t->altitude_level == 0 ? 12 : t->altitude_level == 1 ? 30 :
+           t->altitude_level == 2 ? 50 : 62 + (t->altitude_level - 3) * 20;
+}
+static const smac_sim_tile *relative_tile(const smac_world *w, int32_t tx, int32_t ty,
+                                         int dx, int dy) {
+    int64_t y = (int64_t)ty + dy;
+    return y < 0 || y >= w->axis_y ? NULL :
+        smac_world_tile_at_const(w, wrapped_x(w, (int64_t)tx + dx), (int32_t)y);
+}
 static int corner_elev(const smac_world *w, uint8_t viewer_faction,
                        int32_t tx, int32_t ty, int e, const int offsets[4][2]) {
     int sum = 0, n = 0;
     for (int i = 0; i < 4; ++i) {
         int64_t y = (int64_t)ty + offsets[i][1];
-        if (y < 0 || y > INT32_MAX) continue;
+        if (y < 0 || y >= w->axis_y) continue;
         int32_t x = wrapped_x(w, (int64_t)tx + offsets[i][0]);
+        if (viewer_faction > 0 && !smac_world_tile_visible(w, x, (int32_t)y, viewer_faction))
+            return 0;
         const smac_sim_tile *t = smac_world_tile_at_const(w, x, (int32_t)y);
         if (!t) continue;
-        if (viewer_faction > 0 && !smac_world_tile_visible(w, x, (int32_t)y, viewer_faction)) return 0;
         ++n;
-        sum += (int)max(0, (int)t->altitude_level - SMAC_MAP_SEA_LEVEL_MAX);
+        sum += tile_contour_val(t);
     }
-    return n ? sum * e / n : 0;
+    int vc = n ? sum / n : 30;
+    return vc > 60 ? ((vc - 60) * e + 10) / 20 : 0;
 }
 static void tile_corner_elevations(const smac_world *w, uint8_t viewer_faction,
                                    int32_t tx, int32_t ty, int e, int h[4]) {
-    static const int offsets[4][4][2] = {
-        {{0,0}, {-1,-1}, {1,-1}, {0,-2}}, {{0,0}, {1,-1}, {1,1}, {2,0}},
-        {{0,0}, {-1,1}, {1,1}, {0,2}}, {{0,0}, {-1,-1}, {-1,1}, {-2,0}}
-    };
     for (int corner = 0; corner < 4; ++corner)
-        h[corner] = corner_elev(w, viewer_faction, tx, ty, e, offsets[corner]);
+        h[corner] = corner_elev(w, viewer_faction, tx, ty, e, corner_offsets[corner]);
 }
 int smac_iso_tile_to_screen(const smac_world *w, const smac_iso_camera *cam,
                             uint8_t viewer_faction, int32_t tx, int32_t ty,
@@ -184,14 +200,14 @@ static const smac_iso_swatch *valid_swatch(const smac_iso_assets *assets, enum s
     const smac_iso_swatch *s = &assets->biomes[b];
     return (s->rgba && s->width && s->height) ? s : NULL;
 }
-typedef struct {
-    const smac_iso_swatch *swatch;
-    uint32_t fill;
-    uint8_t diff; /* 0 = same, 1 = biome blend, 2 = land/sea shoreline */
-} blend_neighbor;
+static const uint32_t fallback[SMAC_ISO_BIOME_COUNT] = {
+    0x15334EFFu, 0x286481FFu, 0x887150FFu, 0x697944FFu,
+    0x3E743FFFu, 0xB39558FFu, 0x777779FFu, 0x995061FFu
+};
+#define KNOWN_TERRAIN_ITEMS (SMAC_ITEM_RIVER | SMAC_ITEM_MONOLITH | SMAC_ITEM_BONUS_RES)
 static uint32_t shade_mul256(uint32_t rgba, uint32_t m)
 {
-    if (m == 256u) return rgba;
+    if (m == 256u) return rgba | 255u;
     uint32_t r = (((rgba >> 24) & 255u) * m) >> 8;
     uint32_t g = (((rgba >> 16) & 255u) * m) >> 8;
     uint32_t b = (((rgba >> 8) & 255u) * m) >> 8;
@@ -200,29 +216,266 @@ static uint32_t shade_mul256(uint32_t rgba, uint32_t m)
     if (b > 255u) b = 255u;
     return (r << 24) | (g << 16) | (b << 8) | 255u;
 }
-static uint32_t sample_terrain_px(const smac_iso_swatch *s, uint32_t fill,
-                                  int light, int64_t wx, int64_t wy)
+static uint32_t sample_terrain_px(const smac_iso_swatch *s, uint32_t fill, int u, int v)
 {
-    if (s) {
-        int64_t sx = ((wx % s->width) + s->width) % s->width;
-        int64_t sy = ((wy % s->height) + s->height) % s->height;
-        uint32_t px = s->rgba[(size_t)sy * s->width + (size_t)sx];
-        return light == 100 ? px : shade_rgb(px, light, 100);
-    }
-    return fill;
+    if (!s) return fill;
+    /* The original swatches are 56 square; tolerate smaller synthetic swatches. */
+    unsigned x = (unsigned)u, y = (unsigned)v;
+    if (x >= s->width) x %= s->width;
+    if (y >= s->height) y %= s->height;
+    return s->rgba[(size_t)y * s->width + x] | 255u;
 }
-static void draw_tri(const canvas *c, point a, point b, point d, const smac_iso_swatch *s,
-                     uint32_t fill, uint32_t edge_w, uint32_t edge_v,
-                     const blend_neighbor *nb_w, const blend_neighbor *nb_v,
-                     const blend_neighbor *nb_corner,
-                     int light, int32_t tx, int32_t ty) {
-    static const int8_t coast_wave[16] = {0, 2, 4, 5, 4, 2, 0, -2, -4, -5, -4, -2, 0, 1, -1, 0};
+static int tile_rain(const smac_sim_tile *t)
+{
+    if (!t) return 10;
+    if (t->landmarks & SMAC_LM_JUNGLE) return 255;
+    if (t->sav_climate > 0)
+        return t->sav_climate == 1 ? 10 : t->sav_climate == 2 ? 92 : 248;
+    return t->rainfall_raw < 0x40u ? 10 : t->rainfall_raw < 0x80u ? 92 : 248;
+}
+typedef struct { int contour, rain, shade; } terrain_vertex;
+static terrain_vertex corner_vertex(const smac_world *w, uint8_t viewer_faction,
+                                     const smac_sim_tile *self_t, int32_t tx, int32_t ty, int k)
+{
+    static const int vertex_sum[4] = {-1, 1, 1, -1};
+    int contours[4], sum = 0, rain = 0, n = 0, slope = 0;
+    for (int i = 0; i < 4; ++i) {
+        int32_t nx = wrapped_x(w, (int64_t)tx + corner_offsets[k][i][0]);
+        int32_t ny = ty + corner_offsets[k][i][1];
+        if (viewer_faction > 0 && !smac_world_tile_visible(w, nx, ny, viewer_faction)) {
+            contours[i] = tile_contour_val(self_t);
+            continue;
+        }
+        const smac_sim_tile *t = relative_tile(w, tx, ty, corner_offsets[k][i][0],
+                                               corner_offsets[k][i][1]);
+        contours[i] = t ? tile_contour_val(t) : -1;
+        if (t) { sum += contours[i]; rain += tile_rain(t); ++n; }
+    }
+    terrain_vertex v = {n ? sum / n : tile_contour_val(self_t),
+                        n ? rain / n : tile_rain(self_t), 256};
+    for (int i = 0; i < 4; ++i) {
+        int sign = corner_offsets[k][i][0] + corner_offsets[k][i][1] < vertex_sum[k] ? 1 : -1;
+        slope += sign * (contours[i] < 0 ? v.contour : contours[i]);
+    }
+    v.shade = (int)max(196, min(316, 256 + slope * 3 / 2));
+    return v;
+}
+static terrain_vertex center_vertex(const smac_world *w, uint8_t viewer_faction,
+                                     const smac_sim_tile *t,
+                                     int32_t tx, int32_t ty)
+{
+    static const int offsets[4][2] = {{-2,0}, {0,-2}, {2,0}, {0,2}};
+    int contours[4];
+    for (int i = 0; i < 4; ++i) {
+        int32_t nx = wrapped_x(w, (int64_t)tx + offsets[i][0]);
+        int32_t ny = ty + offsets[i][1];
+        contours[i] = viewer_faction > 0 && !smac_world_tile_visible(w, nx, ny, viewer_faction)
+            ? tile_contour_val(t)
+            : tile_contour_val(relative_tile(w, tx, ty, offsets[i][0], offsets[i][1]));
+    }
+    int slope = contours[0] + contours[1] - contours[2] - contours[3];
+    return (terrain_vertex){tile_contour_val(t), tile_rain(t),
+                           (int)max(196, min(316, 256 + slope * 3 / 2))};
+}
+typedef struct { unsigned cell, rot; } blob_cell;
+static unsigned rot1(unsigned m) { return ((m >> 1) | ((m & 1u) << 3)) & 15u; }
+static blob_cell blob_15_lookup(unsigned edges, unsigned corners)
+{
+    static const uint8_t ce[15] = {0,1,3,3,5,7,7,7,7,15,15,15,15,15,15};
+    static const uint8_t cc[15] = {0,0,0,1,0,0,1,2,3,0,8,9,10,11,15};
+    unsigned gated = 0;
+    for (unsigned i = 0; i < 4; ++i)
+        if ((edges & ((1u << i) | (1u << ((i + 1) & 3u)))) ==
+                     ((1u << i) | (1u << ((i + 1) & 3u)))) gated |= corners & (1u << i);
+    corners = gated;
+    for (unsigned rot = 0; rot < 4; ++rot) {
+        for (unsigned cell = 0; cell < 15; ++cell)
+            if (edges == ce[cell] && corners == cc[cell]) return (blob_cell){cell, rot};
+        edges = rot1(edges); corners = rot1(corners);
+    }
+    return (blob_cell){0, 0};
+}
+static blob_cell neighbor_blob(const smac_sim_tile *const neighbors[8], const uint32_t items[8],
+                               uint32_t flags, uint16_t lm_flags, int sea)
+{
+    unsigned edges = 0, corners = 0;
+    for (unsigned i = 0; i < 4; ++i) {
+        unsigned ed = 2 * i + 1, cd = (2 * i + 2) & 7u;
+        if (neighbors[ed] && ((items[ed] & flags) || (neighbors[ed]->landmarks & lm_flags)) &&
+            (neighbors[ed]->altitude_level <= 2) == sea) edges |= 1u << i;
+        if (neighbors[cd] && ((items[cd] & flags) || (neighbors[cd]->landmarks & lm_flags)) &&
+            (neighbors[cd]->altitude_level <= 2) == sea) corners |= 1u << i;
+    }
+    return blob_15_lookup(edges, corners);
+}
+static unsigned rotated_index(int u, int v, unsigned rot)
+{
+    switch (rot) {
+    case 1: return (unsigned)((55 - u) * 56 + v);
+    case 2: return (unsigned)((55 - v) * 56 + 55 - u);
+    case 3: return (unsigned)(u * 56 + 55 - v);
+    default: return (unsigned)(v * 56 + u);
+    }
+}
+typedef struct {
+    const uint32_t *rgba;
+    unsigned rot;
+    int green;
+} terrain_overlay;
+typedef struct {
+    const smac_iso_assets *assets;
+    const smac_iso_swatch *land, *shelf, *deep;
+    uint32_t fill, edges[4], cursor;
+    unsigned col, border_mask, overlay_count;
+    terrain_overlay overlays[14], sea_fungus;
+    int explored, sight, grid, atlases;
+    int64_t world_u, world_v;
+} terrain_paint;
+static void add_overlay(terrain_paint *paint, const uint32_t *rgba, unsigned rot, int green)
+{
+    if (rgba && paint->overlay_count < sizeof paint->overlays / sizeof paint->overlays[0])
+        paint->overlays[paint->overlay_count++] = (terrain_overlay){rgba, rot, green};
+}
+static uint32_t overlay_pixel(uint32_t color, const terrain_overlay *o, int u, int v, int alpha)
+{
+    if (!o->rgba) return color;
+    uint32_t p = o->rgba[rotated_index(u, v, o->rot)];
+    unsigned a = p & 255u;
+    if (!a) return color;
+    if (o->green) p = mix_rgba(p, 0x74AC4EFFu, 32);
+    return mix_rgba(color, p, (int)(a * (unsigned)alpha + 127u) / 255);
+}
+static void terrain_overlays(terrain_paint *paint, const smac_world *w, const smac_sim_tile *t,
+                              int32_t tx, int32_t ty, uint8_t viewer, uint32_t items)
+{
+    if (!paint->atlases || (!items && !t->rockiness && !(t->landmarks & SMAC_LM_JUNGLE))) return;
+    const smac_iso_assets *a = paint->assets;
+    const smac_sim_tile *neighbors[8] = {0};
+    uint32_t known[8] = {0};
+    for (int dir = SMAC_DIR_N; dir < SMAC_DIR_COUNT; ++dir) {
+        int32_t nx, ny;
+        if (smac_world_step(w, tx, ty, (smac_dir)dir, &nx, &ny)) continue;
+        const smac_sim_tile *nb = smac_world_tile_at_const(w, nx, ny);
+        if (!nb || (viewer && !smac_world_tile_visible(w, nx, ny, viewer))) continue;
+        neighbors[dir] = nb;
+        known[dir] = (!viewer || smac_world_tile_in_sight(w, nx, ny, viewer)) ?
+                     nb->items : nb->items & KNOWN_TERRAIN_ITEMS;
+    }
+    int sea = t->altitude_level <= SMAC_MAP_SEA_LEVEL_MAX;
+    if (sea && (items & SMAC_ITEM_FUNGUS)) {
+        blob_cell b = neighbor_blob(neighbors, known, SMAC_ITEM_FUNGUS, 0, 1);
+        paint->sea_fungus = (terrain_overlay){a->sea_fungus[b.cell], b.rot, 0};
+    }
+    if (t->rockiness) {
+        unsigned rocky = (((tx >> 1) + ty) & 1) ? 2u : 0u;
+        if (t->rockiness >= 2) ++rocky;
+        add_overlay(paint, a->rocky_overlays[rocky], 0, 0);
+    }
+    if (items & (SMAC_ITEM_FARM | SMAC_ITEM_ENRICHER)) {
+        blob_cell b = neighbor_blob(neighbors, known, SMAC_ITEM_FARM | SMAC_ITEM_ENRICHER, 0, 0);
+        add_overlay(paint, a->farm_blobs[b.cell], b.rot, (items & SMAC_ITEM_ENRICHER) != 0);
+    }
+    if (items & SMAC_ITEM_RIVER) {
+        unsigned mask = 0;
+        static const unsigned dirs[4] = {SMAC_DIR_SE, SMAC_DIR_SW, SMAC_DIR_NW, SMAC_DIR_NE};
+        for (unsigned bit = 0; bit < 4; ++bit) {
+            unsigned d = dirs[bit];
+            if (neighbors[d] && ((known[d] & SMAC_ITEM_RIVER) ||
+                                 neighbors[d]->altitude_level <= 2)) mask |= 1u << bit;
+        }
+        add_overlay(paint, a->river_masks[mask], 0, 0);
+    }
+    if (!sea && ((items & SMAC_ITEM_FOREST) || (t->landmarks & SMAC_LM_JUNGLE))) {
+        blob_cell b = neighbor_blob(neighbors, known, SMAC_ITEM_FOREST, SMAC_LM_JUNGLE, 0);
+        add_overlay(paint, a->forest_blobs[b.cell], b.rot, 0);
+    }
+    if (items & (SMAC_ITEM_ROAD | SMAC_ITEM_MAGTUBE)) {
+        int tube = (items & SMAC_ITEM_MAGTUBE) != 0;
+        const uint32_t *const *spokes = tube ? (const uint32_t *const *)a->magtube_spokes :
+                                                            (const uint32_t *const *)a->road_spokes;
+        uint32_t flags = tube ? SMAC_ITEM_MAGTUBE | SMAC_ITEM_BASE :
+                               SMAC_ITEM_ROAD | SMAC_ITEM_MAGTUBE | SMAC_ITEM_BASE;
+        add_overlay(paint, spokes[0], 0, 0);
+        for (unsigned dir = SMAC_DIR_N; dir < SMAC_DIR_COUNT; ++dir)
+            if (known[dir] & flags) add_overlay(paint, spokes[dir == SMAC_DIR_N ? 8 : dir], 0, 0);
+    }
+    if (!sea && (items & SMAC_ITEM_FUNGUS)) {
+        blob_cell b = neighbor_blob(neighbors, known, SMAC_ITEM_FUNGUS, 0, 0);
+        add_overlay(paint, a->land_fungus[b.cell], b.rot, 0);
+    }
+}
+static terrain_paint terrain_material(const smac_iso_assets *a, const smac_sim_tile *t,
+                                       int32_t tx, int32_t ty, int explored, int sight)
+{
+    enum smac_iso_biome b = pick_biome(t, sight);
+    terrain_paint paint = {.assets = a, .land = valid_swatch(a, b),
+        .shelf = valid_swatch(a, SMAC_ISO_BIOME_SHELF),
+        .deep = valid_swatch(a, SMAC_ISO_BIOME_DEEP_SEA), .fill = fallback[b],
+        .col = ((uint32_t)tx * 7u + (uint32_t)ty * 13u) & 3u,
+        .explored = explored, .sight = sight, .atlases = a && a->has_terrain_atlases,
+        .world_u = ((int64_t)tx + ty) / 2 * 56,
+        .world_v = (-(int64_t)tx + ty) / 2 * 56};
+    return paint;
+}
+static uint32_t terrain_color(const terrain_paint *paint, int u, int v,
+                               int contour, int rain, int shade, int *water)
+{
+    /* Map the 55-texel endpoint onto the next 56-texel cell's origin so the
+     * noise agrees exactly on shared edges, including cylindrical wrap. */
+    static const int8_t wave[8] = {0, 9, 13, 9, 0, -9, -13, -9};
+    int64_t wu = paint->world_u + u * 56 / 55, wv = paint->world_v + v * 56 / 55;
+    int wobble = wave[(uint64_t)wu & 7u] + wave[(uint64_t)wv & 7u];
+    int cp = contour + wobble;
+    *water = cp < 960;
+    uint32_t color;
+    if (*water) {
+        int depth = 960 - cp;
+        uint32_t shelf = sample_terrain_px(paint->shelf, fallback[SMAC_ISO_BIOME_SHELF], u, v);
+        uint32_t deep = sample_terrain_px(paint->deep, fallback[SMAC_ISO_BIOME_DEEP_SEA], u, v);
+        deep = (((((deep >> 24) & 255u) * 225u) >> 8) << 24) |
+               (((((deep >> 16) & 255u) * 168u) >> 8) << 16) |
+               (((((deep >> 8) & 255u) * 226u) >> 8) << 8) | 255u;
+        color = depth < 220 ? mix_rgba(deep, shelf, (220 - depth) * 184 / 220) : deep;
+        if (depth >= 240) color = shade_mul256(color, (uint32_t)max(224, 256 - (depth - 240) / 36));
+        color = overlay_pixel(color, &paint->sea_fungus, u, v, 92);
+    } else {
+        color = sample_terrain_px(paint->land, paint->fill, u, v);
+        if (paint->atlases) {
+            int scaled = rain * 7, row = scaled / 255, frac = scaled - row * 255;
+            const uint32_t *lo = paint->assets->land_swatches[row][paint->col];
+            const uint32_t *hi = paint->assets->land_swatches[row < 7 ? row + 1 : row][paint->col];
+            size_t idx = (size_t)v * 56 + (unsigned)u;
+            if (lo) color = lo[idx] | 255u;
+            if (hi && frac) color = mix_rgba(color, hi[idx], (frac * 256 + 127) / 255);
+        }
+        if (cp < 996) color = shade_mul256(color, 196);
+        for (unsigned i = 0; i < paint->overlay_count; ++i)
+            color = overlay_pixel(color, &paint->overlays[i], u, v, 256);
+        color = shade_mul256(color, (uint32_t)shade);
+    }
+    return paint->sight ? color : shade_mul256(color, 174);
+}
+typedef struct { int64_t row, dx, dy; } terrain_plane;
+static terrain_plane attribute_plane(point a, point b, point d, int av, int bv, int dv,
+                                       int64_t area, int64_t left, int64_t top)
+{
+    terrain_plane p;
+    /* Set up once per triangle. The pixel loop only adds fixed-point planes. */
+    p.dx = (((int64_t)bv - av) * (d.y - a.y) - ((int64_t)dv - av) * (b.y - a.y)) * 65536 / area;
+    p.dy = (((int64_t)dv - av) * (b.x - a.x) - ((int64_t)bv - av) * (d.x - a.x)) * 65536 / area;
+    p.row = (int64_t)av * 65536 + p.dx * (left - a.x) + p.dy * (top - a.y);
+    return p;
+}
+static void draw_tri(const canvas *c, point a, point b, point d,
+                      terrain_vertex va, terrain_vertex vb, terrain_vertex vd,
+                      int bu, int bv, int du, int dv, const terrain_paint *paint, unsigned edge)
+{
     int64_t area = cross(a, b, d.x, d.y);
     if (!area) return;
     if (area < 0) {
-        point tmp = b; b = d; d = tmp;
-        uint32_t te = edge_w; edge_w = edge_v; edge_v = te;
-        const blend_neighbor *tn = nb_w; nb_w = nb_v; nb_v = tn;
+        point p = b; b = d; d = p;
+        terrain_vertex v = vb; vb = vd; vd = v;
+        int t = bu; bu = du; du = t; t = bv; bv = dv; dv = t;
         area = -area;
     }
     int64_t left = max(-c->sx, min(a.x, min(b.x, d.x)));
@@ -230,150 +483,49 @@ static void draw_tri(const canvas *c, point a, point b, point d, const smac_iso_
     int64_t top = max(-c->sy, min(a.y, min(b.y, d.y)));
     int64_t bottom = min((int64_t)c->vh - c->sy - 1, max(a.y, max(b.y, d.y)));
     if (left > right || top > bottom) return;
-
-    int64_t ab = max(abs(a.x - b.x), abs(a.y - b.y));
-    int64_t da = max(abs(d.x - a.x), abs(d.y - a.y));
-    int64_t u_row = cross(b, d, left, top);
-    int64_t v_row = cross(d, a, left, top);
-    int64_t w_row = cross(a, b, left, top);
-    int64_t du_dx = b.y - d.y, dv_dx = d.y - a.y, dw_dx = a.y - b.y;
-    int64_t du_dy = d.x - b.x, dv_dy = a.x - d.x, dw_dy = b.x - a.x;
-
-    int has_blend = (nb_w && nb_w->diff) || (nb_v && nb_v->diff) || (nb_corner && nb_corner->diff);
-    if (!s && !has_blend) {
-        for (int64_t y = top; y <= bottom; ++y) {
-            int64_t u = u_row, v = v_row, w = w_row;
-            size_t fb_idx = (size_t)(c->sy + y) * c->vw + (size_t)(c->sx + left);
-            for (int64_t x = left; x <= right; ++x, ++fb_idx) {
-                if ((u | v | w) >= 0) {
-                    /* Keep the outline inside the mesh and leave the shared diagonal unmarked. */
-                    uint32_t color = (edge_w && w < ab) ? edge_w :
-                                     (edge_v && v < da) ? edge_v : fill;
-                    if (color) {
-                        c->fb[fb_idx] = color;
-                        c->zrow[fb_idx] = c->row;
-                    }
-                }
-                u += du_dx; v += dv_dx; w += dw_dx;
-            }
-            u_row += du_dy; v_row += dv_dy; w_row += dw_dy;
-        }
-        return;
+    int64_t wa_row = cross(b, d, left, top), wb_row = cross(d, a, left, top), wd_row = cross(a, b, left, top);
+    int64_t ax = b.y - d.y, bx = d.y - a.y, dx = a.y - b.y;
+    int64_t ay = d.x - b.x, by = a.x - d.x, dy = b.x - a.x;
+    int64_t edge_width = max(abs(b.x - d.x), abs(b.y - d.y));
+    terrain_plane up = {0}, vp = {0}, cp = {0}, rp = {0}, sp = {0};
+    if (paint->explored) {
+        up = attribute_plane(a, b, d, 27 * 256, bu * 256, du * 256, area, left, top);
+        vp = attribute_plane(a, b, d, 27 * 256, bv * 256, dv * 256, area, left, top);
+        cp = attribute_plane(a, b, d, va.contour * 16, vb.contour * 16, vd.contour * 16, area, left, top);
+        rp = attribute_plane(a, b, d, va.rain, vb.rain, vd.rain, area, left, top);
+        sp = attribute_plane(a, b, d, va.shade, vb.shade, vd.shade, area, left, top);
     }
-
-    int64_t world_x = (int64_t)tx * (c->tw / 2);
-    int64_t world_y = (int64_t)ty * (c->th / 2);
-    uint32_t mul = (light == 100) ? 256u : (uint32_t)((light * 256 + 50) / 100);
-    uint64_t inv_area = ((UINT64_C(1) << 24) + (uint64_t)area - 1u) / (uint64_t)area;
-    int32_t fy_bias = c->th + 64;
-    int64_t afy = (int64_t)a.flat_y + fy_bias;
-    int64_t bfy = (int64_t)b.flat_y + fy_bias;
-    int64_t dfy = (int64_t)d.flat_y + fy_bias;
-    int32_t sw = s ? s->width : 1, sh = s ? s->height : 1;
-    int32_t sx_start = s ? (int32_t)(((world_x + left) % sw + sw) % sw) : 0;
-    int32_t base_sy = s ? (int32_t)((world_y % sh + sh) % sh) : 0;
-
-    int64_t thresh_w_base = (nb_w && nb_w->diff) ? area * (nb_w->diff >= 2 ? 42 : 28) / 100 : 0;
-    int64_t thresh_v_base = (nb_v && nb_v->diff) ? area * (nb_v->diff >= 2 ? 42 : 28) / 100 : 0;
-    int64_t thresh_c = (nb_corner && nb_corner->diff) ? area * 66 / 100 : area + 1;
-    int64_t thresh_w_band = thresh_w_base > 0 ? thresh_w_base + (area >> 4) : 0;
-    int64_t thresh_v_band = thresh_v_base > 0 ? thresh_v_base + (area >> 4) : 0;
-    uint64_t inv_tw = thresh_w_base > 0 ? (UINT64_C(128) << 16) / (uint64_t)thresh_w_base : 0u;
-    uint64_t inv_tv = thresh_v_base > 0 ? (UINT64_C(128) << 16) / (uint64_t)thresh_v_base : 0u;
-    uint64_t inv_tc = (nb_corner && nb_corner->diff && area > thresh_c)
-                      ? (UINT64_C(128) << 16) / (uint64_t)(area - thresh_c) : 0u;
-    int32_t nw_w = (nb_w && nb_w->swatch) ? nb_w->swatch->width : 1;
-    int32_t nw_h = (nb_w && nb_w->swatch) ? nb_w->swatch->height : 1;
-    int32_t nv_w = (nb_v && nb_v->swatch) ? nb_v->swatch->width : 1;
-    int32_t nv_h = (nb_v && nb_v->swatch) ? nb_v->swatch->height : 1;
-    int32_t nc_w = (nb_corner && nb_corner->swatch) ? nb_corner->swatch->width : 1;
-    int32_t nc_h = (nb_corner && nb_corner->swatch) ? nb_corner->swatch->height : 1;
-    int32_t base_sy_w = (nb_w && nb_w->swatch) ? (int32_t)((world_y % nw_h + nw_h) % nw_h) : 0;
-    int32_t base_sy_v = (nb_v && nb_v->swatch) ? (int32_t)((world_y % nv_h + nv_h) % nv_h) : 0;
-    int32_t base_sy_c = (nb_corner && nb_corner->swatch) ? (int32_t)((world_y % nc_h + nc_h) % nc_h) : 0;
-    int32_t sx_w_start = (nb_w && nb_w->swatch) ? (int32_t)(((world_x + left) % nw_w + nw_w) % nw_w) : 0;
-    int32_t sx_v_start = (nb_v && nb_v->swatch) ? (int32_t)(((world_x + left) % nv_w + nv_w) % nv_w) : 0;
-    int32_t sx_c_start = (nb_corner && nb_corner->swatch) ? (int32_t)(((world_x + left) % nc_w + nc_w) % nc_w) : 0;
-
     for (int64_t y = top; y <= bottom; ++y) {
-        int64_t u = u_row, v = v_row, w = w_row;
-        int32_t sx = sx_start, sx_w = sx_w_start, sx_v = sx_v_start, sx_c = sx_c_start;
-        int64_t wx = world_x + left;
-        size_t fb_idx = (size_t)(c->sy + y) * c->vw + (size_t)(c->sx + left);
-        for (int64_t x = left; x <= right; ++x, ++fb_idx, ++wx) {
-            if ((u | v | w) >= 0) {
-                uint32_t color;
-                if (edge_w && w < ab) {
-                    color = edge_w;
-                } else if (edge_v && v < da) {
-                    color = edge_v;
-                } else if (fill) {
-                    int64_t fy_num = u * afy + v * bfy + w * dfy;
-                    int32_t flat_y = (int32_t)(((uint64_t)fy_num * inv_area) >> 24) - fy_bias;
-                    if (s) {
-                        int32_t sy = base_sy + flat_y;
-                        while (sy < 0) sy += sh;
-                        while (sy >= sh) sy -= sh;
-                        color = shade_mul256(s->rgba[(size_t)sy * (size_t)sw + (size_t)sx], mul);
-                    } else {
-                        color = fill;
+        int64_t wa = wa_row, wb = wb_row, wd = wd_row;
+        int64_t u = up.row, v = vp.row, contour = cp.row, rain = rp.row, shade = sp.row;
+        size_t idx = (size_t)(c->sy + y) * c->vw + (size_t)(c->sx + left);
+        for (int64_t x = left; x <= right; ++x, ++idx) {
+            if ((wa | wb | wd) >= 0) {
+                int outer = wa < edge_width, water = 0;
+                uint32_t color = SHROUD;
+                if (paint->explored) {
+                    int tu = (int)max(0, min(55, (u + 8388608) >> 24));
+                    int tv = (int)max(0, min(55, (v + 8388608) >> 24));
+                    color = terrain_color(paint, tu, tv, (int)((contour + 32768) >> 16),
+                        (int)max(0, min(255, (rain + 32768) >> 16)),
+                        (int)max(196, min(316, (shade + 32768) >> 16)), &water);
+                    if (outer && (edge == 0 || edge == 3) && paint->grid)
+                        color = mix_rgba(color, 0x04080EFFu, water ? 14 : 44);
+                    if (outer && (paint->border_mask & (1u << edge))) {
+                        unsigned dash = (unsigned)(c->sx + x + c->sy + y) % 6u;
+                        if (dash < 3) color = paint->edges[edge];
+                        else if (dash == 3) color = mix_rgba(color, 0x04080EFFu, 112);
                     }
-                    if (w < thresh_w_band) {
-                        int32_t wy = (int32_t)world_y + flat_y;
-                        int64_t tw = thresh_w_base + ((area * coast_wave[((wx >> 2) ^ (wy >> 1)) & 15]) >> 7);
-                        if (tw > 0 && w < tw) {
-                            int32_t alpha = (int32_t)(((uint64_t)(tw - w) * inv_tw) >> 16);
-                            uint32_t nc = nb_w->fill;
-                            if (nb_w->swatch) {
-                                int32_t nsy = base_sy_w + flat_y;
-                                while (nsy < 0) nsy += nw_h;
-                                while (nsy >= nw_h) nsy -= nw_h;
-                                nc = shade_mul256(nb_w->swatch->rgba[(size_t)nsy * (size_t)nw_w + (size_t)sx_w], mul);
-                            }
-                            color = mix_rgba(color, nc, alpha);
-                        }
-                    }
-                    if (v < thresh_v_band) {
-                        int32_t wy = (int32_t)world_y + flat_y;
-                        int64_t tv = thresh_v_base + ((area * coast_wave[((wx >> 1) + (wy >> 2)) & 15]) >> 7);
-                        if (tv > 0 && v < tv) {
-                            int32_t alpha = (int32_t)(((uint64_t)(tv - v) * inv_tv) >> 16);
-                            uint32_t nc = nb_v->fill;
-                            if (nb_v->swatch) {
-                                int32_t nsy = base_sy_v + flat_y;
-                                while (nsy < 0) nsy += nv_h;
-                                while (nsy >= nv_h) nsy -= nv_h;
-                                nc = shade_mul256(nb_v->swatch->rgba[(size_t)nsy * (size_t)nv_w + (size_t)sx_v], mul);
-                            }
-                            color = mix_rgba(color, nc, alpha);
-                        }
-                    }
-                    if (u > thresh_c && inv_tc) {
-                        int32_t alpha = (int32_t)(((uint64_t)(u - thresh_c) * inv_tc) >> 16);
-                        uint32_t nc = nb_corner->fill;
-                        if (nb_corner->swatch) {
-                            int32_t nsy = base_sy_c + flat_y;
-                            while (nsy < 0) nsy += nc_h;
-                            while (nsy >= nc_h) nsy -= nc_h;
-                            nc = shade_mul256(nb_corner->swatch->rgba[(size_t)nsy * (size_t)nc_w + (size_t)sx_c], mul);
-                        }
-                        color = mix_rgba(color, nc, alpha);
-                    }
-                } else {
-                    color = 0u;
-                }
-                if (color) {
-                    c->fb[fb_idx] = color;
-                    c->zrow[fb_idx] = c->row;
-                }
+                } else if (outer && (edge == 0 || edge == 3) && paint->grid) color = SHROUD_GRID;
+                if (outer && paint->cursor) color = paint->cursor;
+                c->fb[idx] = color;
+                c->zrow[idx] = c->row;
             }
-            u += du_dx; v += dv_dx; w += dw_dx;
-            if (++sx == sw) sx = 0;
-            if (++sx_w == nw_w) sx_w = 0;
-            if (++sx_v == nv_w) sx_v = 0;
-            if (++sx_c == nc_w) sx_c = 0;
+            wa += ax; wb += bx; wd += dx;
+            u += up.dx; v += vp.dx; contour += cp.dx; rain += rp.dx; shade += sp.dx;
         }
-        u_row += du_dy; v_row += dv_dy; w_row += dw_dy;
+        wa_row += ay; wb_row += by; wd_row += dy;
+        up.row += up.dy; vp.row += vp.dy; cp.row += cp.dy; rp.row += rp.dy; sp.row += sp.dy;
     }
 }
 void smac_iso_draw_tile_preview(const smac_world *w, smac_iso_assets *assets,
@@ -385,21 +537,18 @@ void smac_iso_draw_tile_preview(const smac_world *w, smac_iso_assets *assets,
     const smac_sim_tile *t = smac_world_tile_at_const(w, tx, ty);
     if (!t || (viewer_faction && !smac_world_tile_visible(w, tx, ty, viewer_faction))) return;
     int sight = !viewer_faction || smac_world_tile_in_sight(w, tx, ty, viewer_faction);
-    enum smac_iso_biome b = pick_biome(t, sight);
-    static const uint32_t prev_fallback[] = {
-        0x15334EFFu, 0x286481FFu, 0x887150FFu, 0x697944FFu, 0x3E743FFFu, 0xB39558FFu, 0x777779FFu, 0x995061FFu};
-    const smac_iso_swatch *sw = valid_swatch(assets, b);
-    uint32_t fill = prev_fallback[b];
-    for (int32_t dy = -hh; dy <= hh; ++dy) {
-        int32_t span = hw - (int32_t)(llabs(dy) * hw / hh);
-        int64_t py = (int64_t)cy + dy;
-        if (py < 0 || py >= vh) continue;
-        for (int32_t dx = -span; dx <= span; ++dx) {
-            int64_t px = (int64_t)cx + dx;
-            if (px < 0 || px >= vw) continue;
-            uint32_t col = sample_terrain_px(sw, fill, 105, (int64_t)tx * 40 + dx, (int64_t)ty * 20 + dy);
-            if (llabs(dx) >= span - 1 || llabs(dy) == hh) col = shade_rgb(col, 65, 100);
-            fb[(size_t)py * vw + (size_t)px] = col;
+    terrain_paint paint = terrain_material(assets, t, tx, ty, 1, sight);
+    uint32_t items = sight ? t->items : t->items & KNOWN_TERRAIN_ITEMS;
+    terrain_overlays(&paint, w, t, tx, ty, viewer_faction, items);
+    for (int64_t dy = max(-hh, -(int64_t)cy); dy <= min(hh, (int64_t)vh - cy - 1); ++dy) {
+        int64_t span = hw - llabs(dy) * hw / hh;
+        for (int64_t dx = max(-span, -(int64_t)cx); dx <= min(span, (int64_t)vw - cx - 1); ++dx) {
+            int u = (int)max(0, min(55, 27 + dx * 55 / (2 * (int64_t)hw) + dy * 55 / (2 * (int64_t)hh)));
+            int v = (int)max(0, min(55, 27 - dx * 55 / (2 * (int64_t)hw) + dy * 55 / (2 * (int64_t)hh)));
+            int water;
+            uint32_t col = terrain_color(&paint, u, v, tile_contour_val(t) * 16, tile_rain(t), 256, &water);
+            if (llabs(dx) >= span - 1 || llabs(dy) == hh) col = shade_mul256(col, 196);
+            fb[(size_t)(cy + dy) * vw + (size_t)(cx + dx)] = col;
         }
     }
 }
@@ -457,6 +606,9 @@ static const struct {
 };
 static void draw_improvements(const canvas *c, const point m[4], const smac_iso_assets *assets,
                               const smac_sim_tile *t, uint32_t items, int light) {
+    if (assets && assets->has_terrain_atlases)
+        items &= ~(SMAC_ITEM_RIVER | SMAC_ITEM_ROAD | SMAC_ITEM_FOREST |
+                   SMAC_ITEM_FARM | SMAC_ITEM_ENRICHER);
     if (items & (SMAC_ITEM_RIVER | SMAC_ITEM_ROAD)) {
         for (int x = -6; x <= 6; ++x) {
             if (items & SMAC_ITEM_RIVER)
@@ -562,7 +714,7 @@ static void draw_base_and_units(const canvas *c, const smac_world *w, smac_iso_a
         }
     } else if (b) {
         const char *pname = NULL;
-        if (!viewer_faction || b->faction_id == viewer_faction) {
+        if (b->faction_id == (viewer_faction ? viewer_faction : w->active_faction)) {
             if (b->prod_is_facility && w->rules && b->prod_id < w->rules->facility_count)
                 pname = w->rules->facilities[b->prod_id].name;
             else if (!b->prod_is_facility && b->prod_id < w->proto_count)
@@ -580,7 +732,7 @@ static void draw_base_and_units(const canvas *c, const smac_world *w, smac_iso_a
         uint32_t border_rgba = smac_iso_faction_color_ex(a, b->faction_id, SMAC_ISO_COLOR_BORDER) << 8 | 255u;
         int32_t line_h = smac_iso_font_line_height(a, SMAC_ISO_FONT_BOLD);
         int32_t pop_text_w = smac_iso_measure_text_ex(a, SMAC_ISO_FONT_BOLD, pop);
-        int64_t pop_w = (int64_t)pop_text_w + 6, badge_h = (int64_t)line_h + 4;
+        int64_t pop_w = (int64_t)pop_text_w + 4, badge_h = (int64_t)line_h + 2;
         int64_t size = max(pop_w, badge_h);
         int64_t bx = c->sx - (int64_t)c->tw * 26 / 80, by = c->sy - (int64_t)c->th * 26 / 40;
         if (pop_text_w >= 0 && size <= INT32_MAX - 4 &&
@@ -726,8 +878,6 @@ int smac_iso_render_world(const smac_world *w, smac_iso_assets *assets, const sm
     c.zrow = zrow;
     for (size_t i = 0; i < count; ++i) fb[i] = SHROUD;
     for (size_t i = 0; i < count; ++i) zrow[i] = INT32_MIN;
-    static const uint32_t fallback[] = {
-        0x15334EFFu, 0x286481FFu, 0x887150FFu, 0x697944FFu, 0x3E743FFFu, 0xB39558FFu, 0x777779FFu, 0x995061FFu};
     for (c.pass = TERRAIN; c.pass <= HUD; ++c.pass)
         for (int32_t ty = ty_min; ty <= ty_max; ++ty)
             for (int64_t gx = gx_min + ((gx_min + ty) & 1); gx <= gx_max; gx += 2) {
@@ -742,10 +892,9 @@ int smac_iso_render_world(const smac_world *w, smac_iso_assets *assets, const sm
                 if (c.pass == HUD && !sight) continue;
                 if (tile_mesh(w, cam, &c, tx, ty, viewer_faction, gx, p, horiz_pad)) continue;
                 c.row = ty;
-                uint32_t vis_items = !explored ? 0 : sight ? t->items :
-                    t->items & (SMAC_ITEM_RIVER | SMAC_ITEM_MONOLITH | SMAC_ITEM_BONUS_RES);
+                uint32_t vis_items = !explored ? 0 : sight ? t->items : (t->items & KNOWN_TERRAIN_ITEMS);
                 int light = max(55, min(145, 100 + (p[3].y - p[1].y) * 4 + (c.th + p[0].y - p[2].y) * 3));
-                if (!sight) light = light * 52 / 100;
+                if (!sight) light = light * 68 / 100;
                 if (c.pass != TERRAIN) {
                     c.sy = c.cy;
                     if (c.pass == OBJECTS && vis_items)
@@ -760,77 +909,40 @@ int smac_iso_render_world(const smac_world *w, smac_iso_assets *assets, const sm
                     }
                     continue;
                 }
-                enum smac_iso_biome b = pick_biome(t, sight);
-                const smac_iso_swatch *s = explored ? valid_swatch(assets, b) : NULL;
-                uint32_t fill = explored ? shade_rgb(fallback[b], light, 100) : SHROUD;
-                uint32_t grid = cam->hide_grid ? 0u : (explored ? shade_rgb(0x101822FFu, light, 100) : SHROUD_GRID);
-                uint32_t edges[4] = {grid, grid, grid, grid};
-                blend_neighbor nb[4] = {0}, cnb[2] = {0};
+                terrain_paint paint = terrain_material(assets, t, tx, ty, explored, sight);
+                paint.grid = !cam->hide_grid;
+                terrain_vertex vc[4] = {{30,28,256},{30,28,256},{30,28,256},{30,28,256}}, vcenter = vc[0];
                 if (explored) {
-                    static const int eoff[4][2] = {{1, -1}, {-1, -1}, {-1, 1}, {1, 1}};
-                    static const int coff[2][2] = {{0, -2}, {0, 2}};
-                    int cur_sea = t->altitude_level <= SMAC_MAP_SEA_LEVEL_MAX;
-                    for (int ei = 0; ei < 4; ++ei) {
-                        int64_t ngy = (int64_t)ty + eoff[ei][1];
-                        if (ngy < 0 || ngy >= (int64_t)w->axis_y) continue;
-                        int32_t ntx = wrapped_x(w, gx + eoff[ei][0]);
-                        const smac_sim_tile *nt = smac_world_tile_at_const(w, ntx, (int32_t)ngy);
-                        if (!nt || (viewer_faction && !smac_world_tile_visible(w, ntx, (int32_t)ngy, viewer_faction)))
-                            continue;
-                        int nsight = !viewer_faction || smac_world_tile_in_sight(w, ntx, (int32_t)ngy, viewer_faction);
-                        enum smac_iso_biome nb_biome = pick_biome(nt, nsight);
-                        int nsea = nt->altitude_level <= SMAC_MAP_SEA_LEVEL_MAX;
-                        if (nsea != cur_sea)
-                            nb[ei].diff = 2u;
-                        else if (s && nb_biome != b)
-                            nb[ei].diff = 1u;
-                        if (nb[ei].diff) {
-                            nb[ei].swatch = valid_swatch(assets, nb_biome);
-                            nb[ei].fill = shade_rgb(fallback[nb_biome], light, 100);
-                        }
-                    }
-                    for (int ci = 0; ci < 2; ++ci) {
-                        int64_t ngy = (int64_t)ty + coff[ci][1];
-                        if (ngy < 0 || ngy >= (int64_t)w->axis_y) continue;
-                        int32_t ntx = wrapped_x(w, gx + coff[ci][0]);
-                        const smac_sim_tile *nt = smac_world_tile_at_const(w, ntx, (int32_t)ngy);
-                        if (!nt || (viewer_faction && !smac_world_tile_visible(w, ntx, (int32_t)ngy, viewer_faction)))
-                            continue;
-                        int nsea = nt->altitude_level <= SMAC_MAP_SEA_LEVEL_MAX;
-                        if (nsea != cur_sea) {
-                            int nsight = !viewer_faction || smac_world_tile_in_sight(w, ntx, (int32_t)ngy, viewer_faction);
-                            enum smac_iso_biome nb_biome = pick_biome(nt, nsight);
-                            cnb[ci].diff = 2u;
-                            cnb[ci].swatch = valid_swatch(assets, nb_biome);
-                            cnb[ci].fill = shade_rgb(fallback[nb_biome], light, 100);
-                        }
-                    }
+                    for (int k = 0; k < 4; ++k) vc[k] = corner_vertex(w, viewer_faction, t, tx, ty, k);
+                    vcenter = center_vertex(w, viewer_faction, t, tx, ty);
+                    terrain_overlays(&paint, w, t, tx, ty, viewer_faction, vis_items);
                 }
                 if (tx == cursor_x && ty == cursor_y) {
                     unsigned phase = (cam->anim_tick / 4u) & 7u;
                     int brightness = 72 + (int)(phase <= 4u ? phase : 8u - phase) * 7;
-                    uint32_t cursor = cam->anim_tick ? shade_rgb(0xFFD848FFu, brightness, 100) : 0xFFD848FFu;
-                    for (int i = 0; i < 4; ++i) edges[i] = cursor;
+                    paint.cursor = cam->anim_tick ? shade_rgb(0xFFD848FFu, brightness, 100) : 0xFFD848FFu;
                 } else if (explored) {
                     int8_t own = tile_known_owner(w, tx, ty, viewer_faction);
                     if (own > 0) {
-                        /* Triangle edge order: NE, NW, SW, SE. */
-                        static const int offsets[4][2] = {{1, -1}, {-1, -1}, {-1, 1}, {1, 1}};
-                        uint32_t border = shade_rgb(smac_iso_faction_color_ex(assets, (uint8_t)own,
-                                                            SMAC_ISO_COLOR_BORDER) << 8 | 255u, light, 100);
-                        for (int i = 0; i < 4; ++i) {
-                            int32_t nx = wrapped_x(w, (int64_t)tx + offsets[i][0]);
-                            if (tile_known_owner(w, nx, ty + offsets[i][1], viewer_faction) != own)
-                                edges[i] = border;
+                        /* Subtriangle edge order: NE, SE, SW, NW. */
+                        static const int eoff[4][2] = {{1, -1}, {1, 1}, {-1, 1}, {-1, -1}};
+                        for (int ei = 0; ei < 4; ++ei) {
+                            int32_t nx = wrapped_x(w, (int64_t)tx + eoff[ei][0]);
+                            if (tile_known_owner(w, nx, ty + eoff[ei][1], viewer_faction) != own) {
+                                paint.border_mask |= (1u << ei);
+                                paint.edges[ei] = shade_rgb((smac_iso_faction_color_ex(assets, (uint8_t)own,
+                                    SMAC_ISO_COLOR_BORDER) << 8) | 255u, sight ? 105 : 74, 100);
+                            }
                         }
                     }
                 }
-                draw_tri(&c, p[0], p[1], p[3], s, fill, edges[0], edges[1],
-                         &nb[0], &nb[1], &cnb[0], light, tx, ty);
-                draw_tri(&c, p[2], p[3], p[1], s, fill, edges[2], edges[3],
-                         &nb[2], &nb[3], &cnb[1], light, tx, ty);
+                point center = {0, (int)(((int64_t)p[0].y + p[1].y + p[2].y + p[3].y) / 4), 0};
+                draw_tri(&c, center, p[0], p[1], vcenter, vc[0], vc[1],  0,  0, 55,  0, &paint, 0); /* NE */
+                draw_tri(&c, center, p[1], p[2], vcenter, vc[1], vc[2], 55,  0, 55, 55, &paint, 1); /* SE */
+                draw_tri(&c, center, p[2], p[3], vcenter, vc[2], vc[3], 55, 55,  0, 55, &paint, 2); /* SW */
+                draw_tri(&c, center, p[3], p[0], vcenter, vc[3], vc[0],  0, 55,  0,  0, &paint, 3); /* NW */
                 draw_improvements(&c, p, assets, t, vis_items, light);
-                if (vis_items & SMAC_ITEM_MAGTUBE)
+                if (!(assets && assets->has_terrain_atlases) && (vis_items & SMAC_ITEM_MAGTUBE))
                     draw_magtube(&c, p, w, tx, ty, viewer_faction, light);
             }
     if (!use_scratch) {
