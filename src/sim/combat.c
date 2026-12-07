@@ -117,6 +117,9 @@ void smac_sim_apply_base_morale(smac_world *w, const smac_sim_base *b, smac_sim_
 
     const smac_sim_proto *p = &w->protos[u->proto_id];
     uint8_t fac = u->faction_id;
+    int has_morale_mod = smac_sim_faction_has_mod(w, fac, "MORALE");
+    int32_t morale_mod = has_morale_mod ? smac_sim_faction_mod_i32(w, fac, "MORALE", 0) : 0;
+    int morale_exempt = has_morale_mod && morale_mod == 0;
     int32_t soc = smac_world_faction_social(w, fac, SMAC_SOCIO_MORALE);
     static const int8_t delta[] = {-3, -2, -1, -1, 0, 1, 1, 2, 3};
     int32_t soc_delta = delta[clamp_combat_value(soc, -4, 4) + 4];
@@ -127,17 +130,19 @@ void smac_sim_apply_base_morale(smac_world *w, const smac_sim_base *b, smac_sim_
     if (smac_sim_is_probe(w, p)) {
         int32_t probe_soc = smac_world_faction_social(w, fac, SMAC_SOCIO_PROBE);
         soc_delta = probe_soc > 0 ? clamp_combat_value(probe_soc, 0, 3) : 0;
+        if (morale_exempt && soc_delta < 0) soc_delta = 0;
         fac_bonus = (base_has_facility_named(w, b, "Covert Ops Center") ? 2 : 0) +
                     (smac_sim_faction_has_project(w, fac, "Nethack Terminus") ? 1 : 0) +
                     (bio ? 2 : 0);
     } else if (!p->is_psi_weapon) {
+        if (morale_exempt && soc_delta < 0) soc_delta = 0;
         if (p->triad == 0 && (base_has_facility_named(w, b, "Command Center") ||
             smac_sim_faction_has_project(w, fac, "Command Nexus"))) fac_bonus += 2;
         if (p->triad == 1 && has_naval_yard(w, b, fac)) fac_bonus += 2;
         if (p->triad == 2 && base_has_facility_named(w, b, "Aerospace Complex"))
             fac_bonus += 2;
         if (bio) fac_bonus += 2;
-        if (soc <= -2) fac_bonus /= 2;
+        if (!morale_exempt && soc <= -2) fac_bonus /= 2;
     } else {
         int32_t planet = smac_world_faction_social(w, fac, SMAC_SOCIO_PLANET);
         fac_bonus = bio + base_has_facility_named(w, b, "Biology Lab") +
@@ -147,7 +152,8 @@ void smac_sim_apply_base_morale(smac_world *w, const smac_sim_base *b, smac_sim_
         if (planet > 0) fac_bonus += planet;
     }
 
-    u->morale = (uint8_t)clamp_combat_value((int32_t)u->morale + soc_delta + fac_bonus, 0, 6);
+    u->morale = (uint8_t)clamp_combat_value((int64_t)u->morale + soc_delta + fac_bonus + morale_mod,
+                                           0, 6);
     if (u->morale == 6 && p->speed > 0) {
         refresh_max_moves(w, u);
         u->moves_thirds = u->max_moves_thirds;
@@ -247,6 +253,10 @@ void smac_sim_compute_combat_strengths(const smac_world *w, const smac_sim_unit 
             atk = apply_bonus(atk, 50);
         if (smac_sim_faction_has_project(w, def->faction_id, "Neural Amplifier"))
             dfs = apply_bonus(dfs, 50);
+        int32_t att_psi = smac_sim_faction_mod_sum_i32(w, att->faction_id, "PSI");
+        int32_t def_psi = smac_sim_faction_mod_sum_i32(w, def->faction_id, "PSI");
+        if (att_psi != 0) atk = apply_bonus(atk, att_psi);
+        if (def_psi != 0) dfs = apply_bonus(dfs, def_psi);
     } else if (air_to_air) {
         dfs = 100LL * (dp->offense > 0 ? dp->offense : 1);
         if (att_abil & SMAC_ABIL_AIR_SUPERIORITY)

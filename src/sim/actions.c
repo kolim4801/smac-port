@@ -595,15 +595,37 @@ static void grant_tech(smac_world *w, uint8_t fac, int32_t t)
 
 static void sync_datalinks_tech(smac_world *w, int32_t tech)
 {
-    unsigned holders = 0;
-    for (uint8_t other = 1; other < SMAC_SIM_MAX_FACTIONS; ++other)
-        if (w->factions[other].active && faction_has_tech(w, other, tech))
-            ++holders;
-    if (holders < 3) return;
-    for (uint8_t other = 1; other < SMAC_SIM_MAX_FACTIONS; ++other)
-        if (w->factions[other].active && !faction_has_tech(w, other, tech) &&
-            smac_sim_faction_has_project(w, other, "Planetary Datalinks"))
-            grant_tech(w, other, tech);
+    for (unsigned iter = 0; iter < SMAC_SIM_MAX_FACTIONS; ++iter) {
+        unsigned holders = 0;
+        int changed = 0;
+        for (uint8_t other = 1; other < SMAC_SIM_MAX_FACTIONS; ++other)
+            if (w->factions[other].active && faction_has_tech(w, other, tech))
+                ++holders;
+        for (uint8_t fac = 1; fac < SMAC_SIM_MAX_FACTIONS; ++fac) {
+            if (!w->factions[fac].active || w->factions[fac].eliminated ||
+                faction_has_tech(w, fac, tech)) continue;
+            int qualified = holders >= 3 &&
+                smac_sim_faction_has_project(w, fac, "Planetary Datalinks");
+            if (!qualified) {
+                int32_t need = smac_sim_faction_mod_i32(w, fac, "SHARETECH", 0);
+                if (need > 0) {
+                    int require_infiltration = smac_sim_faction_has_mod(w, fac, "TECHSHARE");
+                    int32_t count = 0;
+                    for (uint8_t other = 1; other < SMAC_SIM_MAX_FACTIONS; ++other)
+                        if (other != fac && w->factions[other].active &&
+                            !w->factions[other].eliminated && faction_has_tech(w, other, tech) &&
+                            (!require_infiltration || smac_world_has_infiltration(w, fac, other)))
+                            ++count;
+                    qualified = count >= need;
+                }
+            }
+            if (qualified) {
+                grant_tech(w, fac, tech);
+                changed = 1;
+            }
+        }
+        if (!changed) break;
+    }
 }
 
 static void sync_datalinks_for_faction(smac_world *w, uint8_t fac)
@@ -629,11 +651,15 @@ static int64_t research_cost(const smac_sim_faction *f, int64_t rate)
     return cost < 10 ? 10 : cost;
 }
 
-static int64_t scaled_research_cost(const smac_sim_faction *f, int64_t rate,
+static int64_t scaled_research_cost(const smac_world *w, uint8_t fac, int64_t rate,
                                     int32_t res_rating)
 {
-    int64_t cost = research_cost(f, rate);
+    int64_t cost = research_cost(&w->factions[fac], rate);
     cost = (cost * (10 - res_rating) + 5) / 10;
+    int32_t techcost_pct = smac_sim_faction_mod_i32(w, fac, "TECHCOST", 100);
+    if (techcost_pct < 10) techcost_pct = 10;
+    if (techcost_pct > 500) techcost_pct = 500;
+    if (techcost_pct != 100) cost = (cost * techcost_pct + 50) / 100;
     return cost < 1 ? 1 : cost;
 }
 
@@ -1225,14 +1251,9 @@ int smac_world_end_turn(smac_world *w)
     uint8_t fac = w->active_faction;
     smac_sim_advance_terraforming(w, fac);
     int32_t mult = smac_sim_prod_row_mult(w, fac);
-    int32_t limit = smac_sim_rule_i32(w->rules, 12, 0, 7);
-    int32_t limit_mid = smac_sim_rule_i32(w->rules, 13, 0, 14);
-    if (limit < 1) limit = 1;
-    if (limit_mid < limit) limit_mid = limit;
-    if (smac_sim_faction_has_project(w, fac, "Ascetic Virtues")) {
-        limit = limit > INT32_MAX - 2 ? INT32_MAX : limit + 2;
-        limit_mid = limit_mid > INT32_MAX - 2 ? INT32_MAX : limit_mid + 2;
-    }
+    int32_t limit = 7, limit_mid = 14;
+    smac_sim_base_pop_limits(w, fac, &limit, &limit_mid);
+    int fanatic_delay = smac_sim_faction_has_mod(w, fac, "FANATIC") && w->year < 2110;
     int pop_changed = 0;
     for (size_t i = 0; i < w->base_count; ++i) {
         smac_sim_base *b = &w->bases[i];
@@ -1366,7 +1387,8 @@ int smac_world_end_turn(smac_world *w)
         if (net_econ > INT32_MAX) net_econ = INT32_MAX;
         w->factions[fac].energy_credits =
             sat_add_i32(w->factions[fac].energy_credits, (int32_t)net_econ);
-        w->factions[fac].research_accum = sat_add_i32(w->factions[fac].research_accum, turn_labs);
+        if (!fanatic_delay)
+            w->factions[fac].research_accum = sat_add_i32(w->factions[fac].research_accum, turn_labs);
         smac_sim_check_base_ecology(w, i);
         if (b->alive && b->probe_riot_turns > 0) {
             --b->probe_riot_turns;
@@ -1374,8 +1396,26 @@ int smac_world_end_turn(smac_world *w)
         }
         if (!b->alive || b->pop_size != prev_pop) pop_changed = 1;
     }
+    if (smac_sim_faction_has_mod(w, fac, "INTEREST")) {
+        int32_t intr = smac_sim_faction_mod_i32(w, fac, "INTEREST", 0);
+        int32_t credits = w->factions[fac].energy_credits;
+        int64_t delta = 0;
+        if (intr == 0) {
+            for (size_t i = 0; i < w->base_count; ++i)
+                if (w->bases[i].alive && w->bases[i].faction_id == fac) ++delta;
+        } else if (credits > 0) {
+            delta = (int64_t)credits * intr / 100;
+        }
+        if (delta < INT32_MIN) delta = INT32_MIN;
+        if (delta > INT32_MAX) delta = INT32_MAX;
+        w->factions[fac].energy_credits = sat_add_i32(credits, (int32_t)delta);
+    }
     if (pop_changed) smac_sim_recalc_commerce_group(w, fac);
     smac_sim_update_contacts(w);
+    if (w->rules && w->rules->techs && smac_sim_faction_mod_i32(w, fac, "SHARETECH", 0) > 0) {
+        for (int32_t t = 0; t < 128 && (size_t)t < w->rules->tech_count; ++t)
+            if (!faction_has_tech(w, fac, t)) sync_datalinks_tech(w, t);
+    }
     if (w->rules && w->rules->tech_count > 0 && w->rules->techs) {
         smac_sim_faction *f = &w->factions[fac];
         if (!research_target_available(w, fac, f->research_target))
@@ -1385,7 +1425,7 @@ int smac_world_end_turn(smac_world *w)
         int32_t res_rating = smac_world_faction_social(w, fac, SMAC_SOCIO_RESEARCH);
         if (res_rating < -5) res_rating = -5;
         if (res_rating > 5) res_rating = 5;
-        int64_t cost = scaled_research_cost(f, rate, res_rating);
+        int64_t cost = scaled_research_cost(w, fac, rate, res_rating);
         while (f->research_target >= 0 && cost > 0 &&
                cost <= INT32_MAX && f->research_accum >= cost) {
             int32_t target = f->research_target;
@@ -1395,7 +1435,7 @@ int smac_world_end_turn(smac_world *w)
                 ++f->transcendent_thoughts;
             f->research_accum -= (int32_t)cost;
             f->research_target = pick_research_target(w, fac);
-            cost = scaled_research_cost(f, rate, res_rating);
+            cost = scaled_research_cost(w, fac, rate, res_rating);
         }
     }
     heal_stationary_units(w, fac);

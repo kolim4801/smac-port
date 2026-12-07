@@ -48,6 +48,14 @@ int32_t smac_sim_alloc_cap(const smac_world *w, uint8_t faction_id);
 void smac_sim_auto_assign_workers(smac_world *w, size_t base_idx);
 void smac_sim_adjust_workers(smac_world *w, size_t base_idx);
 const smac_faction *smac_sim_faction_rules(const smac_world *w, uint8_t faction_id);
+int smac_sim_faction_has_mod(const smac_world *w, uint8_t faction_id, const char *kind);
+int smac_sim_faction_has_mod_value(const smac_world *w, uint8_t faction_id, const char *kind,
+                                   const char *value);
+int32_t smac_sim_faction_mod_i32(const smac_world *w, uint8_t faction_id, const char *kind,
+                                 int32_t fallback);
+int32_t smac_sim_faction_mod_sum_i32(const smac_world *w, uint8_t faction_id, const char *kind);
+void smac_sim_base_pop_limits(const smac_world *w, uint8_t faction_id, int32_t *out_limit,
+                              int32_t *out_limit_mid);
 int32_t smac_sim_faction_social_rating(const smac_world *w, uint8_t faction_id, const char *stat_name);
 int32_t smac_sim_faction_intrinsic_social(const smac_world *w, uint8_t faction_id,
                                          smac_socio_stat stat);

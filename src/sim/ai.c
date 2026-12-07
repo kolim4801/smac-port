@@ -2,6 +2,8 @@
 #include "sim/internal.h"
 #include "fmt/txt.h"
 
+#include <string.h>
+
 static int active_fac(const smac_world *w, uint8_t fac)
 {
     return fac > 0 && fac < SMAC_SIM_MAX_FACTIONS &&
@@ -108,13 +110,25 @@ int smac_world_ai_choose_research(smac_world *w, uint8_t faction_id, int32_t *ou
     return 0;
 }
 
-static int64_t socio_score(const smac_socio_model *m, const smac_faction *f, const int32_t wt[5])
+static int64_t socio_config_score(const smac_world *w, uint8_t fac,
+                                  const uint8_t choices[SMAC_RULES_SOCIO_CATEGORIES],
+                                  const smac_faction *f, const int32_t wt[5])
 {
     const uint8_t emphasis[SMAC_SOCIO_COUNT] = {3, 3, 1, 3, 1, 1, 3, 4, 2, 3, 2};
-    int64_t score = f && smac_txt_ieq(m->name, f->favored.model) ? 12 : 0;
+    const smac_socio_model *models = w->rules->socio_models;
+    int64_t score = 0;
+    if (f) {
+        for (size_t cat = 0; cat < SMAC_RULES_SOCIO_CATEGORIES; ++cat) {
+            size_t idx = cat * SMAC_RULES_SOCIO_MODELS_PER_CAT + choices[cat];
+            if (smac_txt_ieq(models[idx].name, f->favored.model)) score += 12;
+        }
+    }
     for (size_t i = 0; i < SMAC_SOCIO_COUNT; ++i)
-        score += m->deltas[i] * (1 + (int64_t)wt[emphasis[i]]);
-    return score + ((int64_t)m->deltas[SMAC_SOCIO_MORALE] + m->deltas[SMAC_SOCIO_SUPPORT]) * wt[0];
+        score += smac_world_preview_social(w, fac, choices, (smac_socio_stat)i) *
+                 (1 + (int64_t)wt[emphasis[i]]);
+    int64_t morale = smac_world_preview_social(w, fac, choices, SMAC_SOCIO_MORALE);
+    int64_t support = smac_world_preview_social(w, fac, choices, SMAC_SOCIO_SUPPORT);
+    return score + (morale + support) * wt[0];
 }
 
 /* Turn orchestration uses these helpers in Part 2. */
@@ -126,27 +140,27 @@ static inline void ai_manage_socio(smac_world *w, uint8_t fac, smac_ai_turn_stat
     const smac_sim_faction *state = &w->factions[fac];
     uint8_t choices[SMAC_RULES_SOCIO_CATEGORIES];
     int32_t wt[5], changed = 0;
-    int64_t gain = 0;
     ai_weights(w, fac, wt);
-    for (size_t cat = 0; cat < SMAC_RULES_SOCIO_CATEGORIES; ++cat) {
-        const smac_socio_model *row = &models[cat * SMAC_RULES_SOCIO_MODELS_PER_CAT];
-        choices[cat] = state->socio[cat];
+    memcpy(choices, state->socio, sizeof(choices));
+    for (size_t cat = 0; cat < SMAC_RULES_SOCIO_CATEGORIES; ++cat)
         if (choices[cat] >= SMAC_RULES_SOCIO_MODELS_PER_CAT) return;
-        int64_t current = socio_score(&row[choices[cat]], f, wt), best = current;
+    int64_t base_score = socio_config_score(w, fac, choices, f, wt);
+    int64_t best = base_score;
+    for (size_t cat = 0; cat < SMAC_RULES_SOCIO_CATEGORIES; ++cat) {
         for (uint8_t slot = 0; slot < SMAC_RULES_SOCIO_MODELS_PER_CAT; ++slot) {
-            const smac_socio_model *m = &row[slot];
-            if (m->preq_idx < SMAC_PREQ_NONE || m->preq_idx >= 128 ||
-                !smac_sim_faction_has_tech(w, fac, (int16_t)m->preq_idx) ||
-                (f && smac_txt_ieq(m->name, f->aversion.model))) continue;
-            int64_t score = socio_score(m, f, wt);
+            if (!smac_world_socio_model_legal(w, fac, (uint8_t)cat, slot)) continue;
+            uint8_t cand[SMAC_RULES_SOCIO_CATEGORIES];
+            memcpy(cand, choices, sizeof(cand));
+            cand[cat] = slot;
+            int64_t score = socio_config_score(w, fac, cand, f, wt);
             if (score > best) {
                 best = score;
                 choices[cat] = slot;
             }
         }
         changed += choices[cat] != state->socio[cat];
-        gain += best - current;
     }
+    int64_t gain = best - base_score;
     if (gain >= 4 && state->energy_credits >= 10 * changed * (changed + 1) + 20 &&
         !smac_world_set_socio(w, fac, choices) && stats)
         ++stats->socio_changes;
@@ -168,6 +182,8 @@ static inline void ai_manage_alloc(smac_world *w, uint8_t fac)
     int32_t econ = (rest / 20) * 10;
     if (f->energy_credits < 50) econ += 20;
     else if (wt[2] >= wt[3]) econ -= 20;
+    if (smac_sim_faction_has_mod(w, fac, "FANATIC") && w->year < 2110)
+        econ = rest < cap ? rest : cap;
     if (econ < 0) econ = 0;
     if (econ > rest) econ = rest;
     if (econ > cap) econ = cap;
@@ -382,8 +398,15 @@ static int32_t ai_prod_score(const smac_world *w, const smac_sim_base *b,
     int conquer = gov_flags & SMAC_GOV_CONQUER ? 15 : 0;
     if (ai_riot_facility(f) || ai_facility_matches(f, "recreation commons"))
         return (emergency ? 350 : 85) + build;
-    if (ai_facility_matches(f, "hab complex") || ai_facility_matches(f, "habitation dome") ||
-        ai_facility_matches(f, "children's creche") || ai_facility_matches(f, "recycling tanks") ||
+    int32_t pop_limit = 7, pop_limit_mid = 14;
+    smac_sim_base_pop_limits(w, fac, &pop_limit, &pop_limit_mid);
+    if (ai_facility_matches(f, "hab complex"))
+        return (b->pop_size >= pop_limit ? 130 : b->pop_size + 1 >= pop_limit ? 95 : 45) + build;
+    if (ai_facility_matches(f, "habitation dome")) {
+        if (!smac_sim_base_has_facility(b, 23)) return 45 + build;
+        return (b->pop_size >= pop_limit_mid ? 130 : b->pop_size + 1 >= pop_limit_mid ? 95 : 45) + build;
+    }
+    if (ai_facility_matches(f, "children's creche") || ai_facility_matches(f, "recycling tanks") ||
         ai_facility_matches(f, "tree farm") || ai_facility_matches(f, "hybrid forest"))
         return 80 + build;
     if (ai_facility_matches(f, "tachyon field") || ai_facility_matches(f, "command center") ||

@@ -129,7 +129,7 @@ family, screen or command batch per dispatch; run boundary and interaction probe
 | L3-10 | P-23: one ending/score/retirement flow | Trigger, state and report verified (Slice 19 victory conditions, scoring, endings, and retirement landed) |
 | L3-11 | P-33–36/43: one screen or dialog family across all inputs | Every action reachable; focus and text-entry paths complete (Slice 20 L3-11a, Slice 21 L3-11b, and Slice 22 L3-11c all complete) |
 | L3-12 | P-42: setup/adoption, curtain, save/resume, elimination and recovery separately | Inactive device has zero effect; no outgoing perspective leakage (Slice 23 hotseat setup/adoption, curtain redaction, shared vs dedicated seats, disconnect recovery, elimination/revival continuity, and 100-handover 6-human + mixed-AI traces landed) |
-| L3-13 | P-04/06: one faction-specific rule/AI interaction | Data-driven differences and reference probes pass |
+| L3-13 | P-04/06: one faction-specific rule/AI interaction | Data-driven differences and reference probes pass (Slice 24 all 29 base-ruleset faction modifiers including FUNGNUTRIENT/FUNGMINERALS/FUNGENERGY, DRONE/TALENT/NODRONE/RESEARCH, IMMUNITY/ROBUST/IMPUNITY/PENALTY, HURRY, ENERGY, numeric TECH, UNIT, POPULATION, FANATIC pre-2110 delay, TECHCOST, INTEREST, SHARETECH/TECHSHARE, MORALE, PSI, data-driven AI socio/alloc/habitation interactions, and tests/test_factions.c covering synthetic + all 7 real base factions landed) |
 | L3-14 | Whole base trace / one regression cluster | Complete game and targeted replay; ARM before/after metrics |
 
 **L3 gate:** complete base-game simulation/UI with all difficulty/faction effects;

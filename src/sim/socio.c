@@ -1,7 +1,22 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "sim/internal.h"
+#include "fmt/txt.h"
 
 #include <string.h>
+
+static const char *const k_socio_names[SMAC_SOCIO_COUNT] = {
+    [SMAC_SOCIO_ECONOMY] = "ECONOMY",
+    [SMAC_SOCIO_EFFIC] = "EFFIC",
+    [SMAC_SOCIO_SUPPORT] = "SUPPORT",
+    [SMAC_SOCIO_TALENT] = "TALENT",
+    [SMAC_SOCIO_MORALE] = "MORALE",
+    [SMAC_SOCIO_POLICE] = "POLICE",
+    [SMAC_SOCIO_GROWTH] = "GROWTH",
+    [SMAC_SOCIO_PLANET] = "PLANET",
+    [SMAC_SOCIO_PROBE] = "PROBE",
+    [SMAC_SOCIO_INDUSTRY] = "INDUSTRY",
+    [SMAC_SOCIO_RESEARCH] = "RESEARCH"
+};
 
 static const struct {
     const char *name;
@@ -78,21 +93,50 @@ static int32_t project_bonus(const smac_world *w, uint8_t faction_id, smac_socio
     return smac_sim_faction_has_project(w, faction_id, name) ? k_projects[stat].bonus : 0;
 }
 
+static int stat_has_mod(const smac_world *w, uint8_t faction_id, const char *kind,
+                        smac_socio_stat stat)
+{
+    return smac_sim_faction_has_mod_value(w, faction_id, kind, k_socio_names[stat]) ||
+        (stat == SMAC_SOCIO_ECONOMY && smac_sim_faction_has_mod_value(w, faction_id, kind, "ENERGY"));
+}
+
 int32_t smac_world_preview_social(const smac_world *w, uint8_t faction_id,
                                   const uint8_t choices[SMAC_RULES_SOCIO_CATEGORIES],
                                   smac_socio_stat stat)
 {
     if (!w || faction_id >= SMAC_SIM_MAX_FACTIONS || (unsigned)stat >= SMAC_SOCIO_COUNT)
         return 0;
-    int32_t rating = smac_sim_faction_intrinsic_social(w, faction_id, stat);
+    int64_t rating = smac_sim_faction_intrinsic_social(w, faction_id, stat);
     if (has_model_table(w->rules)) {
         if (!choices) choices = w->factions[faction_id].socio;
+        int64_t pos_sum = 0, neg_sum = 0;
         for (size_t cat = 0; cat < SMAC_RULES_SOCIO_CATEGORIES; ++cat) {
             uint8_t slot = choices[cat];
-            if (slot < 4) rating += w->rules->socio_models[cat * 4 + slot].deltas[stat];
+            if (slot >= 4) continue;
+            const smac_socio_model *m = &w->rules->socio_models[cat * 4 + slot];
+            int64_t d = m->deltas[stat];
+            if (d < 0) {
+                if (smac_sim_faction_has_mod_value(w, faction_id, "IMPUNITY", m->name))
+                    d = 0;
+                else if (smac_sim_faction_has_mod_value(w, faction_id, "PENALTY", m->name))
+                    d *= 2;
+                neg_sum += d;
+            } else {
+                pos_sum += d;
+            }
         }
+        if (neg_sum < 0) {
+            if (stat_has_mod(w, faction_id, "IMMUNITY", stat))
+                neg_sum = 0;
+            else if (stat_has_mod(w, faction_id, "ROBUST", stat))
+                neg_sum /= 2;
+        }
+        rating += pos_sum + neg_sum;
     }
-    return rating + project_bonus(w, faction_id, stat);
+    rating += project_bonus(w, faction_id, stat);
+    if (rating < INT32_MIN) rating = INT32_MIN;
+    if (rating > INT32_MAX) rating = INT32_MAX;
+    return (int32_t)rating;
 }
 
 int32_t smac_world_faction_social(const smac_world *w, uint8_t faction_id, smac_socio_stat stat)
@@ -292,6 +336,13 @@ static int hurry_quote(const smac_world *w, const smac_sim_base *b,
     if (rem <= 0 || rem > INT32_MAX / rate) return -1;
     int64_t ec = rem * rate;
     if (b->minerals_stored < 10) ec += (10 - (int64_t)b->minerals_stored) * rate;
+    int32_t hurry_pct = smac_sim_faction_mod_i32(w, b->faction_id, "HURRY", 100);
+    if (hurry_pct < 10) hurry_pct = 10;
+    if (hurry_pct > 500) hurry_pct = 500;
+    if (hurry_pct != 100) {
+        ec = (ec * hurry_pct + 50) / 100;
+        if (ec < 1) ec = 1;
+    }
     if (ec > INT32_MAX) return -1;
     *cost = (int32_t)ec;
     return 0;

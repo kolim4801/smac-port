@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "sim/internal.h"
+#include "fmt/txt.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -234,6 +235,35 @@ static void grant_starting_techs(smac_world *w, uint8_t f, const smac_faction *r
     }
 }
 
+static int32_t sat_add_i32(int32_t a, int32_t b)
+{
+    int64_t sum = (int64_t)a + b;
+    if (sum < INT32_MIN) return INT32_MIN;
+    if (sum > INT32_MAX) return INT32_MAX;
+    return (int32_t)sum;
+}
+
+static void grant_bonus_starting_techs(smac_world *w, uint8_t f, const smac_faction *rf)
+{
+    smac_sim_faction *p = &w->factions[f];
+    for (size_t m = 0; m < rf->mod_count && m < SMAC_RULES_MAX_MODS; ++m) {
+        int32_t count;
+        if (!smac_txt_ieq(rf->mods[m].kind, "TECH") ||
+            smac_txt_parse_i32(rf->mods[m].value, &count) || count <= 0) continue;
+        if (count > 128) count = 128;
+        for (int32_t i = 0; i < count; ++i) {
+            int32_t tech;
+            if (smac_world_ai_choose_research(w, f, &tech) || tech < 0 || tech >= 128)
+                break;
+            uint64_t bit = UINT64_C(1) << (tech % 64);
+            if (p->tech_mask[tech / 64] & bit) break;
+            p->tech_mask[tech / 64] |= bit;
+            ++p->tech_count;
+        }
+    }
+    p->research_target = -1;
+}
+
 static int faction_has_tech_init(const smac_world *w, uint8_t f, int16_t preq)
 {
     if (preq == SMAC_PREQ_NONE) return 1;
@@ -271,8 +301,21 @@ static int spawn_start(smac_world *w, uint8_t f)
         if (score == 9) break;
     }
     if (best < 0 || smac_sim_add_unit(w, f, (uint16_t)colony, x, y, -1, NULL)) return -1;
-    return combat < w->proto_count
-        ? smac_sim_add_unit(w, f, (uint16_t)combat, x, y, -1, NULL) : 0;
+    if (combat < w->proto_count &&
+        smac_sim_add_unit(w, f, (uint16_t)combat, x, y, -1, NULL)) return -1;
+
+    const smac_faction *rf = smac_sim_faction_rules(w, f);
+    if (!rf) return 0;
+    for (size_t m = 0; m < rf->mod_count && m < SMAC_RULES_MAX_MODS; ++m) {
+        int32_t uidx;
+        if (!smac_txt_ieq(rf->mods[m].kind, "UNIT") ||
+            smac_txt_parse_i32(rf->mods[m].value, &uidx)) continue;
+        if (uidx >= 0 && (size_t)uidx < w->proto_count &&
+            w->protos[uidx].active && w->protos[uidx].triad != 1) {
+            if (smac_sim_add_unit(w, f, (uint16_t)uidx, x, y, -1, NULL)) return -1;
+        }
+    }
+    return 0;
 }
 
 static void seed_faction_tried_masks(smac_world *w)
@@ -310,11 +353,17 @@ int smac_world_init_from_map(smac_world *w, const smac_rules *r, const smac_map 
         activate(&tmp, f, mask, &seat, p->file_stem,
                  p->formal_name, (int)sizeof(p->formal_name) - 1,
                  p->leader_name, (int)sizeof(p->leader_name) - 1);
+        tmp.factions[f].energy_credits = sat_add_i32(tmp.factions[f].energy_credits,
+            smac_sim_faction_mod_sum_i32(&tmp, f, "ENERGY"));
         grant_starting_techs(&tmp, f, p);
         active_mask |= (uint8_t)(1u << f);
-        if (spawn_start(&tmp, f)) goto fail;
     }
     if ((mask & ~active_mask) != 0) goto fail;
+    for (uint8_t f = 1; f < SMAC_SIM_MAX_FACTIONS && f <= r->faction_count; ++f) {
+        const smac_faction *p = &r->factions[f - 1];
+        grant_bonus_starting_techs(&tmp, f, p);
+        if (spawn_start(&tmp, f)) goto fail;
+    }
     for (uint8_t f = 1; f < SMAC_SIM_MAX_FACTIONS && f <= r->faction_count; ++f) {
         const smac_faction *p = &r->factions[f - 1];
         uint8_t other = 1;

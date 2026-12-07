@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "sim/internal.h"
 #include "core/replay.h"
+#include "fmt/txt.h"
 
 #include <string.h>
 
@@ -14,7 +15,6 @@ static smac_tile_yield resource(const smac_rules *r, size_t i, smac_tile_yield f
 int smac_world_tile_yield(const smac_world *w, int32_t x, int32_t y,
                           uint8_t faction_id, smac_tile_yield *out)
 {
-    (void)faction_id;
     if (!w || !out) return -1;
     const smac_sim_tile *t = smac_world_tile_at_const(w, x, y);
     if (!t) return -1;
@@ -84,6 +84,12 @@ int smac_world_tile_yield(const smac_world *w, int32_t x, int32_t y,
     if (condenser) {
         int64_t total_nut = nutrients + v.nutrients;
         if (total_nut > 0) nutrients += total_nut / 2;
+    }
+    if (faction_id > 0 && (items & SMAC_ITEM_FUNGUS) &&
+        !(items & (SMAC_ITEM_BASE | SMAC_ITEM_MONOLITH | SMAC_ITEM_BOREHOLE))) {
+        nutrients += smac_sim_faction_mod_sum_i32(w, faction_id, "FUNGNUTRIENT");
+        minerals += smac_sim_faction_mod_sum_i32(w, faction_id, "FUNGMINERALS");
+        energy += smac_sim_faction_mod_sum_i32(w, faction_id, "FUNGENERGY");
     }
     nutrients += v.nutrients;
     minerals += v.minerals;
@@ -235,6 +241,72 @@ const smac_faction *smac_sim_faction_rules(const smac_world *w, uint8_t faction_
     return NULL;
 }
 
+int smac_sim_faction_has_mod(const smac_world *w, uint8_t faction_id, const char *kind)
+{
+    const smac_faction *f = smac_sim_faction_rules(w, faction_id);
+    if (!f || !kind) return 0;
+    for (size_t i = 0; i < f->mod_count && i < SMAC_RULES_MAX_MODS; ++i) {
+        if (smac_txt_ieq(f->mods[i].kind, kind)) return 1;
+    }
+    return 0;
+}
+
+int smac_sim_faction_has_mod_value(const smac_world *w, uint8_t faction_id, const char *kind,
+                                   const char *value)
+{
+    const smac_faction *f = smac_sim_faction_rules(w, faction_id);
+    if (!f || !kind || !value) return 0;
+    for (size_t i = 0; i < f->mod_count && i < SMAC_RULES_MAX_MODS; ++i) {
+        const smac_faction_mod *mod = &f->mods[i];
+        if (smac_txt_ieq(mod->kind, kind) && smac_txt_ieq(mod->value, value)) return 1;
+    }
+    return 0;
+}
+
+int32_t smac_sim_faction_mod_i32(const smac_world *w, uint8_t faction_id, const char *kind,
+                                 int32_t fallback)
+{
+    const smac_faction *f = smac_sim_faction_rules(w, faction_id);
+    if (!f || !kind) return fallback;
+    for (size_t i = 0; i < f->mod_count && i < SMAC_RULES_MAX_MODS; ++i) {
+        const smac_faction_mod *mod = &f->mods[i];
+        int32_t val;
+        if (smac_txt_ieq(mod->kind, kind) && !smac_txt_parse_i32(mod->value, &val)) return val;
+    }
+    return fallback;
+}
+
+int32_t smac_sim_faction_mod_sum_i32(const smac_world *w, uint8_t faction_id, const char *kind)
+{
+    const smac_faction *f = smac_sim_faction_rules(w, faction_id);
+    if (!f || !kind) return 0;
+    int64_t sum = 0;
+    for (size_t i = 0; i < f->mod_count && i < SMAC_RULES_MAX_MODS; ++i) {
+        const smac_faction_mod *mod = &f->mods[i];
+        int32_t val;
+        if (smac_txt_ieq(mod->kind, kind) && !smac_txt_parse_i32(mod->value, &val)) sum += val;
+    }
+    return clamp_i32(sum);
+}
+
+void smac_sim_base_pop_limits(const smac_world *w, uint8_t faction_id, int32_t *out_limit,
+                              int32_t *out_limit_mid)
+{
+    int64_t limit = smac_sim_rule_i32(w ? w->rules : NULL, 12, 0, 7);
+    int64_t limit_mid = smac_sim_rule_i32(w ? w->rules : NULL, 13, 0, 14);
+    int64_t pop_mod = smac_sim_faction_mod_sum_i32(w, faction_id, "POPULATION");
+    limit -= pop_mod;
+    limit_mid -= pop_mod;
+    if (limit < 1) limit = 1;
+    if (limit_mid < limit) limit_mid = limit;
+    if (smac_sim_faction_has_project(w, faction_id, "Ascetic Virtues")) {
+        limit += 2;
+        limit_mid += 2;
+    }
+    if (out_limit) *out_limit = clamp_i32(limit);
+    if (out_limit_mid) *out_limit_mid = clamp_i32(limit_mid);
+}
+
 static const char *const k_stat_names[SMAC_SOCIO_COUNT] = {
     [SMAC_SOCIO_ECONOMY] = "ECONOMY",
     [SMAC_SOCIO_EFFIC] = "EFFIC",
@@ -373,6 +445,12 @@ void smac_sim_recalc_base(smac_world *w, size_t base_idx)
     int32_t free_cit = 6 - diff;
     int64_t base_drones = workers_pop > free_cit ? workers_pop - free_cit : 0;
     int64_t base_talents = 0;
+    int32_t drone_per = smac_sim_faction_mod_i32(w, b->faction_id, "DRONE", 0);
+    if (drone_per > 0) base_drones += (int32_t)b->pop_size / drone_per;
+    int32_t talent_per = smac_sim_faction_mod_i32(w, b->faction_id, "TALENT", 0);
+    if (talent_per > 0) base_talents += ((int64_t)b->pop_size + talent_per - 1) / talent_per;
+    int32_t nodrone = smac_sim_faction_mod_sum_i32(w, b->faction_id, "NODRONE");
+    if (nodrone > 0) base_drones -= nodrone;
     if (21 < facility_count && smac_sim_base_has_facility(b, 21)) base_drones += 2;
     int32_t talent_r = smac_world_faction_social(w, b->faction_id, SMAC_SOCIO_TALENT);
     if (talent_r > 0) base_talents += talent_r;
@@ -410,6 +488,7 @@ void smac_sim_recalc_base(smac_world *w, size_t base_idx)
     int64_t drones = 0, talents = 0;
     uint8_t flags = 0;
     int no_riots = smac_sim_faction_has_project(w, b->faction_id, "Telepathic Matrix");
+    int64_t fac_labs = smac_sim_faction_mod_sum_i32(w, b->faction_id, "RESEARCH");
     for (int pass = 0; pass < 2; ++pass) {
         int32_t econ_rating = faction_econ + pass;
         total_e = raw_e;
@@ -464,7 +543,8 @@ void smac_sim_recalc_base(smac_world *w, size_t base_idx)
 
         econ += spec_econ;
         psych += spec_psych;
-        labs += spec_labs + bio_labs;
+        labs += spec_labs + bio_labs + fac_labs;
+        if (labs < 0) labs = 0;
         econ = econ * econ_pct / 100;
         labs = labs * labs_pct / 100;
         psych = psych * psych_pct / 100;

@@ -227,6 +227,12 @@ target_link_libraries(test_victory PRIVATE smac_sim smac_rules smac_fmt smac_vfs
 add_test(NAME victory COMMAND test_victory)
 set_tests_properties(victory PROPERTIES TIMEOUT 180)
 
+add_executable(test_factions test_factions.c)
+target_include_directories(test_factions PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(test_factions PRIVATE smac_sim smac_rules smac_fmt smac_vfs smac_core)
+add_test(NAME factions COMMAND test_factions)
+set_tests_properties(factions PROPERTIES TIMEOUT 180)
+
 # L2-ISO: isometric map + CVR voxel renderer bit-exact across soft and gles2, fog-of-war, and picking.
 add_executable(test_iso_render test_iso_render.c)
 target_include_directories(test_iso_render PRIVATE ${CMAKE_SOURCE_DIR}/src)
