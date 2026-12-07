@@ -312,6 +312,12 @@ target_link_libraries(test_editor PRIVATE smac_ui smac_sim smac_render smac_rule
 add_test(NAME editor COMMAND test_editor)
 set_tests_properties(editor PROPERTIES TIMEOUT 180)
 
+add_executable(test_editor_input test_editor_input.c)
+target_include_directories(test_editor_input PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(test_editor_input PRIVATE smac_ui smac_sim smac_render smac_rules smac_fmt smac_vfs smac_input smac_core m)
+add_test(NAME editor_input COMMAND test_editor_input)
+set_tests_properties(editor_input PROPERTIES TIMEOUT 180)
+
 add_executable(test_scenarios test_scenarios.c)
 target_include_directories(test_scenarios PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(test_scenarios PRIVATE smac_ui smac_sim smac_render smac_rules smac_fmt smac_vfs smac_input smac_core m)

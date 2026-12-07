@@ -729,9 +729,22 @@ int smac_ui_handle_editor_map_event(smac_ui_state *ui, smac_world *w, smac_seats
     case SMAC_CMD_SELECT: {
         if (!ui->cursor_from_pointer) return paint_tile(ui, w, seats_opt, ui->cursor_x, ui->cursor_y);
         int32_t px = (int32_t)ev->x, py = (int32_t)ev->y, tx, ty;
-        if (smac_ui_rect_contains(&lay->bar_buttons[SMAC_UI_BAR_MENU], px, py) || py < lay->top_bar.h) {
+        if (smac_ui_rect_contains(&lay->bar_buttons[SMAC_UI_BAR_MENU], px, py) ||
+            (lay->has_console && smac_ui_rect_contains(&lay->console_m_btn, px, py)) ||
+            py < lay->top_bar.h) {
             ui->editor_paint_mode = 0;
             ui->screen = SMAC_UI_SCREEN_EDITOR; return 1;
+        }
+        if (lay->has_console) {
+            if (smac_ui_rect_contains(&lay->console_grid_btn, px, py)) {
+                ui->prefs.show_grid = !ui->prefs.show_grid;
+                ui->cam.hide_grid = !ui->prefs.show_grid;
+                return status(ui, ui->prefs.show_grid ? "Grid on" : "Grid off");
+            }
+            if (smac_ui_rect_contains(&lay->console_globe_btn, px, py)) {
+                ui->show_minimap = !ui->show_minimap;
+                return 1;
+            }
         }
         smac_ui_rect map = lay->minimap;
         if (ui->show_minimap && smac_ui_rect_contains(&map, px, py)) {
