@@ -12,6 +12,11 @@ static smac_tile_yield resource(const smac_rules *r, size_t i, smac_tile_yield f
     return (smac_tile_yield){v->nutrients, v->minerals, v->energy};
 }
 
+int smac_world_is_perihelion(const smac_world *w)
+{
+    return w && w->year >= 2100u && ((w->year - 2100u) % 80u) >= 60u;
+}
+
 int smac_world_tile_yield(const smac_world *w, int32_t x, int32_t y,
                           uint8_t faction_id, smac_tile_yield *out)
 {
@@ -90,6 +95,29 @@ int smac_world_tile_yield(const smac_world *w, int32_t x, int32_t y,
         nutrients += smac_sim_faction_mod_sum_i32(w, faction_id, "FUNGNUTRIENT");
         minerals += smac_sim_faction_mod_sum_i32(w, faction_id, "FUNGMINERALS");
         energy += smac_sim_faction_mod_sum_i32(w, faction_id, "FUNGENERGY");
+        if (w->rules && w->rules->techs) {
+            for (size_t tech = 0; tech < 128 && tech < w->rules->tech_count; ++tech) {
+                if (!smac_sim_faction_has_tech(w, faction_id, (int16_t)tech)) continue;
+                if (w->rules->techs[tech].flags & 0x100u) ++nutrients;
+                if (w->rules->techs[tech].flags & 0x080u) ++minerals;
+                if (w->rules->techs[tech].flags & 0x040u) ++energy;
+            }
+        }
+    }
+    if (t->landmarks && !(items & (SMAC_ITEM_MONOLITH | SMAC_ITEM_BOREHOLE)) &&
+        (sea || !(items & SMAC_ITEM_FUNGUS))) {
+        if (!sea) {
+            if (t->landmarks & SMAC_LM_CRATER) ++minerals;
+            if (t->landmarks & SMAC_LM_VOLCANO) {
+                ++minerals;
+                ++energy;
+            }
+            if (t->landmarks & SMAC_LM_JUNGLE) ++nutrients;
+            if (t->landmarks & (SMAC_LM_URANIUM | SMAC_LM_RIDGE)) ++energy;
+        } else {
+            if (t->landmarks & SMAC_LM_FRESH) ++nutrients;
+            if (t->landmarks & SMAC_LM_GEOTHERMAL) ++energy;
+        }
     }
     nutrients += v.nutrients;
     minerals += v.minerals;
@@ -577,6 +605,11 @@ void smac_sim_recalc_base(smac_world *w, size_t base_idx)
     int32_t planet_r = smac_world_faction_social(w, b->faction_id, SMAC_SOCIO_PLANET);
     int64_t raw_eco = eco_tiles + (total_m > clean_min ? total_m - clean_min : 0) -
                       (int64_t)planet_r * 2;
+    if (raw_eco > 0) {
+        if (w->native_life_bias < 0) raw_eco = (raw_eco + 1) / 2;
+        else if (w->native_life_bias > 0) raw_eco = raw_eco * 3 / 2;
+        if (smac_world_is_perihelion(w)) raw_eco *= 2;
+    }
 
     int32_t nutrient_intake = smac_sim_rule_i32(w->rules, 1, 0, 2);
     int32_t free_support = smac_sim_base_free_support(w, b->faction_id);
@@ -711,6 +744,7 @@ uint64_t smac_world_hash(const smac_world *w)
     MIX(w->game_continued); MIX(w->corner_market_faction);
     MIX(w->corner_market_turn); MIX(w->council_defied_mask);
     MIX(w->council_supreme_leader);
+    MIX(w->sunspot_turns); MIX(w->native_life_bias);
 #undef TEXT
 #undef WIDE
 #undef MIX

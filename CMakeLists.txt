@@ -361,7 +361,7 @@ target_sources(smac_sim PRIVATE src/sim/world.c src/sim/economy.c src/sim/init.c
   src/sim/actions.c src/sim/persist.c src/sim/socio.c src/sim/terraform.c src/sim/workshop.c src/sim/combat.c
   src/sim/diplomacy.c
   src/sim/probe.c
-  src/sim/ai.c src/sim/ai_units.c src/sim/victory.c)
+  src/sim/ai.c src/sim/ai_units.c src/sim/victory.c src/sim/worldgen.c)
 target_sources(smac_ui PRIVATE src/ui/layout.c src/ui/ui_screens.c
   src/ui/game_ui.c src/ui/ui_render.c src/ui/ui_socio.c src/ui/ui_workshop.c
   src/ui/ui_diplo.c src/ui/ui_council.c src/ui/ui_orders.c src/ui/ui_probe.c

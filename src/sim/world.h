@@ -20,7 +20,7 @@ enum {
     SMAC_SIM_BASE_RADIUS_TILES = 21,
     SMAC_SIM_NAME_BYTES = 32,
     SMAC_SIM_NATIVE_MAGIC_LEN = 8,
-    SMAC_SIM_NATIVE_VERSION = 6,
+    SMAC_SIM_NATIVE_VERSION = 7,
     SMAC_SIM_MAX_OFFERS = 32,
     SMAC_SIM_MAX_NATIVE_BYTES = 16 * 1024 * 1024
 };
@@ -50,6 +50,24 @@ enum {
 #define SMAC_ITEM_MINERAL_RES  0x20000000u
 #define SMAC_ITEM_ENERGY_RES   0x40000000u
 #define SMAC_ITEM_BONUS_RES    (SMAC_ITEM_NUTRIENT_RES | SMAC_ITEM_MINERAL_RES | SMAC_ITEM_ENERGY_RES)
+
+#define SMAC_LM_CRATER     UINT16_C(0x0001)
+#define SMAC_LM_VOLCANO    UINT16_C(0x0002)
+#define SMAC_LM_JUNGLE     UINT16_C(0x0004)
+#define SMAC_LM_URANIUM    UINT16_C(0x0008)
+#define SMAC_LM_SARGASSO   UINT16_C(0x0010)
+#define SMAC_LM_RUINS      UINT16_C(0x0020)
+#define SMAC_LM_DUNES      UINT16_C(0x0040)
+#define SMAC_LM_FRESH      UINT16_C(0x0080)
+#define SMAC_LM_MESA       UINT16_C(0x0100)
+#define SMAC_LM_CANYON     UINT16_C(0x0200)
+#define SMAC_LM_GEOTHERMAL UINT16_C(0x0400)
+#define SMAC_LM_RIDGE      UINT16_C(0x0800)
+#define SMAC_LM_BOREHOLE   UINT16_C(0x1000)
+#define SMAC_LM_NEXUS      UINT16_C(0x2000)
+#define SMAC_LM_UNITY      UINT16_C(0x4000)
+#define SMAC_LM_FOSSIL     UINT16_C(0x8000)
+#define SMAC_LM_BASE_MASK  UINT16_C(0x0FFF)
 
 #define SMAC_BASE_FLAG_RIOT       0x01u
 #define SMAC_BASE_FLAG_GOLDEN_AGE 0x02u
@@ -221,8 +239,9 @@ enum {
     SMAC_RULE_VICTORY_TRANSCENDENCE = 0x0008u,
     SMAC_RULE_VICTORY_COOPERATIVE   = 0x0010u,
     SMAC_RULE_IRON_MAN              = 0x0020u,
+    SMAC_RULE_RANDOM_EVENTS         = 0x0040u,
     SMAC_RULE_DEFAULT_VICTORY       = 0x001Fu,
-    SMAC_RULE_VALID_MASK            = 0x003Fu
+    SMAC_RULE_VALID_MASK            = 0x007Fu
 };
 
 typedef struct smac_council_state {
@@ -410,6 +429,8 @@ typedef struct smac_world {
     uint32_t corner_market_turn;
     uint8_t council_defied_mask;
     uint8_t council_supreme_leader;
+    uint8_t sunspot_turns;
+    int8_t native_life_bias; /* -1 = rare, 0 = average/default, +1 = abundant */
 } smac_world;
 
 /*
@@ -438,6 +459,27 @@ int smac_world_disband_unit(smac_world *w, uint32_t unit_id);
 int smac_world_can_airdrop(const smac_world *w, uint32_t unit_id, int32_t dst_x, int32_t dst_y);
 int smac_world_airdrop_unit(smac_world *w, uint32_t unit_id, int32_t dst_x, int32_t dst_y);
 void smac_world_free(smac_world *w);
+
+typedef struct smac_world_gen_opts {
+    uint8_t world_size_idx;
+    uint32_t axis_x;
+    uint32_t axis_y;
+    uint8_t ocean_level;
+    uint8_t erosion_level;
+    uint8_t cloud_cover;
+    uint8_t native_life;
+    uint8_t difficulty;
+    uint32_t game_rules;
+    uint8_t no_landmarks;
+} smac_world_gen_opts;
+
+int smac_map_generate(const smac_rules *rules, const smac_world_gen_opts *opts,
+                      uint64_t seed, smac_map *out_map);
+int smac_world_init_generated(smac_world *w, const smac_rules *rules,
+                              const smac_world_gen_opts *opts, uint64_t seed,
+                              uint8_t human_faction_mask);
+int smac_world_is_perihelion(const smac_world *w);
+
 /*
  * The destination *w MUST be zero-initialized ({0}) or hold a previously
  * initialized smac_world. On success, prior allocations are freed and

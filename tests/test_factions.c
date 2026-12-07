@@ -519,10 +519,11 @@ static void test_owner_base7_factions(void)
     }
     CHECK(adjacent);
     smac_sim_tile saved = *land;
-    smac_tile_yield y0, y1;
+    smac_tile_yield y0, y1, y2;
     land->items = SMAC_ITEM_FUNGUS;
     CHECK(smac_world_tile_yield(&w, x, y, 0, &y0) == 0 && y0.nutrients == 0);
-    CHECK(smac_world_tile_yield(&w, x, y, 1, &y1) == 0 && y1.nutrients == 1);
+    CHECK(smac_world_tile_yield(&w, x, y, 1, &y1) == 0 && y1.nutrients == 2);
+    CHECK(smac_world_tile_yield(&w, x, y, 2, &y2) == 0 && y2.nutrients == 0);
     *land = saved;
     CHECK(smac_world_faction_social(&w, 1, SMAC_SOCIO_PLANET) == 1);
     CHECK(smac_world_faction_social(&w, 1, SMAC_SOCIO_EFFIC) == 2);

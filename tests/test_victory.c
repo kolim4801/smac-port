@@ -674,7 +674,7 @@ static void test_persistence_v6_v5_compat_and_owner_smoke(void)
     enum {
         HEADER_BYTES = 105, CHECKSUM_BYTES = 8,
         FACTION_BYTES = 143 + SMAC_RULES_MAX_ID + 2 * SMAC_RULES_MAX_NAME,
-        DIPLO_TAIL_BYTES = 1362
+        DIPLO_TAIL_BYTES = 1364
     };
     smac_world w = {0};
     setup(&w, 0x02);
@@ -692,17 +692,17 @@ static void test_persistence_v6_v5_compat_and_owner_smoke(void)
     CHECK(!smac_world_save_native(&w, &buf, &len));
     CHECK(len >= HEADER_BYTES + DIPLO_TAIL_BYTES + CHECKSUM_BYTES);
     size_t tail_end = len - CHECKSUM_BYTES;
-    buf[tail_end - 19] = SMAC_VICTORY_COUNT;
+    buf[tail_end - 21] = SMAC_VICTORY_COUNT;
     rewrite_native_checksum(buf, len);
     REJECT(w, smac_world_load_native(buf, len, &rules, &w));
-    buf[tail_end - 19] = SMAC_VICTORY_NONE;
+    buf[tail_end - 21] = SMAC_VICTORY_NONE;
 
-    buf[tail_end - 14] = 0x80u;
+    buf[tail_end - 16] = 0x80u;
     rewrite_native_checksum(buf, len);
     REJECT(w, smac_world_load_native(buf, len, &rules, &w));
-    buf[tail_end - 14] = (uint8_t)(w.game_rules >> 24);
+    buf[tail_end - 16] = (uint8_t)(w.game_rules >> 24);
 
-    uint8_t *cturn = buf + tail_end - 6;
+    uint8_t *cturn = buf + tail_end - 8;
     uint8_t saved_cturn[4];
     memcpy(saved_cturn, cturn, sizeof saved_cturn);
     memset(cturn, 0, sizeof saved_cturn);
@@ -723,12 +723,12 @@ static void test_persistence_v6_v5_compat_and_owner_smoke(void)
         {3, 0x08}
     };
     for (size_t i = 0; i < COUNT(invalid_defiance); ++i) {
-        buf[tail_end - 1] = invalid_defiance[i].leader;
-        buf[tail_end - 2] = invalid_defiance[i].defied_mask;
+        buf[tail_end - 3] = invalid_defiance[i].leader;
+        buf[tail_end - 4] = invalid_defiance[i].defied_mask;
         rewrite_native_checksum(buf, len);
         REJECT(w, smac_world_load_native(buf, len, &rules, &w));
     }
-    buf[tail_end - 1] = buf[tail_end - 2] = 0;
+    buf[tail_end - 3] = buf[tail_end - 4] = 0;
     rewrite_native_checksum(buf, len);
     smac_world restored = {0};
     CHECK(!smac_world_load_native(buf, len, &rules, &restored));
@@ -744,7 +744,7 @@ static void test_persistence_v6_v5_compat_and_owner_smoke(void)
     check_round_trip(&w);
 
     CHECK(!smac_world_save_native(&w, &buf, &len));
-    size_t v5_len = len - SMAC_SIM_MAX_FACTIONS * 3 - 17;
+    size_t v5_len = len - SMAC_SIM_MAX_FACTIONS * 3 - 19;
     uint8_t *v5 = malloc(v5_len);
     CHECK(v5);
     size_t src = faction_start, dst = faction_start;
@@ -754,7 +754,7 @@ static void test_persistence_v6_v5_compat_and_owner_smoke(void)
         src += FACTION_BYTES;
         dst += FACTION_BYTES - 3;
     }
-    memcpy(v5 + dst, buf + src, (len - CHECKSUM_BYTES - 17) - src);
+    memcpy(v5 + dst, buf + src, (len - CHECKSUM_BYTES - 19) - src);
     free(buf);
     v5[8] = 5;
     rewrite_native_checksum(v5, v5_len);

@@ -11,7 +11,8 @@ enum {
     FACTION_BYTES_V5 = 140 + SMAC_RULES_MAX_ID + 2 * SMAC_RULES_MAX_NAME,
     FACTION_BYTES = 143 + SMAC_RULES_MAX_ID + 2 * SMAC_RULES_MAX_NAME,
     BASE_BYTES_V4 = 78, BASE_BYTES_V5 = 79,
-    PROTO_BYTES = 56, UNIT_BYTES = 32, DIPLO_TAIL_BYTES_V5 = 1345, DIPLO_TAIL_BYTES = 1362
+    PROTO_BYTES = 56, UNIT_BYTES = 32, DIPLO_TAIL_BYTES_V5 = 1345,
+    DIPLO_TAIL_BYTES_V6 = 1362, DIPLO_TAIL_BYTES = 1364
 };
 static const uint8_t magic[SMAC_SIM_NATIVE_MAGIC_LEN] = "SMACSIM";
 
@@ -170,6 +171,7 @@ static void records(codec *c, smac_world *w, uint32_t version)
             U(1, w->corner_market_faction); U(4, w->corner_market_turn);
             U(1, w->council_defied_mask);
             U(1, w->council_supreme_leader);
+            if (version >= 7) { U(1, w->sunspot_turns); S(1, w->native_life_bias); }
         }
     }
 }
@@ -186,7 +188,8 @@ static size_t native_size_for(const smac_world *w, uint32_t version)
                                    version == 5 ? FACTION_BYTES_V5 : FACTION_BYTES;
     const unsigned base_bytes = version == 4 ? BASE_BYTES_V4 : BASE_BYTES_V5;
     const unsigned tail_bytes = version == 4 ? 0 :
-                                 version == 5 ? DIPLO_TAIL_BYTES_V5 : DIPLO_TAIL_BYTES;
+                                version == 5 ? DIPLO_TAIL_BYTES_V5 :
+                                version == 6 ? DIPLO_TAIL_BYTES_V6 : DIPLO_TAIL_BYTES;
     uint64_t size = HEADER_BYTES + CHECKSUM_BYTES + SMAC_SIM_MAX_FACTIONS * faction_bytes
         + w->landmark_count * 40u + w->tile_count * UINT64_C(13) + w->proto_count * PROTO_BYTES
         + w->unit_count * UNIT_BYTES
@@ -395,7 +398,8 @@ static int valid_records(const smac_world *w)
     if (!valid_diplomacy(w) || !valid_council(w) ||
         (w->game_rules & ~(uint32_t)SMAC_RULE_VALID_MASK) ||
         w->game_continued > 1 || w->victory_type >= SMAC_VICTORY_COUNT ||
-        w->victory_turn > w->turn) return 0;
+        w->victory_turn > w->turn ||
+        w->native_life_bias < -1 || w->native_life_bias > 1) return 0;
     if (w->victory_type == SMAC_VICTORY_NONE || w->victory_type == SMAC_VICTORY_DEFEAT) {
         if (w->victory_faction || w->victory_winners_mask || w->game_continued ||
             (w->victory_type == SMAC_VICTORY_NONE && w->victory_turn)) return 0;
@@ -605,7 +609,7 @@ int smac_world_load_native(const uint8_t *buf, size_t len, const smac_rules *rul
     const size_t end = len - CHECKSUM_BYTES;
     codec trailer = {.in = buf, .pos = end}, stream = {.in = buf, .pos = sizeof(magic)};
     uint64_t version = scalar(&stream, 4, 0);
-    if ((version != SMAC_SIM_NATIVE_VERSION && version != 5 && version != 4) ||
+    if ((version != SMAC_SIM_NATIVE_VERSION && version != 6 && version != 5 && version != 4) ||
         scalar(&trailer, CHECKSUM_BYTES, 0) != checksum(buf, end)) return -1;
     header(&stream, &tmp);
     uint64_t expected_fp = version == 4 ? smac_sim_rules_fingerprint_v4(rules)
@@ -641,6 +645,7 @@ int smac_world_load_native(const uint8_t *buf, size_t len, const smac_rules *rul
                 tmp.victory_winners_mask = (uint8_t)(1u << tmp.victory_faction);
         }
     }
+    if (version < 7) { tmp.sunspot_turns = 0; tmp.native_life_bias = 0; }
     if (version == 4) {
         tmp.rules_fingerprint = smac_rules_fingerprint(rules);
         tmp.next_offer_id = 1;

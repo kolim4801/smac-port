@@ -819,7 +819,7 @@ static void apply_offer_refusal(smac_world *w, const smac_diplo_offer *o)
 int smac_world_propose_diplomacy(smac_world *w, const smac_diplo_offer *proposal,
                                  uint32_t *out_offer_id, int *out_accepted)
 {
-    if (!validate_offer(w, proposal)) return -1;
+    if (!validate_offer(w, proposal) || w->sunspot_turns > 0) return -1;
 
     smac_diplo_offer copy = *proposal;
     if (w->factions[copy.to_faction].is_human) {
@@ -954,7 +954,7 @@ static int proposal_prereq_met(const smac_world *w, uint8_t fac, uint8_t prop)
 
 int smac_world_can_convene_council(const smac_world *w, uint8_t fac, uint8_t prop)
 {
-    if (!w || !council_eligible(w, fac) || w->council.session_active ||
+    if (!w || w->sunspot_turns > 0 || !council_eligible(w, fac) || w->council.session_active ||
         prop >= SMAC_PROPOSAL_COUNT || !proposal_prereq_met(w, fac, prop)) return 0;
 
     const smac_council_state *s = &w->council;

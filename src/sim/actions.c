@@ -575,6 +575,11 @@ static void grant_tech(smac_world *w, uint8_t fac, int32_t t)
     if (faction_has_tech(w, fac, t)) return;
     smac_sim_faction *f = &w->factions[fac];
     f->tech_mask[t / 64] |= UINT64_C(1) << (t % 64);
+    if (w->rules && w->rules->techs && (size_t)t < w->rules->tech_count &&
+        (w->rules->techs[t].flags & 0x008u) && w->tiles) {
+        for (size_t i = 0; i < w->tile_count; ++i)
+            w->tiles[i].visibility_mask |= (uint8_t)(1u << fac);
+    }
     ++f->tech_count;
     if (f->research_target == t) f->research_target = pick_research_target(w, fac);
 
@@ -640,6 +645,31 @@ void smac_sim_grant_tech(smac_world *w, uint8_t fac, int32_t tech)
     if (fac >= SMAC_SIM_MAX_FACTIONS || tech < 0 || tech >= 128) return;
     grant_tech(w, fac, tech);
     sync_datalinks_tech(w, tech);
+}
+
+static int any_faction_has_tech(const smac_world *w, int32_t tech)
+{
+    for (uint8_t fac = 1; fac < SMAC_SIM_MAX_FACTIONS; ++fac)
+        if (w->factions[fac].active && faction_has_tech(w, fac, tech)) return 1;
+    return 0;
+}
+
+static void maybe_grant_secrets_bonus(smac_world *w, uint8_t fac, int32_t tech, int known_before)
+{
+    if (known_before || !w->rules || !w->rules->techs || tech < 0 ||
+        (size_t)tech >= w->rules->tech_count || !(w->rules->techs[tech].flags & 0x001u)) return;
+
+    int32_t saved_target = w->factions[fac].research_target;
+    int32_t bonus = -1;
+    if (smac_world_ai_choose_research(w, fac, &bonus) != 0 ||
+        !research_target_available(w, fac, bonus) || faction_has_tech(w, fac, bonus))
+        bonus = pick_research_target(w, fac);
+    w->factions[fac].research_target = saved_target;
+    if (bonus >= 0 && !faction_has_tech(w, fac, bonus)) {
+        smac_sim_grant_tech(w, fac, bonus);
+        if (!research_target_available(w, fac, w->factions[fac].research_target))
+            w->factions[fac].research_target = pick_research_target(w, fac);
+    }
 }
 
 static int64_t research_cost(const smac_sim_faction *f, int64_t rate)
@@ -1080,7 +1110,10 @@ static void open_supply_pod(smac_world *w, uint8_t fac, int32_t x, int32_t y, ui
     case 2: {
         int32_t t = pick_research_target(w, fac);
         if (t >= 0) {
+            int was_owned = faction_has_tech(w, fac, t);
+            int known_before = any_faction_has_tech(w, t);
             smac_sim_grant_tech(w, fac, t);
+            if (!was_owned) maybe_grant_secrets_bonus(w, fac, t, known_before);
             outcome = SMAC_POD_TECH;
         }
         break;
@@ -1430,11 +1463,14 @@ int smac_world_end_turn(smac_world *w)
                cost <= INT32_MAX && f->research_accum >= cost) {
             int32_t target = f->research_target;
             int is_trant = smac_sim_is_transcendent_thought(w, target);
-            if (!faction_has_tech(w, fac, target)) smac_sim_grant_tech(w, fac, target);
+            int was_owned = faction_has_tech(w, fac, target);
+            int known_before = any_faction_has_tech(w, target);
+            if (!was_owned) smac_sim_grant_tech(w, fac, target);
             if (is_trant && f->transcendent_thoughts < UINT16_MAX)
                 ++f->transcendent_thoughts;
             f->research_accum -= (int32_t)cost;
             f->research_target = pick_research_target(w, fac);
+            if (!was_owned) maybe_grant_secrets_bonus(w, fac, target, known_before);
             cost = scaled_research_cost(w, fac, rate, res_rating);
         }
     }
@@ -1453,6 +1489,10 @@ int smac_world_end_turn(smac_world *w)
     if (next <= fac) {
         if (w->turn < UINT32_MAX) ++w->turn;
         if (w->year < UINT32_MAX) ++w->year;
+        if (w->sunspot_turns > 0) --w->sunspot_turns;
+        else if ((w->game_rules & SMAC_RULE_RANDOM_EVENTS) && w->turn >= 20u &&
+                 smac_rng_below(&w->rng, 40u) == 0u)
+            w->sunspot_turns = (uint8_t)(10u + smac_rng_below(&w->rng, 11u));
         smac_sim_advance_diplomacy_round(w);
         smac_sim_advance_victory_round(w);
         smac_sim_repair_active_faction(w);

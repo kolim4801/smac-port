@@ -117,7 +117,7 @@ family, screen or command batch per dispatch; run boundary and interaction probe
 
 | Slice series | P-* coverage / bounded subtask families | Acceptance |
 |---|---|---|
-| L3-01 | P-02/03/07–10: world options, terrain, one landmark/event family | Seeded generation and scenario overrides match documented behavior |
+| L3-01 | P-02/03/07–10: world options, terrain, one landmark/event family | Done (seeded world generation, terrain and landmark yields, scenario overrides, planetary events, v7 persistence and v6 compatibility, and synthetic and owner-data coverage in tests/test_worldgen.c landed) |
 | L3-02 | P-11/12/17: growth, specialists, drones, accounting, ecology separately | Normal/boundary/interaction outcomes reproduce (Slice 12 landed) |
 | L3-03 | P-13: one facility/project effect class and its data records | Every record maps to tested semantic implementation (Slice 12 landed) |
 | L3-04 | P-14/15: research and social-model families | All prerequisites/effects handled; UI and sim use same queries (Slice 12 landed) |
