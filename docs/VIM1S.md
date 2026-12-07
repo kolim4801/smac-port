@@ -100,6 +100,17 @@ Binaries staged in `/root/smac-vim1s/` on the board (`smacport` static musl,
 | Determinism (L0-5) | `./smacport --replay 300` (×2) | `replay=300 digest=bd2acc471cbbc983 ok` both runs — MATCH, digest identical to the qemu/cgroup reference (cross-arch, endianness-stable hash) |
 | KMSDRM/HDMI test pattern | path B, `--render gles2 --ticks 60` | gles2 @ 1024x768 presented on `card1-HDMI-A-1`, rc=0 |
 
+## 5. L4-14 cross-build, QEMU, and MSI Claw status (2026-12-07)
+
+Physical VIM1S board was `[OFFLINE]` via `aio-remote status` during L4-14 verification; no live post-L4-13 VIM1S board numbers are fabricated. Status is recorded strictly as verified:
+
+| Target | Command / Scope | Verified Result | Status |
+|---|---|---|---|
+| VIM1S physical board (`vim1s`) | `aio-remote status` | `OFFLINE` (sustained thermal/memory telemetry not runnable while powered off) | **Pending physical VIM1S power-on** |
+| ARM64 cross-build + ELF check | `aarch64-linux-gnu-gcc` (`-DCMAKE_BUILD_TYPE=Release`) + `readelf -d` | Clean build; `NEEDED` strictly `[libm.so.6, libSDL2-2.0.so.0, libc.so.6]` | Verified |
+| `qemu-aarch64` test suite | `QEMU_LD_PREFIX=/usr/aarch64-linux-gnu SDL_VIDEODRIVER=dummy ctest` (non-display/non-perf) | `39/39` Passed (`16.48s`) + `--replay 60` `digest=bd2acc471cbbc983 ok` | Verified |
+| MSI Claw (`claw`, Ultra 7 258V, Wayland/GLES2 `1920x1200@120Hz`) | Post-`L4-13` `test_perf_l2` (synthetic), `--replay 60`, `--render gles2 --ticks 30`, thermal sensors, `Micro Star International Xbox36` | `frame_p50=3.08ms`, `frame_p95=4.28ms`, `frame_p99=12.07ms`, `rss_mib=6.7`, `replay=60 digest=bd2acc471cbbc983 ok`, Wayland GLES2 `rc=0`, thermals `45.0–48.0 C` (earlier pre-`L4-13` owner run at `1920x1200`: `frame_p50=1.24ms`, `frame_p95=1.34ms`, `rss_mib=35.6`) | Verified |
+
 Per §7, budgets are measured on the cgroup-limited ARM64 proxy from L2, confirmed on
 this board at the L4 gate, and become regression gates (`perf-check`) afterwards
 (family precedent).
