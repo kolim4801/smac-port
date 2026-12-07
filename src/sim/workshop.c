@@ -89,8 +89,12 @@ int32_t smac_sim_calc_proto_cost(const smac_rules *r, uint8_t chassis_id, uint8_
     int64_t w = wp->cost > 0 ? wp->cost : 0;
     int64_t a = df->cost > 0 ? df->cost : 0;
     int64_t s = ch->cost > 0 ? ch->cost : 0;
-    if (ch->missile)
-        return (int32_t)clamp(wp->offense == 99 ? w : w / (1 << reactor), 1, 255);
+    if (ch->missile) {
+        if (wp->offense == 99) return (int32_t)clamp(w, 1, 255);
+        if (wp->mode == 13 || wp->mode == 14)
+            return (int32_t)clamp((w * reactor + 1) / 2, 1, 255);
+        return (int32_t)clamp(w / (1 << reactor), 1, 255);
+    }
 
     int32_t triad = ch->triad;
     int64_t weff = w < (a + 1) / 2 ? (a + 1) / 2 : w;
@@ -196,6 +200,7 @@ int smac_world_proto_legal(const smac_world *w, uint8_t faction_id, const smac_p
         case 7: if (ch->triad != 1) return 0; break;
         case 8: case 9: case 10: if (ch->triad > 1) return 0; break;
         case 11: if (ch->missile) return 0; break;
+        case 13: case 14: if (!ch->missile) return 0; break;
         default: return 0;
         }
     }

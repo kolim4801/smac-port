@@ -280,7 +280,9 @@ int smac_world_attack_unit(smac_world *w, uint32_t unit_id, smac_dir dir,
     uint32_t att_abil = smac_sim_unit_abilities(w, u);
     if ((attack || capture) && ap->triad == 0 &&
         (att_abil & SMAC_ABIL_HEAVY_ARTILLERY)) return -1;
-    if ((attack || capture) && smac_sim_is_planet_buster(w, ap)) return -1;
+    if ((attack || capture) &&
+        (smac_sim_is_planet_buster(w, ap) || smac_sim_is_special_payload_missile(w, ap)))
+        return -1;
     int open_water = dst->altitude_level <= SMAC_MAP_SEA_LEVEL_MAX &&
                      !(dst->items & SMAC_ITEM_BASE);
     int passable = smac_sim_tile_passable_for_triad(w, nx, ny, dst, ap->triad);

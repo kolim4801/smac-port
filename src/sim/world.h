@@ -642,6 +642,11 @@ int smac_world_can_launch_planet_buster(const smac_world *w, uint32_t unit_id,
 int smac_world_launch_planet_buster(smac_world *w, uint32_t unit_id,
                                     int32_t dst_x, int32_t dst_y,
                                     smac_combat_result *combat_out);
+int smac_world_can_launch_payload(const smac_world *w, uint32_t unit_id,
+                                  int32_t dst_x, int32_t dst_y);
+int smac_world_launch_payload(smac_world *w, uint32_t unit_id,
+                              int32_t dst_x, int32_t dst_y,
+                              smac_combat_result *combat_out);
 int smac_world_can_terraform(const smac_world *w, uint32_t unit_id, uint8_t terrain_idx);
 int32_t smac_world_terraform_turns(const smac_world *w, uint32_t unit_id, uint8_t terrain_idx);
 int32_t smac_world_terraform_cost(const smac_world *w, uint32_t unit_id, uint8_t terrain_idx);

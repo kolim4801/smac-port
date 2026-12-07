@@ -85,6 +85,51 @@ int smac_sim_is_planet_buster(const smac_world *w, const smac_sim_proto *p)
              w->rules->weapons[p->weapon_id].offense == 99));
 }
 
+static int proto_has_resonance_weapon(const smac_world *w, const smac_sim_proto *p)
+{
+    return w && p && w->rules && w->rules->weapons && p->weapon_id < w->rules->weapon_count &&
+           w->rules->weapons[p->weapon_id].offense > 0 &&
+           contains_name(w->rules->weapons[p->weapon_id].name, "Resonance");
+}
+
+static int proto_has_resonance_armor(const smac_world *w, const smac_sim_proto *p)
+{
+    return w && p && w->rules && w->rules->defenses && p->armor_id < w->rules->defense_count &&
+           w->rules->defenses[p->armor_id].defense > 0 &&
+           contains_name(w->rules->defenses[p->armor_id].name, "Resonance");
+}
+
+static int proto_has_pulse_armor(const smac_world *w, const smac_sim_proto *p)
+{
+    return w && p && w->rules && w->rules->defenses && p->armor_id < w->rules->defense_count &&
+           w->rules->defenses[p->armor_id].defense > 0 &&
+           contains_name(w->rules->defenses[p->armor_id].name, "Pulse");
+}
+
+static int proto_weapon_mode(const smac_world *w, const smac_sim_proto *p)
+{
+    if (w && w->rules && w->rules->weapons && p->weapon_id < w->rules->weapon_count)
+        return w->rules->weapons[p->weapon_id].mode;
+    return -1;
+}
+
+int smac_sim_is_tectonic_missile(const smac_world *w, const smac_sim_proto *p)
+{
+    return w && p && combat_is_missile(w, p) && p->offense == 0 &&
+           (p->plan == 13 || proto_weapon_mode(w, p) == 13);
+}
+
+int smac_sim_is_fungal_missile(const smac_world *w, const smac_sim_proto *p)
+{
+    return w && p && combat_is_missile(w, p) && p->offense == 0 &&
+           (p->plan == 14 || proto_weapon_mode(w, p) == 14);
+}
+
+int smac_sim_is_special_payload_missile(const smac_world *w, const smac_sim_proto *p)
+{
+    return smac_sim_is_tectonic_missile(w, p) || smac_sim_is_fungal_missile(w, p);
+}
+
 int smac_sim_can_attack_unit(const smac_world *w, const smac_sim_unit *att,
                              const smac_sim_unit *def, const smac_sim_tile *dst)
 {
@@ -257,6 +302,8 @@ void smac_sim_compute_combat_strengths(const smac_world *w, const smac_sim_unit 
         if (smac_sim_proto_is_fungal_tower(w, def->proto_id)) dfs = apply_bonus(dfs, 50);
         if (att_abil & SMAC_ABIL_EMPATH) atk = apply_bonus(atk, rule_percent(w, 33, 50));
         if (def_abil & SMAC_ABIL_TRANCE) dfs = apply_bonus(dfs, rule_percent(w, 32, 50));
+        if (proto_has_resonance_weapon(w, ap)) atk = apply_bonus(atk, 25);
+        if (proto_has_resonance_armor(w, dp)) dfs = apply_bonus(dfs, 25);
         if (smac_sim_faction_has_project(w, att->faction_id, psi_attack_project))
             atk = apply_bonus(atk, 50);
         if (smac_sim_faction_has_project(w, def->faction_id, psi_defense_project))
@@ -300,6 +347,8 @@ void smac_sim_compute_combat_strengths(const smac_world *w, const smac_sim_unit 
             dfs = apply_bonus(dfs, -rule_percent(w, 36, 50));
         if ((def_abil & SMAC_ABIL_COMM_JAMMER) && ap->triad == 0 && ap->speed > 1)
             dfs = apply_bonus(dfs, rule_percent(w, 37, 50));
+        if (proto_has_pulse_armor(w, dp) && ap->triad == 0 && ap->speed > 1)
+            dfs = apply_bonus(dfs, 25);
         if ((def_abil & SMAC_ABIL_AAA) && ap->triad == 2)
             dfs = apply_bonus(dfs, rule_percent(w, 39, 100));
         if (use_nerve_gas && (att_abil & SMAC_ABIL_NERVE_GAS) && def->faction_id)
@@ -706,6 +755,7 @@ int smac_world_can_bombard(const smac_world *w, uint32_t unit_id, int32_t dst_x,
 }
 
 static int64_t artillery_strength(const smac_world *w, const smac_sim_unit *shooter,
+                                  const smac_sim_unit *opponent,
                                   const smac_sim_proto *target_proto,
                                   const smac_sim_tile *target_tile, int is_attacker, int is_duel)
 {
@@ -718,7 +768,8 @@ static int64_t artillery_strength(const smac_world *w, const smac_sim_unit *shoo
               (is_duel && (target_proto->is_psi_weapon || sp->is_psi_armor));
     if (psi) {
         uint8_t faction = shooter->faction_id;
-        uint32_t abilities = smac_sim_unit_abilities(w, shooter);
+        uint32_t abilities = opponent ? combat_abilities(w, shooter, opponent) :
+                                       smac_sim_unit_abilities(w, shooter);
         uint8_t dt = is_attacker ? target_proto->triad : sp->triad;
         if (dt > 2) dt = 0;
         strength = 100LL * clamp_combat_value(
@@ -729,11 +780,13 @@ static int64_t artillery_strength(const smac_world *w, const smac_sim_unit *shoo
             strength = apply_bonus(strength, planet * rule_percent(w, 41, 10));
             if (abilities & SMAC_ABIL_EMPATH)
                 strength = apply_bonus(strength, rule_percent(w, 33, 50));
+            if (proto_has_resonance_weapon(w, sp)) strength = apply_bonus(strength, 25);
             if (smac_sim_faction_has_project(w, faction, psi_attack_project))
                 strength = apply_bonus(strength, 50);
         } else {
             if (abilities & SMAC_ABIL_TRANCE)
                 strength = apply_bonus(strength, rule_percent(w, 32, 50));
+            if (proto_has_resonance_armor(w, sp)) strength = apply_bonus(strength, 25);
             if (smac_sim_faction_has_project(w, faction, psi_defense_project))
                 strength = apply_bonus(strength, 50);
         }
@@ -790,7 +843,7 @@ static void bombard_stack(smac_world *w, const smac_sim_unit *att, int32_t x, in
                 atk = apply_bonus(atk, rule_percent(w, 31, 25) *
                                       (src->altitude_level - dst->altitude_level));
         } else {
-            atk = artillery_strength(w, att, &w->protos[t->proto_id], dst, 1, 0);
+            atk = artillery_strength(w, att, t, &w->protos[t->proto_id], dst, 1, 0);
         }
         int64_t floor_hp = cap >= 100 ? 0 : ((int64_t)t->max_hp * (100 - cap) + 99) / 100;
         if (cap < 100 && floor_hp < 1) floor_hp = 1;
@@ -836,7 +889,7 @@ int smac_sim_bombard_idx(smac_world *w, size_t idx, int32_t dst_x, int32_t dst_y
         if (!artillery_target(w, e, att_fac, dst, dst_x, dst_y) ||
             !artillery_capable(w, e))
             continue;
-        int64_t strength = artillery_strength(w, e, ap, src, 0, 1);
+        int64_t strength = artillery_strength(w, e, att, ap, src, 0, 1);
         strength = clamp_combat_value(strength, 1, 1000000000LL);
         if (strength > dfs) {
             def = e;
@@ -847,7 +900,7 @@ int smac_sim_bombard_idx(smac_world *w, size_t idx, int32_t dst_x, int32_t dst_y
     uint8_t hit_factions[SMAC_SIM_MAX_FACTIONS] = {0};
     if (def) {
         hit_factions[def->faction_id] = 1;
-        int64_t atk = artillery_strength(w, att, &w->protos[def->proto_id], dst, 1, 1);
+        int64_t atk = artillery_strength(w, att, def, &w->protos[def->proto_id], dst, 1, 1);
         result.artillery_duel = 1;
         result.defender_id = def->id;
         result.attacker_strength = (uint32_t)atk;
@@ -921,8 +974,9 @@ int smac_world_can_launch_planet_buster(const smac_world *w, uint32_t unit_id,
            smac_sim_distance(w, u->x, u->y, dst_x, dst_y) <= u->moves_thirds / rate;
 }
 
-static int intercept_planet_buster(smac_world *w, smac_sim_unit *missile,
-                                   int32_t x, int32_t y, int32_t blast)
+static int intercept_special_missile(smac_world *w, smac_sim_unit *missile,
+                                     int32_t x, int32_t y, int32_t blast,
+                                     int include_tile_owner)
 {
     const char *pod = "Orbital Defense Pod";
     uint8_t threatened[SMAC_SIM_MAX_FACTIONS] = {0};
@@ -937,6 +991,18 @@ static int intercept_planet_buster(smac_world *w, smac_sim_unit *missile,
         if (b->alive && b->faction_id < SMAC_SIM_MAX_FACTIONS &&
             smac_sim_distance(w, x, y, b->x, b->y) <= blast)
             threatened[b->faction_id] = 1;
+    }
+    if (include_tile_owner) {
+        const smac_sim_tile *dst = smac_world_tile_at_const(w, x, y);
+        if (dst && dst->owner > 0 && dst->owner < SMAC_SIM_MAX_FACTIONS)
+            threatened[dst->owner] = 1;
+        for (smac_dir dir = SMAC_DIR_N; dir < SMAC_DIR_COUNT; ++dir) {
+            int32_t nx, ny;
+            if (smac_world_step(w, x, y, dir, &nx, &ny)) continue;
+            const smac_sim_tile *nt = smac_world_tile_at_const(w, nx, ny);
+            if (nt && nt->owner > 0 && nt->owner < SMAC_SIM_MAX_FACTIONS)
+                threatened[nt->owner] = 1;
+        }
     }
     for (size_t i = 0; i < w->base_count; ++i) {
         smac_sim_base *b = &w->bases[i];
@@ -1099,7 +1165,7 @@ int smac_world_launch_planet_buster(smac_world *w, uint32_t unit_id,
 
     smac_combat_result result = {.happened = 1, .attacker_id = u->id};
     dst_x = smac_world_wrap_x(w, dst_x);
-    if (intercept_planet_buster(w, u, dst_x, dst_y, blast)) {
+    if (intercept_special_missile(w, u, dst_x, dst_y, blast, 0)) {
         if (combat_out) *combat_out = result;
         return 0;
     }
@@ -1183,6 +1249,156 @@ int smac_world_launch_planet_buster(smac_world *w, uint32_t unit_id,
         if (hit_factions[hit_fac]) smac_sim_on_hostile_act(w, att_fac, hit_fac);
     smac_sim_record_atrocity(w, att_fac, victim_fac, 1);
     result.attacker_won = 1;
+    if (combat_out) *combat_out = result;
+    return 0;
+}
+
+static int tile_has_sea_unit(const smac_world *w, int32_t x, int32_t y)
+{
+    x = smac_world_wrap_x(w, x);
+    for (size_t i = 0; i < w->unit_count; ++i) {
+        const smac_sim_unit *u = &w->units[i];
+        if (u->alive && !u->transport_id && u->x == x && u->y == y &&
+            u->proto_id < w->proto_count && w->protos[u->proto_id].triad == 1)
+            return 1;
+    }
+    return 0;
+}
+
+int smac_world_can_launch_payload(const smac_world *w, uint32_t unit_id,
+                                  int32_t dst_x, int32_t dst_y)
+{
+    size_t idx;
+    const smac_sim_unit *u = ranged_attacker(w, unit_id, &idx);
+    if (!u || !smac_sim_is_special_payload_missile(w, &w->protos[u->proto_id]))
+        return 0;
+
+    int32_t rate = smac_sim_rule_i32(w->rules, 0, 0, 3);
+    if (rate < 1) rate = 1;
+    dst_x = smac_world_wrap_x(w, dst_x);
+    const smac_sim_tile *dst = smac_world_tile_at_const(w, dst_x, dst_y);
+    int32_t dist = smac_sim_distance(w, u->x, u->y, dst_x, dst_y);
+    return dst && dist >= 1 && dist <= u->moves_thirds / rate &&
+           !(dst->items & SMAC_ITEM_BASE) && !smac_sim_tile_has_any_unit(w, dst_x, dst_y);
+}
+
+int smac_world_launch_payload(smac_world *w, uint32_t unit_id, int32_t dst_x,
+                              int32_t dst_y, smac_combat_result *combat_out)
+{
+    if (!smac_world_can_launch_payload(w, unit_id, dst_x, dst_y)) return -1;
+    size_t idx = 0;
+    smac_sim_find_unit_index(w, unit_id, &idx);
+    smac_sim_unit *u = &w->units[idx];
+    const smac_sim_proto *p = &w->protos[u->proto_id];
+    uint8_t att_fac = u->faction_id;
+    int is_tectonic = smac_sim_is_tectonic_missile(w, p);
+    uint32_t uid = u->id;
+    int32_t reactor = 1;
+    const smac_rules *r = w->rules;
+    if (r->reactors && p->reactor_id < r->reactor_count)
+        reactor = (int32_t)clamp_combat_value(r->reactors[p->reactor_id].power, 1, 4);
+    dst_x = smac_world_wrap_x(w, dst_x);
+
+    smac_combat_result result = {.happened = 1, .attacker_id = uid};
+    if (intercept_special_missile(w, u, dst_x, dst_y, 1, 1)) {
+        if (combat_out) *combat_out = result;
+        return 0;
+    }
+
+    smac_sim_kill_unit(w, u);
+    uint8_t hit_factions[SMAC_SIM_MAX_FACTIONS] = {0};
+    smac_sim_tile *dst = smac_world_tile_at(w, dst_x, dst_y);
+    if (is_tectonic) {
+        const uint32_t sea_clear = SMAC_ITEM_FARM | SMAC_ITEM_ENRICHER | SMAC_ITEM_MINE |
+            SMAC_ITEM_SOLAR | SMAC_ITEM_CONDENSER | SMAC_ITEM_MIRROR | SMAC_ITEM_BOREHOLE;
+        int was_sea = dst->altitude_level <= SMAC_MAP_SEA_LEVEL_MAX;
+        dst->altitude_level =
+            (uint8_t)clamp_combat_value(dst->altitude_level + reactor, 1, 7);
+        if (was_sea && dst->altitude_level > SMAC_MAP_SEA_LEVEL_MAX)
+            dst->items &= ~sea_clear;
+        if (dst->owner > 0 && dst->owner < SMAC_SIM_MAX_FACTIONS &&
+            dst->owner != (int8_t)att_fac)
+            hit_factions[dst->owner] = 1;
+        smac_sim_cancel_illegal_terraforms(w, dst_x, dst_y);
+        smac_sim_recalc_bases_near_tile(w, dst_x, dst_y);
+
+        uint8_t min_neighbor = dst->altitude_level > 1 ? (uint8_t)(dst->altitude_level - 1) : 0;
+        for (smac_dir dir = SMAC_DIR_N; dir < SMAC_DIR_COUNT; ++dir) {
+            int32_t nx, ny;
+            if (smac_world_step(w, dst_x, dst_y, dir, &nx, &ny) ||
+                (nx == dst_x && ny == dst_y)) continue;
+            smac_sim_tile *nt = smac_world_tile_at(w, nx, ny);
+            if (!nt || nt->altitude_level >= min_neighbor) continue;
+            uint8_t want = min_neighbor;
+            int neighbor_was_sea = nt->altitude_level <= SMAC_MAP_SEA_LEVEL_MAX;
+            if (neighbor_was_sea && want > SMAC_MAP_SEA_LEVEL_MAX &&
+                ((nt->items & SMAC_ITEM_BASE) || tile_has_sea_unit(w, nx, ny)))
+                want = SMAC_MAP_SEA_LEVEL_MAX;
+            if (nt->altitude_level < want) {
+                nt->altitude_level = want;
+                if (neighbor_was_sea && want > SMAC_MAP_SEA_LEVEL_MAX)
+                    nt->items &= ~sea_clear;
+                if (nt->owner > 0 && nt->owner < SMAC_SIM_MAX_FACTIONS &&
+                    nt->owner != (int8_t)att_fac)
+                    hit_factions[nt->owner] = 1;
+                smac_sim_cancel_illegal_terraforms(w, nx, ny);
+                smac_sim_recalc_bases_near_tile(w, nx, ny);
+            }
+        }
+    } else {
+        dst->items &= ~SPORE_DESTRUCTIBLE_ITEMS;
+        if (!(dst->items & SMAC_ITEM_MONOLITH)) dst->items |= SMAC_ITEM_FUNGUS;
+        if (dst->owner > 0 && dst->owner < SMAC_SIM_MAX_FACTIONS &&
+            dst->owner != (int8_t)att_fac)
+            hit_factions[dst->owner] = 1;
+        smac_sim_cancel_illegal_terraforms(w, dst_x, dst_y);
+        smac_sim_recalc_bases_near_tile(w, dst_x, dst_y);
+
+        int32_t cx[SMAC_DIR_COUNT], cy[SMAC_DIR_COUNT];
+        size_t cand_count = 0;
+        for (smac_dir dir = SMAC_DIR_N; dir < SMAC_DIR_COUNT; ++dir) {
+            int32_t nx, ny;
+            if (smac_world_step(w, dst_x, dst_y, dir, &nx, &ny) ||
+                (nx == dst_x && ny == dst_y)) continue;
+            const smac_sim_tile *nt = smac_world_tile_at_const(w, nx, ny);
+            if (!nt || (nt->items & (SMAC_ITEM_BASE | SMAC_ITEM_MONOLITH | SMAC_ITEM_FUNGUS)))
+                continue;
+            size_t i = 0;
+            while (i < cand_count && (cx[i] != nx || cy[i] != ny)) ++i;
+            if (i < cand_count) continue;
+            cx[cand_count] = nx;
+            cy[cand_count] = ny;
+            ++cand_count;
+        }
+        for (int32_t spread = 1; spread < reactor && cand_count > 0; ++spread) {
+            size_t pick = smac_rng_below(&w->rng, (uint32_t)cand_count);
+            int32_t px = cx[pick], py = cy[pick];
+            --cand_count;
+            cx[pick] = cx[cand_count];
+            cy[pick] = cy[cand_count];
+            smac_sim_tile *nt = smac_world_tile_at(w, px, py);
+            nt->items = (nt->items & ~SPORE_DESTRUCTIBLE_ITEMS) | SMAC_ITEM_FUNGUS;
+            if (nt->owner > 0 && nt->owner < SMAC_SIM_MAX_FACTIONS &&
+                nt->owner != (int8_t)att_fac)
+                hit_factions[nt->owner] = 1;
+            smac_sim_cancel_illegal_terraforms(w, px, py);
+            smac_sim_recalc_bases_near_tile(w, px, py);
+        }
+
+        dst = smac_world_tile_at(w, dst_x, dst_y);
+        if ((dst->items & SMAC_ITEM_FUNGUS) && !smac_sim_tile_has_any_unit(w, dst_x, dst_y) &&
+            smac_rng_below(&w->rng, 100) < (uint32_t)(reactor * 25)) {
+            uint8_t triad = dst->altitude_level <= SMAC_MAP_SEA_LEVEL_MAX ? 1 : 0;
+            size_t proto = smac_sim_pick_native_eco_proto(w, triad);
+            if (proto < w->proto_count)
+                smac_sim_add_unit(w, 0, (uint16_t)proto, dst_x, dst_y, -1, NULL);
+        }
+    }
+
+    for (uint8_t hf = 1; hf < SMAC_SIM_MAX_FACTIONS; ++hf)
+        if (hit_factions[hf]) smac_sim_on_hostile_act(w, att_fac, hf);
+    result.attacker_won = 1;
+    result.attacker_hp_left = 0;
     if (combat_out) *combat_out = result;
     return 0;
 }

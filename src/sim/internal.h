@@ -88,6 +88,7 @@ int smac_sim_terraform_tile_legal(const smac_world *w, const smac_sim_unit *u, u
 void smac_sim_cancel_illegal_terraforms(smac_world *w, int32_t x, int32_t y);
 void smac_sim_advance_terraforming(smac_world *w, uint8_t faction_id);
 void smac_sim_check_base_ecology(smac_world *w, size_t base_idx);
+size_t smac_sim_pick_native_eco_proto(smac_world *w, uint8_t triad);
 
 int smac_sim_is_pact(const smac_world *w, uint8_t faction_id, uint8_t other_faction);
 int smac_sim_tile_passable_for_triad(const smac_world *w, int32_t x, int32_t y,
@@ -108,6 +109,9 @@ void smac_sim_destroy_base_cleanup(smac_world *w, int32_t dst_x, int32_t dst_y, 
 int smac_sim_can_attack_unit(const smac_world *w, const smac_sim_unit *att,
                              const smac_sim_unit *def, const smac_sim_tile *dst);
 int smac_sim_is_planet_buster(const smac_world *w, const smac_sim_proto *p);
+int smac_sim_is_tectonic_missile(const smac_world *w, const smac_sim_proto *p);
+int smac_sim_is_fungal_missile(const smac_world *w, const smac_sim_proto *p);
+int smac_sim_is_special_payload_missile(const smac_world *w, const smac_sim_proto *p);
 int smac_sim_nerve_gas_allowed(const smac_sim_proto *ap, const smac_sim_unit *def,
                               int use_nerve_gas);
 void smac_sim_compute_combat_strengths(const smac_world *w, const smac_sim_unit *att,

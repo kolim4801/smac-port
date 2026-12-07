@@ -499,7 +499,7 @@ void smac_sim_advance_terraforming(smac_world *w, uint8_t faction_id)
     }
 }
 
-static size_t pick_native_eco_proto(smac_world *w, uint8_t triad)
+size_t smac_sim_pick_native_eco_proto(smac_world *w, uint8_t triad)
 {
     if (!w->proto_count) return w->proto_count;
     uint16_t choices[SMAC_SIM_MAX_PROTOS];
@@ -554,7 +554,7 @@ void smac_sim_check_base_ecology(smac_world *w, size_t base_idx)
 
     if (tile_has_enemy(w, x, y, 0)) return;
     uint8_t triad = tile_is_sea(t) ? 1 : 0;
-    size_t worm_proto = pick_native_eco_proto(w, triad);
+    size_t worm_proto = smac_sim_pick_native_eco_proto(w, triad);
     if (worm_proto < w->proto_count)
         smac_sim_add_unit(w, 0, (uint16_t)worm_proto, x, y, -1, NULL);
 }

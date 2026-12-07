@@ -7,7 +7,7 @@
 enum order_kind {
     ORDER_CLEAR, ORDER_HOLD, ORDER_SENTRY, ORDER_AUTOMATE, ORDER_FOUND,
     ORDER_HOME, ORDER_BOARD, ORDER_UNLOAD, ORDER_AIRDROP, ORDER_BOMBARD,
-    ORDER_PLANET_BUSTER, ORDER_PROBE, ORDER_TERRAFORM, ORDER_DISBAND
+    ORDER_PLANET_BUSTER, ORDER_PAYLOAD, ORDER_PROBE, ORDER_TERRAFORM, ORDER_DISBAND
 };
 
 enum { MAX_ORDERS = 32, TERRAFORM_SLOTS = 19 };
@@ -127,6 +127,9 @@ static int build_orders(const smac_ui_state *ui, const smac_world *w,
     if (smac_world_can_launch_planet_buster(w, uid, tx, ty))
         items[count++] = (order_item){.kind = ORDER_PLANET_BUSTER, .label = "Planet Buster Cursor",
                                       .tx = tx, .ty = ty};
+    if (smac_world_can_launch_payload(w, uid, tx, ty))
+        items[count++] = (order_item){.kind = ORDER_PAYLOAD, .label = "Launch Payload at Cursor",
+                                      .tx = tx, .ty = ty};
     if (find_probe_target(ui, w, u, &tx, &ty))
         items[count++] = (order_item){.kind = ORDER_PROBE, .label = "Probe Mission...",
                                       .tx = tx, .ty = ty};
@@ -233,6 +236,11 @@ static int execute_order(smac_ui_state *ui, smac_world *w, smac_seats *seats_opt
         result = smac_world_launch_planet_buster(w, uid, item->tx, item->ty, NULL);
         success = "Planet buster launched";
         failure = "Cannot launch planet buster";
+        break;
+    case ORDER_PAYLOAD:
+        result = smac_world_launch_payload(w, uid, item->tx, item->ty, NULL);
+        success = "Payload launched";
+        failure = "Cannot launch payload";
         break;
     case ORDER_PROBE:
         if (smac_ui_open_probe(ui, w, uid, item->tx, item->ty)) return 1;
