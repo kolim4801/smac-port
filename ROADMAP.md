@@ -168,7 +168,7 @@ dependency must have its D-* justification before integration.
 
 | Slice series | Scope | Acceptance |
 |---|---|---|
-| L5-01 | One P-* domain/cross-reference catalogue audit | Every record/command/probe accounted for; no placeholder handlers |
+| L5-01 | One P-* domain/cross-reference catalogue audit | Done. `tests/test_catalogue_audit.c` verifies all 22 `smac_ui_screen` screens render non-blank and handle active input commands without stubs, all 16 `smac_command` inputs, `smac_unit_order` and terraforming/facility/social/research/specialist/score APIs, all 19 `smac_rules` families, all 12 format parsers (`.txt`, `.pcx`, `.cvr`, `.mp`, `.sav`, `.wav`, `.mp3`, `.amb`, `.wve`, `.flc`, `.ttf`, dialog script), and opt-in owner rules/catalogue minima (`SMAC_OWNER_DIR`), using zero proprietary identifiers. |
 | L5-02 | One faction/difficulty/ruleset long-game trace | Replays stable, AI/ending observations and save/resume pass |
 | L5-03 | One renderer/input-mode regression matrix batch | Same available actions, visuals and rule outcomes |
 | L5-04 | One hotseat exceptional flow | Mixed AI, simultaneous device noise, disconnects, elimination/revival, no leak |
