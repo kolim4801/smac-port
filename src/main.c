@@ -112,6 +112,7 @@ static void usage(FILE *out)
           "  --log-level L      trace|debug|info|warn|error (default: info; env SMAC_LOG)\n"
           "  --headless         force the SDL dummy video driver (no display needed)\n"
           "  --data-dir DIR     load real game data from read-only DIR\n"
+          "  --overlay DIR      overlay directory overriding base data files\n"
           "  --ruleset R        smac|smax (default: smac)\n"
           "  --map RELPATH      relative map path inside data-dir\n"
           "  --scenario PATH    scenario/save path (relative to data-dir or absolute)\n"
@@ -425,6 +426,10 @@ int main(int argc, char **argv)
       scfg.data_dir = argv[++i];
       continue;
     }
+    if (strcmp(argv[i], "--overlay") == 0) {
+      scfg.overlay_dir = argv[++i];
+      continue;
+    }
     if (strcmp(argv[i], "--ruleset") == 0) {
       const char *v = argv[++i];
 
@@ -506,6 +511,10 @@ int main(int argc, char **argv)
   }
   if (screenshot_path != NULL && scfg.data_dir == NULL) {
     fprintf(stderr, "smacport: --screenshot requires --data-dir\n");
+    return 2;
+  }
+  if (scfg.overlay_dir != NULL && scfg.data_dir == NULL) {
+    fprintf(stderr, "smacport: --overlay requires --data-dir\n");
     return 2;
   }
 

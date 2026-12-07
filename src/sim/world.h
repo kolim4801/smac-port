@@ -20,7 +20,7 @@ enum {
     SMAC_SIM_BASE_RADIUS_TILES = 21,
     SMAC_SIM_NAME_BYTES = 32,
     SMAC_SIM_NATIVE_MAGIC_LEN = 8,
-    SMAC_SIM_NATIVE_VERSION = 9,
+    SMAC_SIM_NATIVE_VERSION = 10,
     SMAC_SIM_MAX_OFFERS = 32,
     SMAC_SIM_MAX_NATIVE_BYTES = 16 * 1024 * 1024
 };
@@ -73,6 +73,7 @@ enum {
 #define SMAC_BASE_FLAG_RIOT       0x01u
 #define SMAC_BASE_FLAG_GOLDEN_AGE 0x02u
 #define SMAC_BASE_FLAG_HURRIED    0x04u
+#define SMAC_BASE_FLAG_OBJECTIVE  0x08u
 #define SMAC_UNIT_FLAG_MOVED      0x01u
 #define SMAC_UNIT_FLAG_MONOLITH   0x02u
 #define SMAC_UNIT_FLAG_DROPPED     0x04u
@@ -234,6 +235,7 @@ typedef enum smac_victory_type {
     SMAC_VICTORY_RETIREMENT,
     SMAC_VICTORY_DEFEAT,
     SMAC_VICTORY_PROGENITOR,
+    SMAC_VICTORY_SCENARIO,
     SMAC_VICTORY_COUNT
 } smac_victory_type;
 
@@ -395,6 +397,19 @@ typedef struct smac_combat_result {
     int32_t energy_loot;
 } smac_combat_result;
 
+enum { SMAC_SCENARIO_OBJ_DISABLED = 9999 };
+
+typedef struct smac_scenario_state {
+    uint8_t active;
+    uint32_t flags;
+    uint32_t start_year;
+    uint32_t end_year;
+    int32_t objective_victory_count;
+    int32_t objective_instant_count;
+    int32_t param_a;
+    int32_t param_b;
+} smac_scenario_state;
+
 /* The world owns its dynamic arrays and borrows rules for its lifetime. */
 typedef struct smac_world {
     const smac_rules *rules;
@@ -438,6 +453,7 @@ typedef struct smac_world {
     uint8_t council_supreme_leader;
     uint8_t sunspot_turns;
     int8_t native_life_bias; /* -1 = rare, 0 = average/default, +1 = abundant */
+    smac_scenario_state scenario;
 } smac_world;
 
 /*
@@ -726,6 +742,7 @@ int smac_world_corner_market(smac_world *w);
 int smac_world_retire(smac_world *w, uint8_t faction_id);
 int smac_world_check_victory(smac_world *w);
 int32_t smac_world_subspace_generator_count(const smac_world *w, uint8_t faction_id);
+int32_t smac_world_faction_objectives(const smac_world *w, uint8_t faction_id);
 int smac_world_compute_score(const smac_world *w, uint8_t faction_id,
                              smac_score_report *out);
 
@@ -767,5 +784,7 @@ int smac_editor_eliminate_faction(smac_world *w, uint8_t faction_id, uint8_t cap
 int smac_editor_edit_faction_identity(smac_world *w, uint8_t faction_id, const char *formal_name, const char *leader_name);
 const smac_faction *smac_world_faction_rules(const smac_world *w, uint8_t faction_id);
 int smac_editor_set_faction_rules(smac_world *w, uint8_t faction_id, const smac_faction *fac);
+int smac_editor_set_scenario_rules(smac_world *w, const smac_scenario_state *cfg);
+int smac_editor_set_base_objective(smac_world *w, uint32_t base_id, int is_objective);
 
 #endif

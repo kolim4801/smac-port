@@ -369,12 +369,12 @@ static void test_planet_events_and_v7_persist(void)
     uint8_t *buf = NULL;
     size_t len = 0;
     CHECK(smac_world_save_native(&w, &buf, &len) == 0);
-    CHECK(len > SMAC_SIM_NATIVE_MAGIC_LEN + NATIVE_CHECKSUM_BYTES + 3);
-    CHECK(buf[SMAC_SIM_NATIVE_MAGIC_LEN] == 9);
+    CHECK(len > SMAC_SIM_NATIVE_MAGIC_LEN + NATIVE_CHECKSUM_BYTES + 4);
+    CHECK(buf[SMAC_SIM_NATIVE_MAGIC_LEN] == 10);
     CHECK(smac_world_load_native(buf, len, &event_rules, &loaded) == 0);
     CHECK(loaded.sunspot_turns == 12 && loaded.native_life_bias == -1);
     CHECK(smac_world_hash(&w) == smac_world_hash(&loaded));
-    buf[len - NATIVE_CHECKSUM_BYTES - 2] = 2;
+    buf[len - NATIVE_CHECKSUM_BYTES - 3] = 2;
     rewrite_native_checksum(buf, len);
     CHECK(smac_world_load_native(buf, len, &event_rules, &loaded) < 0);
 
@@ -393,7 +393,7 @@ static void test_planet_events_and_v7_persist(void)
         src += fac_bytes;
         dst += fac_bytes - 1u;
     }
-    size_t post = len - NATIVE_CHECKSUM_BYTES - 3u - src;
+    size_t post = len - NATIVE_CHECKSUM_BYTES - 4u - src;
     memmove(buf + dst, buf + src, post);
     buf[SMAC_SIM_NATIVE_MAGIC_LEN] = 6;
     len = dst + post + NATIVE_CHECKSUM_BYTES;
@@ -503,7 +503,7 @@ static void test_owner_planet_landmarks_and_worldgen(void)
     CHECK(w.turn == start + 4);
     buf = NULL;
     CHECK(smac_world_save_native(&w, &buf, &len) == 0);
-    CHECK(buf[SMAC_SIM_NATIVE_MAGIC_LEN] == 9);
+    CHECK(buf[SMAC_SIM_NATIVE_MAGIC_LEN] == 10);
     CHECK(smac_world_load_native(buf, len, &owner_rules, &other) == 0);
     CHECK(smac_world_hash(&w) == smac_world_hash(&other));
     free(buf);

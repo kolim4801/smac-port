@@ -356,7 +356,8 @@ target_sources(smac_render PRIVATE src/render/scene.c src/render/gles2.c src/ren
 target_sources(smac_input PRIVATE src/input/seats.c src/input/bindings.c
   src/input/touch.c src/input/sdl.c)
 target_sources(smac_fmt PRIVATE src/fmt/pcx.c src/fmt/txt.c src/fmt/map.c src/fmt/wav.c src/fmt/flc.c src/fmt/av_dl.c src/fmt/mp3.c src/fmt/wve.c
-  src/fmt/ft_dl.c src/fmt/ttf.c src/fmt/amb.c src/fmt/cvr.c src/fmt/sav.c)
+  src/fmt/ft_dl.c src/fmt/ttf.c src/fmt/amb.c src/fmt/cvr.c src/fmt/sav.c
+  src/fmt/scenario_txt.c)
 target_sources(smac_sim PRIVATE src/sim/world.c src/sim/economy.c src/sim/init.c
   src/sim/actions.c src/sim/persist.c src/sim/socio.c src/sim/terraform.c src/sim/workshop.c src/sim/combat.c
   src/sim/diplomacy.c

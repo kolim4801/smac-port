@@ -189,7 +189,7 @@ static void set_active_faction(smac_world *w, uint8_t fac)
 
 static void check_round_trip(const smac_world *w)
 {
-    _Static_assert(SMAC_SIM_NATIVE_VERSION == 9, "expected native save version 9");
+    _Static_assert(SMAC_SIM_NATIVE_VERSION == 10, "expected native save version 10");
     smac_world copy = {0};
     uint8_t *buf = NULL;
     size_t len = 0;

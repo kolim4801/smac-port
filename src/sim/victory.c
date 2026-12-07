@@ -111,7 +111,7 @@ static unsigned mask_popcount(uint8_t mask)
 static int is_winning_victory(uint8_t type)
 {
     return (type >= SMAC_VICTORY_CONQUEST && type <= SMAC_VICTORY_TIME) ||
-           type == SMAC_VICTORY_PROGENITOR;
+           type == SMAC_VICTORY_PROGENITOR || type == SMAC_VICTORY_SCENARIO;
 }
 
 static uint8_t coop_winners_mask(const smac_world *w, uint8_t primary)
@@ -187,9 +187,24 @@ int smac_world_faction_alive(const smac_world *w, uint8_t faction_id)
            (faction_has_base(w, faction_id) || faction_has_colony(w, faction_id));
 }
 
+int32_t smac_world_faction_objectives(const smac_world *w, uint8_t faction_id)
+{
+    if (!live_fac(w, faction_id)) return 0;
+    int32_t count = 0;
+    for (size_t i = 0; i < w->base_count; ++i) {
+        const smac_sim_base *b = &w->bases[i];
+        if (b->alive && b->faction_id == faction_id &&
+            (b->state_flags & SMAC_BASE_FLAG_OBJECTIVE)) ++count;
+    }
+    return count;
+}
+
 int32_t smac_world_mandatory_retirement_year(const smac_world *w)
 {
     if (!w) return 0;
+    if (w->scenario.active && w->scenario.end_year > 0u)
+        return w->scenario.end_year > (uint32_t)INT32_MAX
+             ? INT32_MAX : (int32_t)w->scenario.end_year;
     int human_diff = -1;
     int diff = 0;
     for (uint8_t f = 1; f < SMAC_SIM_MAX_FACTIONS; ++f) {
@@ -429,6 +444,16 @@ int smac_world_check_victory(smac_world *w)
             }
         }
     }
+    if (w->scenario.active && w->scenario.objective_instant_count > 0 &&
+        w->scenario.objective_instant_count < SMAC_SCENARIO_OBJ_DISABLED) {
+        for (uint8_t f = 1; f < SMAC_SIM_MAX_FACTIONS; ++f) {
+            if (live_fac(w, f) &&
+                smac_world_faction_objectives(w, f) >= w->scenario.objective_instant_count) {
+                record_victory(w, SMAC_VICTORY_SCENARIO, f, coop_winners_mask(w, f));
+                return 1;
+            }
+        }
+    }
     if (active_total < 2 || !primary || !(w->game_rules & SMAC_RULE_VICTORY_CONQUEST))
         return 0;
 
@@ -471,6 +496,36 @@ void smac_sim_advance_victory_round(smac_world *w)
     if (check_eliminations) smac_sim_check_eliminations(w);
     if (w->victory_type || w->game_continued ||
         (int64_t)w->year < smac_world_mandatory_retirement_year(w)) return;
+
+    if (w->scenario.active && w->scenario.objective_victory_count >= 0 &&
+        w->scenario.objective_victory_count < SMAC_SCENARIO_OBJ_DISABLED) {
+        uint8_t objective_winner = 0;
+        int32_t best_objectives = -1;
+        int32_t best_score = INT32_MIN;
+        int64_t total_objectives = 0;
+        for (uint8_t f = 1; f < SMAC_SIM_MAX_FACTIONS; ++f) {
+            if (!live_fac(w, f)) continue;
+            int32_t objs = smac_world_faction_objectives(w, f);
+            total_objectives += objs;
+            if (objs < w->scenario.objective_victory_count) continue;
+            smac_score_report score;
+            if (smac_world_compute_score(w, f, &score) != 0) continue;
+            if (!objective_winner || objs > best_objectives ||
+                (objs == best_objectives && score.total_score > best_score)) {
+                objective_winner = f;
+                best_objectives = objs;
+                best_score = score.total_score;
+            }
+        }
+        if (w->scenario.objective_victory_count > 0 || total_objectives > 0) {
+            if (objective_winner)
+                record_victory(w, SMAC_VICTORY_SCENARIO, objective_winner,
+                               coop_winners_mask(w, objective_winner));
+            else
+                record_victory(w, SMAC_VICTORY_DEFEAT, 0, 0);
+            return;
+        }
+    }
 
     uint8_t winner = 0;
     int32_t best = INT32_MIN;
@@ -592,6 +647,7 @@ int smac_world_compute_score(const smac_world *w, uint8_t fac, smac_score_report
         case SMAC_VICTORY_ECONOMIC: pool = 1200; break;
         case SMAC_VICTORY_CONQUEST:
         case SMAC_VICTORY_COOPERATIVE: pool = 1000; break;
+        case SMAC_VICTORY_SCENARIO: pool = 1000; break;
         default: break;
         }
         pool -= 2 * (int64_t)(w->victory_turn ? w->victory_turn : w->turn);

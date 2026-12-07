@@ -23,6 +23,14 @@ static uint32_t read_u32le(const uint8_t *p)
            ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
 
+static int32_t read_i32le(const uint8_t *p)
+{
+    uint32_t bits = read_u32le(p);
+    int32_t value;
+    memcpy(&value, &bits, sizeof(value));
+    return value;
+}
+
 static void copy_cstr(char *dst, const uint8_t *src, size_t max_bytes)
 {
     size_t n = 0;
@@ -132,19 +140,13 @@ static int decode_records(const uint8_t *proto, const uint8_t *veh,
         b->faction_id = base[4];
         b->faction_id_former = base[5];
         b->pop_size = base[6];
+        b->event_flags = read_u32le(base + 52u);
+        b->is_objective = (uint8_t)((b->event_flags & (uint32_t)SMAC_SAV_BASE_OBJECTIVE_FLAG) != 0u);
         copy_cstr(b->name, base + 19u, SMAC_SAV_BASE_NAME_BYTES);
         memcpy(b->raw, base, base_sz);
         b->raw_len = base_sz;
     }
     return 0;
-}
-
-static int32_t read_i32le(const uint8_t *p)
-{
-    uint32_t bits = read_u32le(p);
-    int32_t value;
-    memcpy(&value, &bits, sizeof(value));
-    return value;
 }
 
 static int validate_embedded_map_bounds(const uint8_t *data, size_t len,
@@ -428,9 +430,22 @@ int smac_sav_decode(const uint8_t *data, size_t len, smac_sav_variant variant,
                        lay.base_sz, tmp) != 0) {
         goto fail;
     }
+    const uint8_t *tail = data + lay.tail_off;
+    const uint8_t *sblk;
     if (hdr.has_scenario_path) {
-        copy_cstr(tmp->scenario_path, data + lay.tail_off, SMAC_SAV_SCENARIO_PATH_BYTES);
+        copy_cstr(tmp->scenario_path, tail, SMAC_SAV_SCENARIO_PATH_BYTES);
+        copy_cstr(tmp->scenario_subpath, tail + SMAC_SAV_SCENARIO_PATH_BYTES,
+                  SMAC_SAV_SCENARIO_PATH_BYTES);
+        sblk = tail + 2u * SMAC_SAV_SCENARIO_PATH_BYTES;
+    } else {
+        sblk = tail + SMAC_SAV_SCENARIO_PATH_BYTES;
     }
+    tmp->objective_victory_count = read_i32le(sblk + 0u);
+    tmp->objective_instant_count = read_i32le(sblk + 4u);
+    tmp->scenario_param_a = read_i32le(sblk + 8u);
+    tmp->scenario_param_b = read_i32le(sblk + 12u);
+    tmp->scenario_start_year = read_u32le(sblk + 16u);
+    tmp->scenario_end_year = read_u32le(sblk + 20u);
     tmp->footer_tail_u32 = read_u32le(data + len - 4u);
 
     smac_sav_free(out);

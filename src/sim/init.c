@@ -537,10 +537,14 @@ int smac_world_init_from_sav(smac_world *w, const smac_rules *r, const smac_sav 
     uint8_t first_active = 0;
     if (!w || !smac_sim_valid_rules_ptrs(r) || !sav || !sav->map.tiles || !sav->map.tile_count ||
         sav->is_smax != (r->is_expansion ? 1u : 0u) ||
-        sav->turn_current >= UINT32_MAX - 2100u || sav->year_current == UINT32_MAX ||
+        sav->turn_current == UINT32_MAX || sav->year_current == UINT32_MAX ||
         sav->base_count > SMAC_SIM_MAX_BASES ||
         (sav->prototype_count && !sav->prototypes) || (sav->base_count && !sav->bases) ||
         (sav->vehicle_count && !sav->vehicles)) return -1;
+    uint32_t init_turn = sav->turn_current ? sav->turn_current : 1u;
+    uint32_t base_year = (sav->has_scenario_path && sav->scenario_start_year > 0u)
+                       ? sav->scenario_start_year : 2100u;
+    if (!sav->year_current && init_turn >= UINT32_MAX - base_year) return -1;
     for (uint8_t f = 1; f < SMAC_SIM_MAX_FACTIONS; ++f) {
         if (!sav->factions[f - 1].active) continue;
         if (!sav_active_mask) first_active = f;
@@ -553,27 +557,53 @@ int smac_world_init_from_sav(smac_world *w, const smac_rules *r, const smac_sav 
     }
     if (!validate_human_mask(mask) || (mask & ~sav_active_mask)) return -1;
     init_common(&tmp, r, seed);
-    tmp.turn = sav->turn_current ? sav->turn_current : 1;
-    tmp.year = sav->year_current ? sav->year_current : 2100u + tmp.turn;
+    tmp.turn = init_turn;
+    tmp.year = sav->year_current ? sav->year_current : base_year + tmp.turn;
+    if (sav->has_scenario_path) {
+        tmp.scenario.active = 1u;
+        tmp.scenario.flags = sav->scenario_flags;
+        tmp.scenario.start_year = base_year;
+        tmp.scenario.end_year = sav->scenario_end_year >= base_year ? sav->scenario_end_year : 0u;
+        tmp.scenario.objective_victory_count =
+            (sav->objective_victory_count < 0 || sav->objective_victory_count > SMAC_SCENARIO_OBJ_DISABLED)
+            ? SMAC_SCENARIO_OBJ_DISABLED : sav->objective_victory_count;
+        tmp.scenario.objective_instant_count =
+            (sav->objective_instant_count < 0 || sav->objective_instant_count > SMAC_SCENARIO_OBJ_DISABLED)
+            ? SMAC_SCENARIO_OBJ_DISABLED : sav->objective_instant_count;
+        tmp.scenario.param_a = sav->scenario_param_a;
+        tmp.scenario.param_b = sav->scenario_param_b;
+    }
     if (copy_map_into_world(&tmp, &sav->map) || alloc_protos(&tmp)) goto fail;
     if (sav->prototype_count > tmp.proto_count) goto fail;
     for (size_t i = 0; i < sav->prototype_count; ++i) {
         const smac_sav_prototype *s = &sav->prototypes[i];
         smac_sim_proto *p = &tmp.protos[i];
         uint8_t rid = s->reactor_id > 0 ? (uint8_t)(s->reactor_id - 1u) : 0u;
-        if (s->name[0] != '\0' &&
-            (s->chassis_id >= r->chassis_count || s->weapon_id >= r->weapon_count ||
-             s->armor_id >= r->defense_count ||
-             !(!r->reactor_count || rid < r->reactor_count) ||
-             (r->reactor_count && s->reactor_id > r->reactor_count))) goto fail;
+        int named = s->name[0] != '\0';
+        int valid_comp = s->chassis_id < r->chassis_count && s->weapon_id < r->weapon_count &&
+                         s->armor_id < r->defense_count &&
+                         (!r->reactor_count ||
+                          (rid < r->reactor_count && s->reactor_id <= r->reactor_count));
+        if (named && !valid_comp) goto fail;
+        int unnamed_active = !named && i >= 64u && s->reactor_id > 0u &&
+                             s->cost > 0u && valid_comp;
+        int active = named || unnamed_active;
         *p = (smac_sim_proto){
-            .active = s->name[0] != '\0', .chassis_id = s->chassis_id,
+            .active = (uint8_t)active, .chassis_id = s->chassis_id,
             .weapon_id = s->weapon_id, .armor_id = s->armor_id, .reactor_id = rid,
             .carry_capacity = s->carry_capacity, .cost = s->cost, .plan = s->plan,
             .preq_tech = s->preq_tech, .ability_flags = s->ability_flags,
             .flags = (i < 64 || (s->raw[48] & 0x04u)) ? SMAC_PROTO_FLAG_PROTOTYPED : 0
         };
-        snprintf(p->name, sizeof(p->name), "%.32s", s->name);
+        if (named) {
+            snprintf(p->name, sizeof(p->name), "%.32s", s->name);
+        } else if (unnamed_active) {
+            const char *wname = r->weapons[s->weapon_id].short_name[0]
+                              ? r->weapons[s->weapon_id].short_name : r->weapons[s->weapon_id].name;
+            const char *cname = r->chassis[s->chassis_id].name;
+            snprintf(p->name, sizeof(p->name), "%.15s %.15s",
+                     wname[0] ? wname : "Custom", cname[0] ? cname : "Unit");
+        }
         resolve_stats(p, r);
         if (p->active && i < r->unit_count && r->units[i].icon == 1) p->speed = 0;
         if (p->active) {
@@ -658,6 +688,7 @@ int smac_world_init_from_sav(smac_world *w, const smac_rules *r, const smac_sav 
         smac_sim_base *base = &tmp.bases[tmp.base_count - 1];
         base->prod_id = (uint16_t)prod;
         base->prod_is_facility = prod_is_facility;
+        if (b->is_objective) base->state_flags |= SMAC_BASE_FLAG_OBJECTIVE;
         if (b->raw_len >= 148) {
             /* Legacy base records store an 8-byte 1-based bitmap at raw[140..147]
              * covering regular per-base facilities (slots 0..62); slots >= 64
@@ -680,8 +711,12 @@ int smac_world_init_from_sav(smac_world *w, const smac_rules *r, const smac_sav 
     for (size_t i = 0; i < sav->vehicle_count; ++i) {
         const smac_sav_vehicle *v = &sav->vehicles[i];
         size_t tile;
-        if (v->x == -1 && v->y == -1) continue;
-        if (smac_map_tile_index(&sav->map, v->x, v->y, &tile)) goto fail;
+        int16_t vx = v->x, vy = v->y;
+        if (vx == -1 && vy == -1) continue;
+        if (vx >= 0 && (uint32_t)vx < sav->map.axis_x &&
+            vy >= 0 && (uint32_t)vy < sav->map.axis_y && ((vx + vy) & 1) != 0)
+            vx = (int16_t)((vx & ~1) | (vy & 1));
+        if (smac_map_tile_index(&sav->map, vx, vy, &tile)) goto fail;
         if (v->faction_id >= SMAC_SIM_MAX_FACTIONS ||
             (v->faction_id != 0 && !tmp.factions[v->faction_id].active)) goto fail;
         int16_t home = v->home_base_id;
@@ -689,7 +724,7 @@ int smac_world_init_from_sav(smac_world *w, const smac_rules *r, const smac_sav 
             tmp.bases[home].faction_id != v->faction_id) home = -1;
         if (v->unit_id < 0 || (size_t)v->unit_id >= sav->prototype_count) goto fail;
         if (smac_sim_add_unit(&tmp, v->faction_id, (uint16_t)v->unit_id,
-                              v->x, v->y, home, NULL)) goto fail;
+                              vx, vy, home, NULL)) goto fail;
     }
     for (size_t i = 0; i < tmp.tile_count; ++i) {
         tmp.tiles[i].visibility_mask = smac_tile_visibility_mask(&sav->map.tiles[i]);

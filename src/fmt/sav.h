@@ -41,7 +41,8 @@ enum {
     SMAC_SAV_MAX_FILE_BYTES = 16 * 1024 * 1024,
     SMAC_SAV_MP_OBFUSCATED_FLAG = 0x10000000,
     SMAC_SAV_RULES_HISTORY_FLAG = 0x00004000,
-    SMAC_SAV_SCENARIO_PATH_FLAG = 0x00000040
+    SMAC_SAV_SCENARIO_PATH_FLAG = 0x00000040,
+    SMAC_SAV_BASE_OBJECTIVE_FLAG = 0x00008000
 };
 
 typedef enum smac_sav_variant {
@@ -94,6 +95,8 @@ typedef struct smac_sav_base {
     uint8_t faction_id;
     uint8_t faction_id_former;
     uint8_t pop_size;
+    uint32_t event_flags;
+    uint8_t is_objective;
     char name[SMAC_SAV_BASE_NAME_BYTES + 1];
     uint8_t raw[SMAC_SAV_BASE_BYTES_SMAX];
     size_t raw_len;
@@ -135,6 +138,13 @@ typedef struct smac_sav {
     uint32_t turn_current;
     uint32_t year_current;
     char scenario_path[SMAC_SAV_SCENARIO_PATH_BYTES + 1];
+    char scenario_subpath[SMAC_SAV_SCENARIO_PATH_BYTES + 1];
+    int32_t objective_victory_count;
+    int32_t objective_instant_count;
+    int32_t scenario_param_a;
+    int32_t scenario_param_b;
+    uint32_t scenario_start_year;
+    uint32_t scenario_end_year;
     smac_sav_faction_meta factions[SMAC_SAV_MAX_FACTIONS];
     smac_map map;
     uint32_t replay_bytes;

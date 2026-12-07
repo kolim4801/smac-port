@@ -14,7 +14,8 @@ enum {
     FACTION_BYTES = 144 + SMAC_RULES_MAX_ID + 2 * SMAC_RULES_MAX_NAME,
     BASE_BYTES_V4 = 78, BASE_BYTES_V5 = 79,
     PROTO_BYTES = 56, UNIT_BYTES = 32, DIPLO_TAIL_BYTES_V5 = 1345,
-    DIPLO_TAIL_BYTES_V6 = 1362, DIPLO_TAIL_BYTES_V7 = 1364, DIPLO_TAIL_BYTES = 1365,
+    DIPLO_TAIL_BYTES_V6 = 1362, DIPLO_TAIL_BYTES_V7 = 1364,
+    DIPLO_TAIL_BYTES_V9 = 1365, DIPLO_TAIL_BYTES = 1366, SCENARIO_PAYLOAD_BYTES = 28,
     CUSTOM_FACTION_HEADER_BYTES = SMAC_RULES_MAX_ID + SMAC_RULES_MAX_ID + 4
 };
 static const uint8_t magic[SMAC_SIM_NATIVE_MAGIC_LEN] = "SMACSIM";
@@ -195,7 +196,8 @@ static size_t native_size_for(const smac_world *w, uint32_t version)
     const unsigned tail_bytes = version == 4 ? 0 :
                                 version == 5 ? DIPLO_TAIL_BYTES_V5 :
                                 version == 6 ? DIPLO_TAIL_BYTES_V6 :
-                                version <= 8 ? DIPLO_TAIL_BYTES_V7 : DIPLO_TAIL_BYTES;
+                                version <= 8 ? DIPLO_TAIL_BYTES_V7 :
+                                version == 9 ? DIPLO_TAIL_BYTES_V9 : DIPLO_TAIL_BYTES;
     uint64_t size = HEADER_BYTES + CHECKSUM_BYTES + SMAC_SIM_MAX_FACTIONS * faction_bytes
         + w->landmark_count * 40u + w->tile_count * UINT64_C(13) + w->proto_count * PROTO_BYTES
         + w->unit_count * UNIT_BYTES
@@ -275,6 +277,10 @@ int smac_world_save_native(const smac_world *w, uint8_t **out_buf, size_t *out_l
         len += extra;
         custom_mask |= (uint8_t)(1u << i);
     }
+    if (w->scenario.active) {
+        if ((size_t)SCENARIO_PAYLOAD_BYTES > SMAC_SIM_MAX_NATIVE_BYTES - len) goto cleanup;
+        len += SCENARIO_PAYLOAD_BYTES;
+    }
 
     uint8_t *buf = malloc(len);
     if (!buf) goto cleanup;
@@ -293,6 +299,16 @@ int smac_world_save_native(const smac_world *w, uint8_t **out_buf, size_t *out_l
         scalar(&stream, 4, blob_lens[i]);
         memcpy(stream.out + stream.pos, blobs[i], blob_lens[i]);
         stream.pos += blob_lens[i];
+    }
+    scalar(&stream, 1, w->scenario.active);
+    if (w->scenario.active) {
+        scalar(&stream, 4, w->scenario.flags);
+        scalar(&stream, 4, w->scenario.start_year);
+        scalar(&stream, 4, w->scenario.end_year);
+        scalar(&stream, 4, (uint32_t)w->scenario.objective_victory_count);
+        scalar(&stream, 4, (uint32_t)w->scenario.objective_instant_count);
+        scalar(&stream, 4, (uint32_t)w->scenario.param_a);
+        scalar(&stream, 4, (uint32_t)w->scenario.param_b);
     }
     scalar(&stream, CHECKSUM_BYTES, checksum(buf, stream.pos));
     *out_buf = buf;
@@ -431,7 +447,7 @@ static int valid_council(const smac_world *w)
 static int is_winning_victory(uint8_t type)
 {
     return (type >= SMAC_VICTORY_CONQUEST && type <= SMAC_VICTORY_TIME) ||
-           type == SMAC_VICTORY_PROGENITOR;
+           type == SMAC_VICTORY_PROGENITOR || type == SMAC_VICTORY_SCENARIO;
 }
 
 static int valid_records(const smac_world *w)
@@ -455,6 +471,19 @@ static int valid_records(const smac_world *w)
         w->game_continued > 1 || w->victory_type >= SMAC_VICTORY_COUNT ||
         w->victory_turn > w->turn ||
         w->native_life_bias < -1 || w->native_life_bias > 1) return 0;
+    if (w->scenario.active > 1u) return 0;
+    if (!w->scenario.active) {
+        if (w->victory_type == SMAC_VICTORY_SCENARIO || w->scenario.flags ||
+            w->scenario.start_year || w->scenario.end_year ||
+            w->scenario.objective_victory_count || w->scenario.objective_instant_count ||
+            w->scenario.param_a || w->scenario.param_b) return 0;
+    } else {
+        if ((w->scenario.end_year && w->scenario.end_year < w->scenario.start_year) ||
+            w->scenario.objective_victory_count < 0 ||
+            w->scenario.objective_victory_count > SMAC_SCENARIO_OBJ_DISABLED ||
+            w->scenario.objective_instant_count < 0 ||
+            w->scenario.objective_instant_count > SMAC_SCENARIO_OBJ_DISABLED) return 0;
+    }
     if (w->victory_type == SMAC_VICTORY_NONE || w->victory_type == SMAC_VICTORY_DEFEAT) {
         if (w->victory_faction || w->victory_winners_mask || w->game_continued ||
             (w->victory_type == SMAC_VICTORY_NONE && w->victory_turn)) return 0;
@@ -596,7 +625,7 @@ static int valid_records(const smac_world *w)
             !w->factions[b->faction_id].active || !b->id || b->id >= w->next_base_id ||
             b->specialist_count > b->pop_size ||
             (b->state_flags & ~(SMAC_BASE_FLAG_RIOT | SMAC_BASE_FLAG_GOLDEN_AGE |
-                                SMAC_BASE_FLAG_HURRIED)) != 0u ||
+                                SMAC_BASE_FLAG_HURRIED | SMAC_BASE_FLAG_OBJECTIVE)) != 0u ||
             (b->worked_mask & 1u) == 0u ||
             (b->worked_mask & ~((UINT32_C(1) << SMAC_SIM_BASE_RADIUS_TILES) - 1u)) != 0u)
             goto invalid;
@@ -670,8 +699,8 @@ int smac_world_load_native(const uint8_t *buf, size_t len, const smac_rules *rul
     const size_t end = len - CHECKSUM_BYTES;
     codec trailer = {.in = buf, .pos = end}, stream = {.in = buf, .pos = sizeof(magic)};
     uint64_t version = scalar(&stream, 4, 0);
-    if ((version != SMAC_SIM_NATIVE_VERSION && version != 8 && version != 7 && version != 6 &&
-         version != 5 && version != 4) ||
+    if ((version != SMAC_SIM_NATIVE_VERSION && version != 9 && version != 8 &&
+         version != 7 && version != 6 && version != 5 && version != 4) ||
         scalar(&trailer, CHECKSUM_BYTES, 0) != checksum(buf, end)) return -1;
     header(&stream, &tmp);
     size_t fixed_len = native_size_for(&tmp, (uint32_t)version);
@@ -719,6 +748,21 @@ int smac_world_load_native(const uint8_t *buf, size_t len, const smac_rules *rul
             }
             tmp.custom_factions[i] = cf;
             stream.pos += (size_t)text_len;
+        }
+    }
+    if (version >= 10) {
+        if (end - stream.pos < 1u) goto fail;
+        tmp.scenario.active = (uint8_t)scalar(&stream, 1, 0);
+        if (tmp.scenario.active > 1u) goto fail;
+        if (tmp.scenario.active == 1u) {
+            if (end - stream.pos < SCENARIO_PAYLOAD_BYTES) goto fail;
+            tmp.scenario.flags = (uint32_t)scalar(&stream, 4, 0);
+            tmp.scenario.start_year = (uint32_t)scalar(&stream, 4, 0);
+            tmp.scenario.end_year = (uint32_t)scalar(&stream, 4, 0);
+            tmp.scenario.objective_victory_count = (int32_t)signed_value(scalar(&stream, 4, 0), 4);
+            tmp.scenario.objective_instant_count = (int32_t)signed_value(scalar(&stream, 4, 0), 4);
+            tmp.scenario.param_a = (int32_t)signed_value(scalar(&stream, 4, 0), 4);
+            tmp.scenario.param_b = (int32_t)signed_value(scalar(&stream, 4, 0), 4);
         }
     }
     if (stream.pos != end) goto fail;

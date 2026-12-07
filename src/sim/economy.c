@@ -682,7 +682,7 @@ void smac_sim_recalc_base(smac_world *w, size_t base_idx)
         }
         if (drones > workers_pop) drones = workers_pop;
         if (talents > workers_pop - drones) talents = workers_pop - drones;
-        flags = b->state_flags & SMAC_BASE_FLAG_HURRIED;
+        flags = b->state_flags & (SMAC_BASE_FLAG_HURRIED | SMAC_BASE_FLAG_OBJECTIVE);
         if (!no_riots && (drones > talents || b->probe_riot_turns > 0))
             flags |= SMAC_BASE_FLAG_RIOT;
         if (!drones && b->pop_size >= 3 && talents >= (b->pop_size + 1) / 2)
@@ -867,6 +867,12 @@ uint64_t smac_world_hash(const smac_world *w)
             for (size_t k = 0; k < cf->water_base_name_count; ++k)
                 mix_text(&h, cf->water_base_names[k], sizeof cf->water_base_names[k]);
         }
+    }
+    if (w->scenario.active) {
+        MIX(w->scenario.active); MIX(w->scenario.flags);
+        MIX(w->scenario.start_year); MIX(w->scenario.end_year);
+        MIX(w->scenario.objective_victory_count); MIX(w->scenario.objective_instant_count);
+        MIX(w->scenario.param_a); MIX(w->scenario.param_b);
     }
 #undef TEXT
 #undef WIDE

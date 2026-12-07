@@ -1,9 +1,11 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "ui/session.h"
 #include "ui/internal.h"
+#include "fmt/txt.h"
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 static const uint64_t BASE_RULES_HASH = 0xe1161c9015027a4dULL;
 static const uint64_t EXP_RULES_HASH = 0x1685918632c7e40fULL;
@@ -13,6 +15,8 @@ static const uint64_t TER1_PCX_HASH = 0xf2d1957bb36954feULL;
 static const uint64_t CONSOLE2_PCX_HASH = 0x783d069409b6a8e5ULL;
 static const uint64_t CONSOLE_PCX_HASH = 0x61d87bee369df9d7ULL;
 static const uint64_t UI_FONT_HASH = 0x6c0b013a45b13ad2ULL;
+static const uint64_t SCENARIO_TXT_HASH = 0x5a57351ae2adf789ULL;
+static const uint64_t TUTOR_TXT_HASH = 0x3cd9940f432a2d79ULL;
 static const uint64_t model_hashes[SMAC_ISO_MODEL_COUNT] = {
     0xbfb6b95810e10e32ULL, 0x5f579af48779e187ULL, 0x6d8b97facfee39cfULL,
     0x81b04a837086f074ULL, 0xddbd8d8794cabae4ULL, 0xd727482d80d6289cULL,
@@ -35,6 +39,73 @@ static const char *find_by_hash(const smac_vfs *vfs, uint64_t want)
         if (hash == want) return path;
     }
     return NULL;
+}
+
+static int load_optional_script(const smac_vfs *vfs, uint64_t hash,
+                                smac_dialog_script *out)
+{
+    const char *path = find_by_hash(vfs, hash);
+    if (!path) return 0;
+
+    uint8_t *buf = NULL;
+    size_t len = 0;
+    if (smac_vfs_read_file(vfs, path, SMAC_TXT_MAX_FILE_BYTES, &buf, &len) != 0)
+        return -1;
+    int rc = smac_dialog_script_parse(buf, len, out);
+    free(buf);
+    return rc == 0 ? 0 : -1;
+}
+
+static int resolve_overlay_root(const smac_session_cfg *cfg, char *buf,
+                                 size_t cap, const char **out)
+{
+    *out = NULL;
+    if (cfg->overlay_dir && *cfg->overlay_dir) {
+        *out = cfg->overlay_dir;
+        return 0;
+    }
+    if (!cfg->scenario_rel || !*cfg->scenario_rel || cfg->scenario_rel[0] == '/')
+        return 0;
+    const char *slash = strrchr(cfg->scenario_rel, '/');
+    if (!slash || slash == cfg->scenario_rel) return 0;
+
+    size_t base_len = strlen(cfg->data_dir);
+    while (base_len > 1u && cfg->data_dir[base_len - 1u] == '/') --base_len;
+    size_t dir_len = (size_t)(slash - cfg->scenario_rel);
+    size_t sep_len = cfg->data_dir[base_len - 1u] == '/' ? 0u : 1u;
+    if (base_len >= cap || sep_len >= cap - base_len ||
+        dir_len >= cap - base_len - sep_len)
+        return -1;
+    memcpy(buf, cfg->data_dir, base_len);
+    if (sep_len) buf[base_len] = '/';
+    memcpy(buf + base_len + sep_len, cfg->scenario_rel, dir_len);
+    buf[base_len + sep_len + dir_len] = '\0';
+    *out = buf;
+    return 0;
+}
+
+static void build_scenario_vars(const smac_world *w, uint8_t faction_id,
+                                 char date4[32], smac_dialog_vars *vars)
+{
+    uint8_t fac = (faction_id >= 1 && faction_id < SMAC_SIM_MAX_FACTIONS &&
+                   w->factions[faction_id].active) ? faction_id : w->active_faction;
+    uint8_t win = (w->victory_faction >= 1 && w->victory_faction < SMAC_SIM_MAX_FACTIONS &&
+                   w->factions[w->victory_faction].active) ? w->victory_faction : fac;
+    *vars = (smac_dialog_vars){0};
+    snprintf(date4, 32, "M.Y. %u", (unsigned)w->year);
+    vars->date[4] = date4;
+    vars->title[0] = "Leader";
+    vars->title[1] = "Leader";
+    vars->name[1] = w->factions[win].leader_name;
+    vars->name[2] = w->factions[fac].leader_name;
+    vars->faction[2] = w->factions[win].formal_name;
+    vars->faction[3] = w->factions[fac].formal_name;
+    vars->year[0] = (int32_t)(w->year <= (uint32_t)INT32_MAX ? w->year : INT32_MAX);
+    vars->num[0] = w->scenario.active ? w->scenario.objective_victory_count : SMAC_SCENARIO_OBJ_DISABLED;
+    vars->num[1] = w->scenario.active ? w->scenario.objective_instant_count : SMAC_SCENARIO_OBJ_DISABLED;
+    vars->num[2] = smac_world_faction_objectives(w, fac);
+    vars->num[3] = smac_world_mandatory_retirement_year(w);
+    vars->num[4] = smac_world_retirement_warning_years(w);
 }
 
 static const char *find_faction_pcx(const smac_vfs *vfs, const char *stem)
@@ -205,7 +276,11 @@ int smac_session_open(smac_session *s, const smac_session_cfg *cfg, smac_seats *
     if (cfg->vw > SIZE_MAX / sizeof(uint32_t) / cfg->vh) return -1;
 
     smac_session tmp = {0};
-    tmp.vfs = smac_vfs_open(cfg->data_dir, NULL);
+    char overlay_buf[1024];
+    const char *overlay_root = NULL;
+    if (resolve_overlay_root(cfg, overlay_buf, sizeof(overlay_buf), &overlay_root) != 0)
+        goto fail;
+    tmp.vfs = smac_vfs_open(cfg->data_dir, overlay_root);
     if (!tmp.vfs) goto fail;
 
     const char *rules_path = find_by_hash(tmp.vfs, cfg->use_expansion
@@ -215,6 +290,9 @@ int smac_session_open(smac_session *s, const smac_session_cfg *cfg, smac_seats *
         goto fail;
 
     load_assets(&tmp);
+    if (load_optional_script(tmp.vfs, SCENARIO_TXT_HASH, &tmp.scenario_script) != 0 ||
+        load_optional_script(tmp.vfs, TUTOR_TXT_HASH, &tmp.tutor_script) != 0)
+        goto fail;
     tmp.fb = calloc((size_t)cfg->vw * cfg->vh, sizeof(*tmp.fb));
     if (!tmp.fb) goto fail;
     tmp.vw = cfg->vw;
@@ -239,6 +317,17 @@ int smac_session_open(smac_session *s, const smac_session_cfg *cfg, smac_seats *
         tmp.ui.show_minimap = 1;
     }
     if (smac_ui_advance_ai_and_handover(&tmp.ui, &tmp.world, seats_opt) != 0) goto fail;
+    if (tmp.world.scenario.active && tmp.ui.screen == SMAC_UI_SCREEN_MAP) {
+        const smac_dialog_entry *intro = smac_dialog_script_find_scenario_msg(
+            &tmp.scenario_script, SMAC_SCEN_MSG_INTRO);
+        if (intro && intro->caption[0]) {
+            char date4[32];
+            smac_dialog_vars vars;
+            build_scenario_vars(&tmp.world, tmp.world.active_faction, date4, &vars);
+            smac_dialog_format_text(intro->caption, &vars, tmp.ui.status_msg,
+                                    sizeof(tmp.ui.status_msg));
+        }
+    }
     if (cfg->save_path && *cfg->save_path &&
         smac_ui_set_save_path(&tmp.ui, cfg->save_path) != 0) goto fail;
 
@@ -260,8 +349,24 @@ void smac_session_close(smac_session *s)
     smac_iso_assets_free(&s->assets);
     smac_world_free(&s->world);
     smac_rules_free(&s->rules);
+    smac_dialog_script_free(&s->scenario_script);
+    smac_dialog_script_free(&s->tutor_script);
     if (s->vfs) smac_vfs_close(s->vfs);
     *s = (smac_session){0};
+}
+
+int smac_session_format_scenario_msg(const smac_session *s, smac_scenario_msg_kind kind,
+                                     uint8_t faction_id, char *out, size_t out_cap)
+{
+    if (!s || !s->loaded || !out || out_cap == 0u) return -1;
+    const smac_dialog_entry *entry = smac_dialog_script_find_scenario_msg(
+        &s->scenario_script, kind);
+    if (!entry) return -1;
+    const char *text = (entry->body && entry->body[0]) ? entry->body : entry->caption;
+    char date4[32];
+    smac_dialog_vars vars;
+    build_scenario_vars(&s->world, faction_id, date4, &vars);
+    return smac_dialog_format_text(text, &vars, out, out_cap);
 }
 
 int smac_session_render(smac_session *s)

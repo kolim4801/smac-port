@@ -674,7 +674,7 @@ static void test_persistence_v6_v5_compat_and_owner_smoke(void)
     enum {
         HEADER_BYTES = 105, CHECKSUM_BYTES = 8,
         FACTION_BYTES = 144 + SMAC_RULES_MAX_ID + 2 * SMAC_RULES_MAX_NAME,
-        DIPLO_TAIL_BYTES = 1365
+        DIPLO_TAIL_BYTES = 1366
     };
     smac_world w = {0};
     setup(&w, 0x02);
@@ -691,7 +691,7 @@ static void test_persistence_v6_v5_compat_and_owner_smoke(void)
     size_t len;
     CHECK(!smac_world_save_native(&w, &buf, &len));
     CHECK(len >= HEADER_BYTES + DIPLO_TAIL_BYTES + CHECKSUM_BYTES);
-    size_t tail_end = len - CHECKSUM_BYTES - 1;
+    size_t tail_end = len - CHECKSUM_BYTES - 2;
     buf[tail_end - 21] = SMAC_VICTORY_COUNT;
     rewrite_native_checksum(buf, len);
     REJECT(w, smac_world_load_native(buf, len, &rules, &w));
@@ -744,7 +744,7 @@ static void test_persistence_v6_v5_compat_and_owner_smoke(void)
     check_round_trip(&w);
 
     CHECK(!smac_world_save_native(&w, &buf, &len));
-    size_t v5_len = len - SMAC_SIM_MAX_FACTIONS * 4 - 20;
+    size_t v5_len = len - SMAC_SIM_MAX_FACTIONS * 4 - 21;
     uint8_t *v5 = malloc(v5_len);
     CHECK(v5);
     size_t src = faction_start, dst = faction_start;
@@ -754,7 +754,7 @@ static void test_persistence_v6_v5_compat_and_owner_smoke(void)
         src += FACTION_BYTES;
         dst += FACTION_BYTES - 4;
     }
-    memcpy(v5 + dst, buf + src, (len - CHECKSUM_BYTES - 20) - src);
+    memcpy(v5 + dst, buf + src, (len - CHECKSUM_BYTES - 21) - src);
     free(buf);
     v5[8] = 5;
     rewrite_native_checksum(v5, v5_len);

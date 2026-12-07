@@ -498,6 +498,35 @@ int smac_editor_remove_base(smac_world *w, uint32_t base_id)
     return 0;
 }
 
+int smac_editor_set_scenario_rules(smac_world *w, const smac_scenario_state *cfg)
+{
+    if (!w || !cfg || cfg->active > 1u) return -1;
+    if (!cfg->active) {
+        if (w->victory_type == SMAC_VICTORY_SCENARIO) return -1;
+        w->scenario = (smac_scenario_state){0};
+        return 0;
+    }
+    if ((cfg->end_year && cfg->end_year < cfg->start_year) ||
+        cfg->objective_victory_count < 0 ||
+        cfg->objective_victory_count > SMAC_SCENARIO_OBJ_DISABLED ||
+        cfg->objective_instant_count < 0 ||
+        cfg->objective_instant_count > SMAC_SCENARIO_OBJ_DISABLED) return -1;
+    w->scenario = *cfg;
+    return 0;
+}
+
+int smac_editor_set_base_objective(smac_world *w, uint32_t base_id, int is_objective)
+{
+    size_t bi;
+    if (!w || smac_sim_find_base_index(w, base_id, &bi) != 0 ||
+        !w->bases[bi].alive) return -1;
+    if (is_objective)
+        w->bases[bi].state_flags |= SMAC_BASE_FLAG_OBJECTIVE;
+    else
+        w->bases[bi].state_flags &= ~SMAC_BASE_FLAG_OBJECTIVE;
+    return 0;
+}
+
 int smac_editor_set_base_facility(smac_world *w, uint32_t base_id,
                                   uint16_t facility_id, int present)
 {

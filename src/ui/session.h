@@ -2,6 +2,7 @@
 #ifndef SMAC_UI_SESSION_H
 #define SMAC_UI_SESSION_H
 
+#include "fmt/scenario_txt.h"
 #include "rules/rules.h"
 #include "sim/world.h"
 #include "ui/game_ui.h"
@@ -11,6 +12,7 @@
 
 typedef struct smac_session_cfg {
     const char *data_dir;       /* owner installed tree root */
+    const char *overlay_dir;
     const char *map_rel;        /* optional relative .MP path inside data_dir */
     const char *scenario_rel;   /* optional relative .SC/.sav path inside data_dir (or absolute path if starts with '/') */
     const char *save_path;      /* optional disk path for Save/Load checkpoints */
@@ -27,6 +29,8 @@ typedef struct smac_session_cfg {
 typedef struct smac_session {
     smac_vfs *vfs;
     smac_rules rules;
+    smac_dialog_script scenario_script;
+    smac_dialog_script tutor_script;
     smac_world world;
     smac_iso_assets assets;
     smac_ui_state ui;
@@ -38,6 +42,8 @@ typedef struct smac_session {
 
 int smac_session_open(smac_session *s, const smac_session_cfg *cfg, smac_seats *seats_opt);
 void smac_session_close(smac_session *s);
+int smac_session_format_scenario_msg(const smac_session *s, smac_scenario_msg_kind kind,
+                                     uint8_t faction_id, char *out, size_t out_cap);
 int smac_session_render(smac_session *s);
 int smac_session_write_ppm(const smac_session *s, const char *path);
 
