@@ -369,12 +369,12 @@ static void test_planet_events_and_v7_persist(void)
     uint8_t *buf = NULL;
     size_t len = 0;
     CHECK(smac_world_save_native(&w, &buf, &len) == 0);
-    CHECK(len > SMAC_SIM_NATIVE_MAGIC_LEN + NATIVE_CHECKSUM_BYTES + 2);
-    CHECK(buf[SMAC_SIM_NATIVE_MAGIC_LEN] == 8);
+    CHECK(len > SMAC_SIM_NATIVE_MAGIC_LEN + NATIVE_CHECKSUM_BYTES + 3);
+    CHECK(buf[SMAC_SIM_NATIVE_MAGIC_LEN] == 9);
     CHECK(smac_world_load_native(buf, len, &event_rules, &loaded) == 0);
     CHECK(loaded.sunspot_turns == 12 && loaded.native_life_bias == -1);
     CHECK(smac_world_hash(&w) == smac_world_hash(&loaded));
-    buf[len - NATIVE_CHECKSUM_BYTES - 1] = 2;
+    buf[len - NATIVE_CHECKSUM_BYTES - 2] = 2;
     rewrite_native_checksum(buf, len);
     CHECK(smac_world_load_native(buf, len, &event_rules, &loaded) < 0);
 
@@ -384,7 +384,7 @@ static void test_planet_events_and_v7_persist(void)
     smac_sim_recalc_base(&w, 0);
     CHECK(smac_world_save_native(&w, &buf, &len) == 0);
 
-    /* Drop v8 captured_by per faction and the two v7 tail fields for v6 load. */
+    /* Drop v8 captured_by, the two v7 tail fields, and the v9 custom mask for v6 load. */
     size_t fac_off = 105u + 40u * w.landmark_count + 13u * w.tile_count;
     size_t fac_bytes = 144u + SMAC_RULES_MAX_ID + 2u * SMAC_RULES_MAX_NAME;
     size_t src = fac_off, dst = fac_off;
@@ -393,7 +393,7 @@ static void test_planet_events_and_v7_persist(void)
         src += fac_bytes;
         dst += fac_bytes - 1u;
     }
-    size_t post = len - NATIVE_CHECKSUM_BYTES - 2u - src;
+    size_t post = len - NATIVE_CHECKSUM_BYTES - 3u - src;
     memmove(buf + dst, buf + src, post);
     buf[SMAC_SIM_NATIVE_MAGIC_LEN] = 6;
     len = dst + post + NATIVE_CHECKSUM_BYTES;
@@ -503,7 +503,7 @@ static void test_owner_planet_landmarks_and_worldgen(void)
     CHECK(w.turn == start + 4);
     buf = NULL;
     CHECK(smac_world_save_native(&w, &buf, &len) == 0);
-    CHECK(buf[SMAC_SIM_NATIVE_MAGIC_LEN] == 8);
+    CHECK(buf[SMAC_SIM_NATIVE_MAGIC_LEN] == 9);
     CHECK(smac_world_load_native(buf, len, &owner_rules, &other) == 0);
     CHECK(smac_world_hash(&w) == smac_world_hash(&other));
     free(buf);

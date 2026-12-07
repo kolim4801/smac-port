@@ -234,11 +234,11 @@ void smac_ui_open_text_entry(smac_ui_state *ui, uint8_t purpose, uint8_t return_
 
 static int cancel_text_entry(smac_ui_state *ui)
 {
-    return show_screen(ui, ui->text_return_screen <= SMAC_UI_SCREEN_FILES
+    return show_screen(ui, ui->text_return_screen <= SMAC_UI_SCREEN_EDITOR
                            ? (smac_ui_screen)ui->text_return_screen : SMAC_UI_SCREEN_MAP);
 }
 
-static int submit_text_entry(smac_ui_state *ui, smac_world *w)
+static int submit_text_entry(smac_ui_state *ui, smac_world *w, smac_seats *seats_opt)
 {
     switch (ui->text_purpose) {
     case SMAC_UI_TEXT_RENAME_BASE:
@@ -262,12 +262,19 @@ static int submit_text_entry(smac_ui_state *ui, smac_world *w)
         ui->screen = SMAC_UI_SCREEN_FILES;
         return dialog_status(ui, "File saved");
     }
+    case SMAC_UI_TEXT_EDITOR_BASE:
+    case SMAC_UI_TEXT_EDITOR_SAVE:
+    case SMAC_UI_TEXT_EDITOR_MAP_EXPORT:
+    case SMAC_UI_TEXT_EDITOR_FACTION_NAME:
+    case SMAC_UI_TEXT_EDITOR_LEADER_NAME:
+    case SMAC_UI_TEXT_EDITOR_FACTION_SAVE:
+        return smac_ui_editor_submit_text(ui, w, seats_opt);
     default:
         return show_screen(ui, SMAC_UI_SCREEN_MAP);
     }
 }
 
-static int text_button(smac_ui_state *ui, smac_world *w)
+static int text_button(smac_ui_state *ui, smac_world *w, smac_seats *seats_opt)
 {
     switch (ui->text_btn_idx) {
     case 0: {
@@ -279,7 +286,7 @@ static int text_button(smac_ui_state *ui, smac_world *w)
         ui->text_buf[0] = '\0';
         return 1;
     case 2:
-        return submit_text_entry(ui, w);
+        return submit_text_entry(ui, w, seats_opt);
     case 3:
         return cancel_text_entry(ui);
     default:
@@ -290,8 +297,17 @@ static int text_button(smac_ui_state *ui, smac_world *w)
 static int append_text_key(smac_ui_state *ui)
 {
     size_t len = strlen(ui->text_buf);
-    size_t max_len = ui->text_purpose == SMAC_UI_TEXT_RENAME_BASE
-                     ? SMAC_SIM_NAME_BYTES - 1 : 40;
+    size_t max_len = 40;
+    switch (ui->text_purpose) {
+    case SMAC_UI_TEXT_RENAME_BASE:
+    case SMAC_UI_TEXT_EDITOR_BASE:
+        max_len = SMAC_SIM_NAME_BYTES - 1;
+        break;
+    case SMAC_UI_TEXT_EDITOR_FACTION_NAME:
+    case SMAC_UI_TEXT_EDITOR_LEADER_NAME:
+        max_len = SMAC_RULES_MAX_NAME - 1;
+        break;
+    }
     if (len < max_len && len < sizeof ui->text_buf - 1) {
         ui->text_buf[len] = text_keymap[ui->text_key_row][ui->text_key_col];
         ui->text_buf[len + 1] = '\0';
@@ -299,7 +315,7 @@ static int append_text_key(smac_ui_state *ui)
     return 1;
 }
 
-static int select_text_pointer(smac_ui_state *ui, smac_world *w,
+static int select_text_pointer(smac_ui_state *ui, smac_world *w, smac_seats *seats_opt,
                                const smac_ui_layout *lay, const smac_input_event *ev)
 {
     int32_t x = (int32_t)ev->x, y = (int32_t)ev->y;
@@ -317,7 +333,7 @@ static int select_text_pointer(smac_ui_state *ui, smac_world *w,
         if (smac_ui_rect_contains(&lay->text_btns[btn], x, y)) {
             ui->text_focus_zone = 1;
             ui->text_btn_idx = btn;
-            return text_button(ui, w);
+            return text_button(ui, w, seats_opt);
         }
     }
     return 0;
@@ -326,7 +342,6 @@ static int select_text_pointer(smac_ui_state *ui, smac_world *w,
 int smac_ui_handle_text_entry_event(smac_ui_state *ui, smac_world *w, smac_seats *seats_opt,
                                    const smac_ui_layout *lay, const smac_input_event *ev)
 {
-    (void)seats_opt;
     if (!ui || !w || !lay || !ev) return 0;
 
     switch (ev->cmd) {
@@ -354,8 +369,8 @@ int smac_ui_handle_text_entry_event(smac_ui_state *ui, smac_world *w, smac_seats
         return 1;
     }
     case SMAC_CMD_SELECT:
-        if (ui->cursor_from_pointer) return select_text_pointer(ui, w, lay, ev);
-        return ui->text_focus_zone == 0 ? append_text_key(ui) : text_button(ui, w);
+        if (ui->cursor_from_pointer) return select_text_pointer(ui, w, seats_opt, lay, ev);
+        return ui->text_focus_zone == 0 ? append_text_key(ui) : text_button(ui, w, seats_opt);
     default:
         return 0;
     }
@@ -366,8 +381,17 @@ void smac_ui_render_text_entry(const smac_ui_state *ui, const smac_ui_layout *la
 {
     smac_ui_rect panel = lay->text_panel;
     if (panel.w <= 0 || panel.h <= 0) return;
-    const char *title = ui->text_purpose == SMAC_UI_TEXT_RENAME_BASE
-                        ? "Rename Base" : "Save Slot Name";
+    const char *title;
+    switch (ui->text_purpose) {
+    case SMAC_UI_TEXT_RENAME_BASE: title = "Rename Base"; break;
+    case SMAC_UI_TEXT_EDITOR_BASE: title = "Scenario Base Name"; break;
+    case SMAC_UI_TEXT_EDITOR_SAVE: title = "Scenario Save Name"; break;
+    case SMAC_UI_TEXT_EDITOR_MAP_EXPORT: title = "Map Export Filename"; break;
+    case SMAC_UI_TEXT_EDITOR_FACTION_NAME: title = "Faction Name"; break;
+    case SMAC_UI_TEXT_EDITOR_LEADER_NAME: title = "Faction Leader Name"; break;
+    case SMAC_UI_TEXT_EDITOR_FACTION_SAVE: title = "Faction Save Filename"; break;
+    default: title = "Save Slot Name"; break;
+    }
     draw_dialog_header(assets, fb, vw, vh, panel, title);
 
     char input[sizeof ui->text_buf + 1];

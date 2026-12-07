@@ -85,7 +85,7 @@ static void draw_minimap(canvas c, smac_ui_rect r, const smac_world *w, uint8_t 
         for (int32_t x = 0; x < width; ++x) {
             int32_t tx = (int32_t)(2 * ((uint64_t)x * cols / width)) + (ty & 1);
             uint32_t color = 0x06080CFFu;
-            if (smac_world_tile_visible(w, tx, ty, f)) {
+            if (!f || smac_world_tile_visible(w, tx, ty, f)) {
                 const smac_sim_tile *t = smac_world_tile_at_const(w, tx, ty);
                 color = t->altitude_level <= SMAC_MAP_SEA_LEVEL_MAX ? sea :
                         (t->items & SMAC_ITEM_FUNGUS) ? 0x7A2E58FFu : land;
@@ -96,8 +96,8 @@ static void draw_minimap(canvas c, smac_ui_rect r, const smac_world *w, uint8_t 
     for (size_t i = 0; i < w->base_count; ++i) {
         const smac_sim_base *b = &w->bases[i];
         if (!b->alive || b->x < 0 || (uint32_t)b->x >= w->axis_x ||
-            !smac_world_tile_visible(w, b->x, b->y, f) ||
-            !smac_world_tile_in_sight(w, b->x, b->y, f)) continue;
+            (f && (!smac_world_tile_visible(w, b->x, b->y, f) ||
+                   !smac_world_tile_in_sight(w, b->x, b->y, f)))) continue;
         /* Invert the pixel-to-tile sampling intervals to paint sampled bases. */
         int32_t x0 = (int32_t)(((uint64_t)(b->x / 2) * width + cols - 1) / cols);
         int32_t x1 = (int32_t)(((uint64_t)(b->x / 2 + 1) * width + cols - 1) / cols);
@@ -120,10 +120,11 @@ static void draw_bars(canvas c, const smac_ui_layout *lay, const smac_ui_state *
              f && f->formal_name[0] ? f->formal_name : "Player", w->year,
              f ? f->energy_credits : 0, f ? f->tech_count : 0);
     label(c, (smac_ui_rect){top.x + 12, top.y + 1, top.w - 18, top.h - 2}, s, 0);
-    int32_t status_w = smac_iso_measure_text(c.assets, ui->status_msg);
+    const char *status = ui->editor_paint_mode && !ui->status_msg[0] ? "PAINT" : ui->status_msg;
+    int32_t status_w = smac_iso_measure_text(c.assets, status);
     if (status_w && status_w + smac_iso_measure_text(c.assets, s) + 24 <= top.w)
         label(c, (smac_ui_rect){top.x + top.w - status_w - 6, top.y + 1,
-                              status_w, top.h - 2}, ui->status_msg, 0);
+                              status_w, top.h - 2}, status, 0);
 
     panel(c, bottom, steel, edge);
     const smac_sim_unit *u = smac_ui_find_unit(w, ui->selected_unit_id);
@@ -269,7 +270,8 @@ static void draw_console_left(canvas c, console_scale scale, const smac_ui_state
 }
 
 static void draw_console(canvas c, const smac_ui_layout *lay, const smac_ui_state *ui,
-                         const smac_world *w, const smac_sim_faction *f, uint8_t id)
+                         const smac_world *w, const smac_sim_faction *f, uint8_t id,
+                         uint8_t map_viewer)
 {
     const smac_iso_sprite *bezel = &c.assets->console_bezel;
     int32_t by = lay->console_panel.y;
@@ -307,8 +309,10 @@ static void draw_console(canvas c, const smac_ui_layout *lay, const smac_ui_stat
     console_label(c, scale, 252, 96, 772, 114, s);
     if (ui->status_msg[0])
         console_label(c, scale, 252, 114, 772, 132, ui->status_msg);
+    else if (ui->editor_paint_mode)
+        console_label(c, scale, 252, 114, 772, 132, "PAINT");
 
-    if (ui->show_minimap) draw_minimap(c, lay->minimap, w, id);
+    if (ui->show_minimap) draw_minimap(c, lay->minimap, w, map_viewer);
     snprintf(s, sizeof s, "MY %" PRIu32 "  Energy: %" PRId32, w->year, credits);
     int32_t summary_x = console_x(scale, 788);
     smac_ui_rect summary = {summary_x, console_y(scale, 196),
@@ -509,6 +513,8 @@ int smac_ui_render(smac_ui_state *ui, const smac_world *w, smac_iso_assets *asse
     int reconnect = ui->screen == SMAC_UI_SCREEN_RECONNECT;
     uint8_t id = (ui->screen == SMAC_UI_SCREEN_HANDOVER || reconnect)
                      ? ui->pending_faction : ui->viewer_faction;
+    uint8_t map_viewer = (ui->editor_omniscient &&
+                          (ui->screen == SMAC_UI_SCREEN_EDITOR || ui->editor_paint_mode)) ? 0 : id;
     const smac_sim_faction *f = id < SMAC_SIM_MAX_FACTIONS ? &w->factions[id] : NULL;
     if (ui->screen == SMAC_UI_SCREEN_ENDING) {
         for (size_t i = 0; i < (size_t)vw * vh; ++i) fb[i] = 0x141A24FFu;
@@ -532,13 +538,13 @@ int smac_ui_render(smac_ui_state *ui, const smac_world *w, smac_iso_assets *asse
     }
     smac_iso_camera cam = ui->cam;
     cam.hide_grid = !ui->prefs.show_grid;
-    if (smac_iso_render_world(w, assets, &cam, id, ui->cursor_x, ui->cursor_y, fb, vw, vh))
+    if (smac_iso_render_world(w, assets, &cam, map_viewer, ui->cursor_x, ui->cursor_y, fb, vw, vh))
         return -1;
     if (lay.has_console && assets->console_bezel.rgba) {
-        draw_console(c, &lay, ui, w, f, id);
+        draw_console(c, &lay, ui, w, f, id, map_viewer);
     } else {
         draw_bars(c, &lay, ui, w, f);
-        if (ui->show_minimap) draw_minimap(c, lay.minimap, w, id);
+        if (ui->show_minimap) draw_minimap(c, lay.minimap, w, map_viewer);
     }
     if (ui->screen == SMAC_UI_SCREEN_BASE) {
         const smac_sim_base *b = smac_ui_find_base(w, ui->open_base_id);
@@ -569,6 +575,8 @@ int smac_ui_render(smac_ui_state *ui, const smac_world *w, smac_iso_assets *asse
         smac_ui_render_files(ui, &lay, assets, fb, vw, vh);
     } else if (ui->screen == SMAC_UI_SCREEN_HOTSEAT) {
         smac_ui_render_hotseat(ui, &lay, assets, fb, vw, vh);
+    } else if (ui->screen == SMAC_UI_SCREEN_EDITOR) {
+        smac_ui_render_editor(ui, w, &lay, assets, fb, vw, vh);
     } else if (ui->screen == SMAC_UI_SCREEN_MENU) {
         smac_ui_rect p = lay.menu_panel;
         panel(c, p, steel, edge);

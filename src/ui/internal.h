@@ -35,6 +35,9 @@ enum {
     SMAC_UI_FILES_BTN_COUNT = 6,
     SMAC_UI_HOTSEAT_VISIBLE_ROWS = 8,
     SMAC_UI_HOTSEAT_BTN_COUNT = 6,
+    SMAC_UI_EDITOR_TAB_COUNT = 4,
+    SMAC_UI_EDITOR_ROW_COUNT = 6,
+    SMAC_UI_EDITOR_BTN_COUNT = 6,
     SMAC_UI_TEXT_KEY_ROWS = 4,
     SMAC_UI_TEXT_KEY_COLS = 10,
     SMAC_UI_TEXT_BTN_COUNT = 4,
@@ -91,6 +94,9 @@ typedef struct smac_ui_layout {
     smac_ui_rect prefs_btns[SMAC_UI_PREFS_BTN_COUNT];
     smac_ui_rect files_panel, files_rows[SMAC_UI_FILES_VISIBLE_ROWS], files_btns[SMAC_UI_FILES_BTN_COUNT];
     smac_ui_rect hotseat_panel, hotseat_rows[SMAC_UI_HOTSEAT_VISIBLE_ROWS], hotseat_btns[SMAC_UI_HOTSEAT_BTN_COUNT];
+    smac_ui_rect editor_panel, editor_tabs[SMAC_UI_EDITOR_TAB_COUNT];
+    smac_ui_rect editor_prev[SMAC_UI_EDITOR_ROW_COUNT], editor_next[SMAC_UI_EDITOR_ROW_COUNT];
+    smac_ui_rect editor_btns[SMAC_UI_EDITOR_BTN_COUNT];
     smac_ui_rect text_panel, text_input_box, text_keys[SMAC_UI_TEXT_KEY_ROWS][SMAC_UI_TEXT_KEY_COLS];
     smac_ui_rect text_btns[SMAC_UI_TEXT_BTN_COUNT];
     smac_ui_rect handover_panel;
@@ -219,5 +225,17 @@ int smac_ui_handle_text_entry_event(smac_ui_state *ui, smac_world *w, smac_seats
                                    const smac_ui_layout *lay, const smac_input_event *ev);
 void smac_ui_render_text_entry(const smac_ui_state *ui, const smac_ui_layout *lay,
                                smac_iso_assets *assets, uint32_t *fb, unsigned vw, unsigned vh);
+
+void smac_ui_open_editor(smac_ui_state *ui, const smac_world *w);
+int smac_ui_handle_editor_event(smac_ui_state *ui, smac_world *w, smac_seats *seats_opt,
+                                const smac_ui_layout *lay, const smac_input_event *ev);
+int smac_ui_handle_editor_map_event(smac_ui_state *ui, smac_world *w, smac_seats *seats_opt,
+                                    const smac_ui_layout *lay, const smac_input_event *ev);
+void smac_ui_render_editor(const smac_ui_state *ui, const smac_world *w,
+                           const smac_ui_layout *lay, smac_iso_assets *assets,
+                           uint32_t *fb, unsigned vw, unsigned vh);
+int smac_ui_editor_submit_text(smac_ui_state *ui, smac_world *w, smac_seats *seats_opt);
+void smac_ui_editor_free_buffers(smac_ui_state *ui);
+void smac_ui_editor_scrub(smac_ui_state *ui);
 
 #endif

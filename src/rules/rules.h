@@ -305,5 +305,19 @@ int smac_rules_load(const smac_vfs *vfs, const char *rules_relpath, smac_rules *
 int smac_rules_validate(const smac_rules *r);
 int smac_rules_find_tech(const smac_rules *r, const char *id);
 void smac_rules_free(smac_rules *r);
+void smac_faction_free(smac_faction *fac);
+int smac_faction_clone(const smac_faction *src, smac_faction *out);
+int smac_faction_set_base_names(smac_faction *fac, const char *const *land_names,
+                                size_t land_count, const char *const *water_names,
+                                size_t water_count);
+/* Faction outputs must be zero-initialized or own a previously initialized faction. */
+int smac_faction_init_default(smac_faction *out, const char *file_stem,
+                              const char *formal_name, const char *leader_name);
+int smac_faction_validate(const smac_rules *r_opt, const smac_faction *fac);
+/* The caller owns the returned NUL-terminated text. The length excludes the NUL. */
+int smac_faction_serialize(const smac_faction *fac, char **out_text, size_t *out_len);
+int smac_faction_parse_text(const char *file_stem, const char *section_key,
+                            const uint8_t *data, size_t len, smac_faction *out);
+int smac_rules_replace_faction(smac_rules *r, size_t idx, const smac_faction *fac);
 
 #endif

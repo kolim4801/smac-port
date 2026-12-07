@@ -72,6 +72,16 @@ int smac_map_decode(const uint8_t *data, size_t len, smac_map *out);
  */
 int smac_map_decode_body(const uint8_t *data, size_t len, size_t *out_consumed,
                          smac_map *out);
+
+/*
+ * Encode an embedded payload or, when standalone is nonzero, a complete
+ * map file. smac_map_encode also requires map->version == SMAC_MAP_VERSION.
+ * On success, the caller owns *out_buf and must free it. On error, both
+ * outputs are left unchanged.
+ */
+int smac_map_encode_body(const smac_map *map, int standalone, uint8_t **out_buf,
+                         size_t *out_len);
+int smac_map_encode(const smac_map *map, uint8_t **out_buf, size_t *out_len);
 void smac_map_free(smac_map *map);
 
 /*

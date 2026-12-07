@@ -168,17 +168,42 @@ static int test_round_trip_and_reuse(void)
     size_t len_b = 0;
     uint8_t *data_a = NULL;
     uint8_t *data_b = NULL;
+    uint8_t *enc = NULL;
+    size_t enc_len = 0;
     int result = 1;
 
     data_a = build_synthetic_map(8u, 6u, 4u, 4u, 2u, 0x29u, &len_a);
     CHECK(data_a != NULL);
     CHECK(smac_map_decode(data_a, len_a, &map) == 0);
+    CHECK(smac_map_encode(&map, &enc, &enc_len) == 0);
+    CHECK(enc != NULL && enc_len == len_a && memcmp(enc, data_a, len_a) == 0);
+    free(enc);
+    enc = NULL;
     CHECK(check_synthetic_map(&map, 8u, 6u, MAP_A_TILES, 4u, 4u, 4u, 2u, 0x29u) == 0);
 
     data_b = build_synthetic_map(6u, 4u, 4u, 2u, 1u, 0xadu, &len_b);
     CHECK(data_b != NULL);
     CHECK(smac_map_decode(data_b, len_b, &map) == 0);
+    CHECK(smac_map_encode(&map, &enc, &enc_len) == 0);
+    CHECK(enc != NULL && enc_len == len_b && memcmp(enc, data_b, len_b) == 0);
+    free(enc);
+    enc = NULL;
     CHECK(check_synthetic_map(&map, 6u, 4u, 12u, 3u, 4u, 2u, 1u, 0xadu) == 0);
+
+    smac_map bad = map;
+    bad.version = 4u;
+    uint8_t *keep = (uint8_t *)&bad;
+    size_t keep_len = 77u;
+    CHECK(smac_map_encode(&bad, &keep, &keep_len) != 0 &&
+          keep == (uint8_t *)&bad && keep_len == 77u);
+    bad = map;
+    bad.axis_x = 7u;
+    CHECK(smac_map_encode(&bad, &keep, &keep_len) != 0);
+    bad = map;
+    bad.tiles = NULL;
+    CHECK(smac_map_encode(&bad, &keep, &keep_len) != 0);
+    CHECK(smac_map_encode(&map, NULL, &keep_len) != 0);
+    CHECK(smac_map_encode(&map, &keep, NULL) != 0);
 
     /* Reject map A late in decoding, after its header and landmarks parse. */
     CHECK(smac_map_decode(data_a, len_a - 1u, &map) != 0);
@@ -191,6 +216,7 @@ static int test_round_trip_and_reuse(void)
 
 cleanup:
     smac_map_free(&map);
+    free(enc);
     free(data_b);
     free(data_a);
     return result;
@@ -422,7 +448,9 @@ static int test_owner_maps(void)
     smac_vfs *vfs = NULL;
     smac_map map = {0};
     uint8_t *data = NULL;
+    uint8_t *enc = NULL;
     size_t len = 0;
+    size_t enc_len = 0;
     int result = 1;
 
     CHECK(component != NULL && strcmp(component, "fmt") == 0);
@@ -436,6 +464,10 @@ static int test_owner_maps(void)
         path = corpus[i].path;
         CHECK(smac_vfs_read_file(vfs, path, SMAC_MAP_MAX_FILE_BYTES, &data, &len) == 0);
         CHECK(smac_map_decode(data, len, &map) == 0);
+        CHECK(smac_map_encode(&map, &enc, &enc_len) == 0 &&
+              enc_len == len && memcmp(enc, data, len) == 0);
+        free(enc);
+        enc = NULL;
         CHECK(map.version == 5u);
         CHECK(map.axis_x == corpus[i].axis && map.axis_y == corpus[i].axis);
         CHECK(map.area_tiles == corpus[i].area_tiles);
@@ -472,6 +504,7 @@ cleanup:
     if (result != 0 && path != NULL) {
         fprintf(stderr, "owner map: %s\n", path);
     }
+    free(enc);
     free(data);
     smac_map_free(&map);
     if (vfs != NULL) {

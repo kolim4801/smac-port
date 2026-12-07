@@ -247,7 +247,8 @@ static void test_hotseat_curtain_zero_leakage_and_inactive_noise(void)
         SMAC_UI_SCREEN_SOCIO, SMAC_UI_SCREEN_WORKSHOP, SMAC_UI_SCREEN_DIPLO,
         SMAC_UI_SCREEN_COUNCIL, SMAC_UI_SCREEN_ORDERS, SMAC_UI_SCREEN_RESEARCH,
         SMAC_UI_SCREEN_DATALINKS, SMAC_UI_SCREEN_REPORTS, SMAC_UI_SCREEN_PREFS,
-        SMAC_UI_SCREEN_FILES, SMAC_UI_SCREEN_TEXT_ENTRY, SMAC_UI_SCREEN_HOTSEAT
+        SMAC_UI_SCREEN_FILES, SMAC_UI_SCREEN_TEXT_ENTRY, SMAC_UI_SCREEN_HOTSEAT,
+        SMAC_UI_SCREEN_EDITOR
     };
     fixture f = {0};
     uint32_t b1;
@@ -310,6 +311,9 @@ static void test_hotseat_curtain_zero_leakage_and_inactive_noise(void)
             break;
         case SMAC_UI_SCREEN_HOTSEAT:
             smac_ui_open_hotseat(&f.ui, &f.seats);
+            break;
+        case SMAC_UI_SCREEN_EDITOR:
+            smac_ui_open_editor(&f.ui, &f.world);
             break;
         default:
             CHECK(0);

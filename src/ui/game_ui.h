@@ -28,7 +28,8 @@ typedef enum smac_ui_screen {
     SMAC_UI_SCREEN_TEXT_ENTRY,
     SMAC_UI_SCREEN_FILES,
     SMAC_UI_SCREEN_RECONNECT,
-    SMAC_UI_SCREEN_HOTSEAT
+    SMAC_UI_SCREEN_HOTSEAT,
+    SMAC_UI_SCREEN_EDITOR
 } smac_ui_screen;
 
 enum {
@@ -56,6 +57,7 @@ enum {
     SMAC_UI_MENU_PREFS,
     SMAC_UI_MENU_FILES,
     SMAC_UI_MENU_HOTSEAT,
+    SMAC_UI_MENU_EDITOR,
     SMAC_UI_MENU_CORNER_MARKET,
     SMAC_UI_MENU_RETIRE,
     SMAC_UI_MENU_QUIT,
@@ -83,7 +85,13 @@ typedef struct smac_ui_prefs {
 typedef enum smac_ui_text_purpose {
     SMAC_UI_TEXT_NONE = 0,
     SMAC_UI_TEXT_RENAME_BASE,
-    SMAC_UI_TEXT_SAVE_SLOT
+    SMAC_UI_TEXT_SAVE_SLOT,
+    SMAC_UI_TEXT_EDITOR_BASE,
+    SMAC_UI_TEXT_EDITOR_SAVE,
+    SMAC_UI_TEXT_EDITOR_MAP_EXPORT,
+    SMAC_UI_TEXT_EDITOR_FACTION_NAME,
+    SMAC_UI_TEXT_EDITOR_LEADER_NAME,
+    SMAC_UI_TEXT_EDITOR_FACTION_SAVE
 } smac_ui_text_purpose;
 
 typedef struct smac_ui_state {
@@ -155,6 +163,19 @@ typedef struct smac_ui_state {
     size_t checkpoint_len;
     char save_path[256];        /* non-empty path persists checkpoints across sessions */
     char save_dir[256];
+    uint8_t editor_tab, editor_focus_zone, editor_row, editor_btn_idx;
+    uint8_t editor_paint_mode, editor_omniscient;
+    uint8_t editor_brush_kind, editor_brush_radius, editor_brush_val, editor_brush_erase;
+    uint8_t editor_target_faction, editor_diplo_stance, editor_fac_ai_row;
+    uint16_t editor_proto_idx, editor_facility_idx;
+    int16_t editor_tech_idx;
+    char editor_base_name[SMAC_SIM_NAME_BYTES];
+    uint8_t *editor_undo_buf;
+    size_t editor_undo_len;
+    uint8_t *editor_redo_buf;
+    size_t editor_redo_len;
+    char editor_last_map_file[48];
+    char editor_last_faction_file[48];
     char status_msg[96];
 } smac_ui_state;
 

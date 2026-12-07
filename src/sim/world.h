@@ -20,7 +20,7 @@ enum {
     SMAC_SIM_BASE_RADIUS_TILES = 21,
     SMAC_SIM_NAME_BYTES = 32,
     SMAC_SIM_NATIVE_MAGIC_LEN = 8,
-    SMAC_SIM_NATIVE_VERSION = 8,
+    SMAC_SIM_NATIVE_VERSION = 9,
     SMAC_SIM_MAX_OFFERS = 32,
     SMAC_SIM_MAX_NATIVE_BYTES = 16 * 1024 * 1024
 };
@@ -412,6 +412,7 @@ typedef struct smac_world {
     smac_sim_tile *tiles;
     size_t tile_count;
     smac_sim_faction factions[SMAC_SIM_MAX_FACTIONS];
+    smac_faction *custom_factions[SMAC_SIM_MAX_FACTIONS];
     smac_sim_proto *protos;
     size_t proto_count;
     smac_sim_unit *units;
@@ -738,5 +739,33 @@ int smac_world_save_native(const smac_world *w, uint8_t **out_buf,
  */
 int smac_world_load_native(const uint8_t *buf, size_t len,
                            const smac_rules *rules, smac_world *out);
+
+/* out_map must be zero-initialized or own an initialized map. */
+int smac_world_export_map(const smac_world *w, uint32_t flags, uint32_t seed, smac_map *out_map);
+int smac_editor_set_elevation(smac_world *w, int32_t x, int32_t y, uint8_t radius, uint8_t altitude_level);
+int smac_editor_set_rockiness(smac_world *w, int32_t x, int32_t y, uint8_t radius, uint8_t rockiness);
+int smac_editor_set_rainfall(smac_world *w, int32_t x, int32_t y, uint8_t radius, uint8_t rainfall_raw);
+int smac_editor_paint_item(smac_world *w, int32_t x, int32_t y, uint8_t radius, uint32_t item_bit, int add);
+int smac_editor_set_landmark(smac_world *w, int32_t x, int32_t y, uint16_t lm_bit, const char *name_opt, int add);
+int smac_editor_set_visibility(smac_world *w, uint8_t faction_id, int reveal);
+int smac_editor_clear_enhancements(smac_world *w);
+int smac_editor_clear_entities(smac_world *w);
+int smac_editor_regenerate_map(smac_world *w, const smac_world_gen_opts *opts, uint64_t seed);
+int smac_editor_spawn_unit(smac_world *w, uint8_t faction_id, uint16_t proto_id, int32_t x, int32_t y, uint8_t morale, uint32_t *out_unit_id);
+int smac_editor_remove_unit(smac_world *w, uint32_t unit_id);
+int smac_editor_place_base(smac_world *w, uint8_t faction_id, int32_t x, int32_t y, const char *name, uint8_t pop_size, uint32_t *out_base_id);
+int smac_editor_remove_base(smac_world *w, uint32_t base_id);
+int smac_editor_set_base_facility(smac_world *w, uint32_t base_id, uint16_t facility_id, int present);
+int smac_editor_set_energy(smac_world *w, uint8_t faction_id, int32_t energy_credits);
+int smac_editor_set_tech(smac_world *w, uint8_t faction_id, int32_t tech_idx, int granted);
+int smac_editor_set_diplomacy(smac_world *w, uint8_t faction_a, uint8_t faction_b, uint16_t stance_flag);
+int smac_editor_set_turn_year(smac_world *w, uint32_t turn, uint32_t year);
+int smac_editor_set_game_rules(smac_world *w, uint32_t game_rules);
+int smac_editor_set_difficulty(smac_world *w, uint8_t faction_id, uint8_t difficulty);
+int smac_editor_set_active_faction(smac_world *w, uint8_t faction_id);
+int smac_editor_eliminate_faction(smac_world *w, uint8_t faction_id, uint8_t captor_faction);
+int smac_editor_edit_faction_identity(smac_world *w, uint8_t faction_id, const char *formal_name, const char *leader_name);
+const smac_faction *smac_world_faction_rules(const smac_world *w, uint8_t faction_id);
+int smac_editor_set_faction_rules(smac_world *w, uint8_t faction_id, const smac_faction *fac);
 
 #endif

@@ -315,14 +315,20 @@ static int ci_equal(const char *a, const char *b, size_t limit)
 
 const smac_faction *smac_sim_faction_rules(const smac_world *w, uint8_t faction_id)
 {
-    if (!w || !w->rules || !w->rules->factions ||
-        !faction_id || faction_id >= SMAC_SIM_MAX_FACTIONS) return NULL;
+    if (!w || !faction_id || faction_id >= SMAC_SIM_MAX_FACTIONS) return NULL;
+    if (w->custom_factions[faction_id]) return w->custom_factions[faction_id];
+    if (!w->rules || !w->rules->factions) return NULL;
     const char *stem = w->factions[faction_id].file_stem;
     for (size_t i = 0; i < w->rules->faction_count; ++i) {
         const smac_faction *f = &w->rules->factions[i];
         if (ci_equal(f->file_stem, stem, sizeof f->file_stem)) return f;
     }
     return NULL;
+}
+
+const smac_faction *smac_world_faction_rules(const smac_world *w, uint8_t faction_id)
+{
+    return smac_sim_faction_rules(w, faction_id);
 }
 
 int smac_sim_faction_has_mod(const smac_world *w, uint8_t faction_id, const char *kind)
@@ -832,6 +838,36 @@ uint64_t smac_world_hash(const smac_world *w)
     MIX(w->corner_market_turn); MIX(w->council_defied_mask);
     MIX(w->council_supreme_leader);
     MIX(w->sunspot_turns); MIX(w->native_life_bias);
+    uint8_t custom_mask = 0;
+    for (size_t i = 1; i < SMAC_SIM_MAX_FACTIONS; ++i)
+        if (w->custom_factions[i])
+            custom_mask |= (uint8_t)(1u << i);
+    if (custom_mask) {
+        MIX(custom_mask);
+        for (size_t i = 1; i < SMAC_SIM_MAX_FACTIONS; ++i) {
+            const smac_faction *cf = w->custom_factions[i];
+            if (!cf) continue;
+
+            MIX(i);
+            TEXT(cf->file_stem); TEXT(cf->section_key);
+            TEXT(cf->formal_name); TEXT(cf->noun); TEXT(cf->plural_name);
+            TEXT(cf->gender); MIX(cf->is_plural);
+            TEXT(cf->leader_name); TEXT(cf->leader_gender);
+            for (size_t k = 0; k < 5; ++k) MIX(cf->ai[k]);
+            WIDE(cf->mod_count);
+            for (size_t k = 0; k < cf->mod_count && k < SMAC_RULES_MAX_MODS; ++k) {
+                TEXT(cf->mods[k].kind); TEXT(cf->mods[k].value);
+            }
+            TEXT(cf->favored.category); TEXT(cf->favored.model); TEXT(cf->favored.emphasis);
+            TEXT(cf->aversion.category); TEXT(cf->aversion.model); TEXT(cf->aversion.emphasis);
+            WIDE(cf->base_name_count);
+            for (size_t k = 0; k < cf->base_name_count; ++k)
+                mix_text(&h, cf->base_names[k], sizeof cf->base_names[k]);
+            WIDE(cf->water_base_name_count);
+            for (size_t k = 0; k < cf->water_base_name_count; ++k)
+                mix_text(&h, cf->water_base_names[k], sizeof cf->water_base_names[k]);
+        }
+    }
 #undef TEXT
 #undef WIDE
 #undef MIX

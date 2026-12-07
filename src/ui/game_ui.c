@@ -70,6 +70,7 @@ static int can_confirm_seat(const smac_seats *seats, int dev_idx, unsigned playe
     return dev->player == 0 || dev->shared != 0;
 }
 void smac_ui_scrub_drafts(smac_ui_state *ui) {
+    smac_ui_editor_scrub(ui);
     memset(ui->socio_draft, 0, sizeof ui->socio_draft);
     memset(ui->socio_alloc, 0, sizeof ui->socio_alloc);
     ui->socio_focus_zone = ui->socio_cat = ui->socio_slot = 0;
@@ -261,6 +262,7 @@ int smac_ui_set_save_dir(smac_ui_state *ui, const char *dir) {
 void smac_ui_free(smac_ui_state *ui) {
     if (!ui) return;
     free(ui->checkpoint_buf);
+    smac_ui_editor_free_buffers(ui);
     *ui = (smac_ui_state){0};
 }
 void smac_ui_resize(smac_ui_state *ui, unsigned vw, unsigned vh) {
@@ -490,6 +492,10 @@ static int handle_active_screen_event(smac_ui_state *ui, smac_world *w, smac_sea
         return smac_ui_handle_files_event(ui, w, seats, &lay, ev);
     if (ui->screen == SMAC_UI_SCREEN_HOTSEAT)
         return smac_ui_handle_hotseat_event(ui, w, seats, &lay, ev);
+    if (ui->screen == SMAC_UI_SCREEN_EDITOR)
+        return smac_ui_handle_editor_event(ui, w, seats, &lay, ev);
+    if (ui->screen == SMAC_UI_SCREEN_MAP && ui->editor_paint_mode)
+        return smac_ui_handle_editor_map_event(ui, w, seats, &lay, ev);
     switch (ev->cmd) {
     case SMAC_CMD_MENU: return bar_action(ui, w, seats, SMAC_UI_BAR_MENU);
     case SMAC_CMD_MAP_TOGGLE: ui->show_minimap = !ui->show_minimap; return 1;
@@ -595,7 +601,7 @@ int smac_ui_handle_event(smac_ui_state *ui, smac_world *w, smac_seats *seats, co
                 smac_ui_sync_ending(ui, w);
             } else {
                 uint8_t screen = ui->reconnect_return_screen;
-                ui->screen = screen <= SMAC_UI_SCREEN_HOTSEAT &&
+                ui->screen = screen <= SMAC_UI_SCREEN_EDITOR &&
                              screen != SMAC_UI_SCREEN_HANDOVER && screen != SMAC_UI_SCREEN_RECONNECT
                                  ? (smac_ui_screen)screen : SMAC_UI_SCREEN_MAP;
             }

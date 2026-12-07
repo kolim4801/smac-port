@@ -169,6 +169,10 @@ void smac_world_free(smac_world *w)
 {
     if (!w) return;
     free(w->tiles); free(w->protos); free(w->units); free(w->bases);
+    for (size_t i = 0; i < SMAC_SIM_MAX_FACTIONS; ++i) {
+        smac_faction_free(w->custom_factions[i]);
+        free(w->custom_factions[i]);
+    }
     memset(w, 0, sizeof(*w));
 }
 

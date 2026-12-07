@@ -305,3 +305,9 @@ target_include_directories(test_liberation_victory PRIVATE ${CMAKE_SOURCE_DIR}/s
 target_link_libraries(test_liberation_victory PRIVATE smac_sim smac_rules smac_fmt smac_vfs smac_core)
 add_test(NAME liberation_victory COMMAND test_liberation_victory)
 set_tests_properties(liberation_victory PROPERTIES TIMEOUT 180)
+
+add_executable(test_editor test_editor.c)
+target_include_directories(test_editor PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(test_editor PRIVATE smac_ui smac_sim smac_render smac_rules smac_fmt smac_vfs smac_input smac_core m)
+add_test(NAME editor COMMAND test_editor)
+set_tests_properties(editor PROPERTIES TIMEOUT 180)

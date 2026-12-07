@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "sim/internal.h"
 #include "core/replay.h"
+#include "fmt/txt.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -13,7 +14,8 @@ enum {
     FACTION_BYTES = 144 + SMAC_RULES_MAX_ID + 2 * SMAC_RULES_MAX_NAME,
     BASE_BYTES_V4 = 78, BASE_BYTES_V5 = 79,
     PROTO_BYTES = 56, UNIT_BYTES = 32, DIPLO_TAIL_BYTES_V5 = 1345,
-    DIPLO_TAIL_BYTES_V6 = 1362, DIPLO_TAIL_BYTES = 1364
+    DIPLO_TAIL_BYTES_V6 = 1362, DIPLO_TAIL_BYTES_V7 = 1364, DIPLO_TAIL_BYTES = 1365,
+    CUSTOM_FACTION_HEADER_BYTES = SMAC_RULES_MAX_ID + SMAC_RULES_MAX_ID + 4
 };
 static const uint8_t magic[SMAC_SIM_NATIVE_MAGIC_LEN] = "SMACSIM";
 
@@ -192,7 +194,8 @@ static size_t native_size_for(const smac_world *w, uint32_t version)
     const unsigned base_bytes = version == 4 ? BASE_BYTES_V4 : BASE_BYTES_V5;
     const unsigned tail_bytes = version == 4 ? 0 :
                                 version == 5 ? DIPLO_TAIL_BYTES_V5 :
-                                version == 6 ? DIPLO_TAIL_BYTES_V6 : DIPLO_TAIL_BYTES;
+                                version == 6 ? DIPLO_TAIL_BYTES_V6 :
+                                version <= 8 ? DIPLO_TAIL_BYTES_V7 : DIPLO_TAIL_BYTES;
     uint64_t size = HEADER_BYTES + CHECKSUM_BYTES + SMAC_SIM_MAX_FACTIONS * faction_bytes
         + w->landmark_count * 40u + w->tile_count * UINT64_C(13) + w->proto_count * PROTO_BYTES
         + w->unit_count * UNIT_BYTES
@@ -252,21 +255,53 @@ int smac_world_save_native(const smac_world *w, uint8_t **out_buf, size_t *out_l
         w->axis_y < 2 || w->axis_y > SMAC_MAP_MAX_AXIS ||
         !w->active_faction || w->active_faction >= SMAC_SIM_MAX_FACTIONS ||
         w->tile_count != (uint64_t)w->axis_x * w->axis_y / 2u) return -1;
-    size_t len = native_size_for(w, SMAC_SIM_NATIVE_VERSION);
-    if (!len || (w->unit_count && !w->units) || (w->base_count && !w->bases)) return -1;
+    size_t fixed_len = native_size_for(w, SMAC_SIM_NATIVE_VERSION);
+    if (!fixed_len || (w->unit_count && !w->units) || (w->base_count && !w->bases)) return -1;
     if (!valid_records(w) || !live_base_yields_match(w)) return -1;
+
+    uint8_t custom_mask = 0;
+    char *blobs[SMAC_SIM_MAX_FACTIONS] = {0};
+    size_t blob_lens[SMAC_SIM_MAX_FACTIONS] = {0};
+    size_t len = fixed_len;
+    int rc = -1;
+    for (size_t i = 1; i < SMAC_SIM_MAX_FACTIONS; ++i) {
+        if (!w->custom_factions[i]) continue;
+        if (smac_faction_serialize(w->custom_factions[i], &blobs[i], &blob_lens[i]) ||
+            !blob_lens[i] || blob_lens[i] > SMAC_TXT_MAX_FILE_BYTES ||
+            blob_lens[i] > SIZE_MAX - CUSTOM_FACTION_HEADER_BYTES)
+            goto cleanup;
+        size_t extra = CUSTOM_FACTION_HEADER_BYTES + blob_lens[i];
+        if (extra > SMAC_SIM_MAX_NATIVE_BYTES - len) goto cleanup;
+        len += extra;
+        custom_mask |= (uint8_t)(1u << i);
+    }
+
     uint8_t *buf = malloc(len);
-    if (!buf) return -1;
+    if (!buf) goto cleanup;
     smac_world view = *w;
     memcpy(buf, magic, sizeof(magic));
     codec stream = {.out = buf, .pos = sizeof(magic)};
     scalar(&stream, 4, SMAC_SIM_NATIVE_VERSION);
     header(&stream, &view);
     records(&stream, &view, SMAC_SIM_NATIVE_VERSION);
+    scalar(&stream, 1, custom_mask);
+    for (size_t i = 1; i < SMAC_SIM_MAX_FACTIONS; ++i) {
+        if (!blobs[i]) continue;
+        smac_faction *cf = view.custom_factions[i];
+        string_field(&stream, cf->file_stem, sizeof cf->file_stem, SMAC_RULES_MAX_ID);
+        string_field(&stream, cf->section_key, sizeof cf->section_key, SMAC_RULES_MAX_ID);
+        scalar(&stream, 4, blob_lens[i]);
+        memcpy(stream.out + stream.pos, blobs[i], blob_lens[i]);
+        stream.pos += blob_lens[i];
+    }
     scalar(&stream, CHECKSUM_BYTES, checksum(buf, stream.pos));
     *out_buf = buf;
     *out_len = len;
-    return 0;
+    rc = 0;
+
+cleanup:
+    for (size_t i = 1; i < SMAC_SIM_MAX_FACTIONS; ++i) free(blobs[i]);
+    return rc;
 }
 
 static int valid_tile(const smac_world *w, int16_t x, int16_t y, size_t *idx)
@@ -401,9 +436,20 @@ static int is_winning_victory(uint8_t type)
 
 static int valid_records(const smac_world *w)
 {
-    if (w->factions[0].is_human || w->factions[0].hotseat_seat != 0 ||
+    if (w->custom_factions[0] || w->factions[0].is_human || w->factions[0].hotseat_seat != 0 ||
         !w->next_unit_id || !w->next_base_id ||
         !w->factions[w->active_faction].active) return 0;
+    for (size_t i = 1; i < SMAC_SIM_MAX_FACTIONS; ++i) {
+        const smac_faction *cf = w->custom_factions[i];
+        const smac_sim_faction *f = &w->factions[i];
+        if (cf && (!f->active || smac_faction_validate(w->rules, cf) ||
+                   !memchr(f->file_stem, 0, sizeof f->file_stem) ||
+                   !memchr(f->formal_name, 0, sizeof f->formal_name) ||
+                   !memchr(f->leader_name, 0, sizeof f->leader_name) ||
+                   strcmp(cf->file_stem, f->file_stem) ||
+                   strcmp(cf->formal_name, f->formal_name) ||
+                   strcmp(cf->leader_name, f->leader_name))) return 0;
+    }
     if (!valid_diplomacy(w) || !valid_council(w) ||
         (w->game_rules & ~(uint32_t)SMAC_RULE_VALID_MASK) ||
         w->game_continued > 1 || w->victory_type >= SMAC_VICTORY_COUNT ||
@@ -624,10 +670,11 @@ int smac_world_load_native(const uint8_t *buf, size_t len, const smac_rules *rul
     const size_t end = len - CHECKSUM_BYTES;
     codec trailer = {.in = buf, .pos = end}, stream = {.in = buf, .pos = sizeof(magic)};
     uint64_t version = scalar(&stream, 4, 0);
-    if ((version != SMAC_SIM_NATIVE_VERSION && version != 7 && version != 6 &&
+    if ((version != SMAC_SIM_NATIVE_VERSION && version != 8 && version != 7 && version != 6 &&
          version != 5 && version != 4) ||
         scalar(&trailer, CHECKSUM_BYTES, 0) != checksum(buf, end)) return -1;
     header(&stream, &tmp);
+    size_t fixed_len = native_size_for(&tmp, (uint32_t)version);
     uint64_t expected_fp = version == 4 ? smac_sim_rules_fingerprint_v4(rules)
                                         : smac_rules_fingerprint(rules);
     if (tmp.ruleset_is_expansion != (rules->is_expansion ? 1u : 0u) ||
@@ -635,7 +682,7 @@ int smac_world_load_native(const uint8_t *buf, size_t len, const smac_rules *rul
         tmp.axis_x < 2 || tmp.axis_x > SMAC_MAP_MAX_AXIS || tmp.axis_x % 2 ||
         tmp.axis_y < 2 || tmp.axis_y > SMAC_MAP_MAX_AXIS ||
         tmp.tile_count != (size_t)tmp.axis_x * tmp.axis_y / 2u ||
-        native_size_for(&tmp, (uint32_t)version) != len ||
+        !fixed_len || (version < 9 ? fixed_len != len : len < fixed_len) ||
         !tmp.active_faction || tmp.active_faction >= SMAC_SIM_MAX_FACTIONS ||
         !(tmp.rng.s[0] | tmp.rng.s[1] | tmp.rng.s[2] | tmp.rng.s[3])) return -1;
 
@@ -649,6 +696,31 @@ int smac_world_load_native(const uint8_t *buf, size_t len, const smac_rules *rul
     tmp.base_cap = tmp.base_count;
     records(&stream, &tmp, (uint32_t)version);
     tmp.rules = rules;
+    if (version >= 9) {
+        uint8_t custom_mask = (uint8_t)scalar(&stream, 1, 0);
+        if (custom_mask & 1u) goto fail;
+        for (size_t i = 1; i < SMAC_SIM_MAX_FACTIONS; ++i) {
+            if (!(custom_mask & (1u << i))) continue;
+            if (!tmp.factions[i].active || end - stream.pos < CUSTOM_FACTION_HEADER_BYTES)
+                goto fail;
+            char stem[SMAC_RULES_MAX_ID] = {0}, key[SMAC_RULES_MAX_ID] = {0};
+            string_field(&stream, stem, sizeof stem, sizeof stem);
+            string_field(&stream, key, sizeof key, sizeof key);
+            uint64_t text_len = scalar(&stream, 4, 0);
+            if (!text_len || text_len > SMAC_TXT_MAX_FILE_BYTES ||
+                end - stream.pos < (size_t)text_len) goto fail;
+            smac_faction *cf = calloc(1, sizeof *cf);
+            if (!cf) goto fail;
+            if (smac_faction_parse_text(stem, key, stream.in + stream.pos, (size_t)text_len, cf) ||
+                smac_faction_validate(rules, cf)) {
+                smac_faction_free(cf);
+                free(cf);
+                goto fail;
+            }
+            tmp.custom_factions[i] = cf;
+            stream.pos += (size_t)text_len;
+        }
+    }
     if (stream.pos != end) goto fail;
     if (version < 6) {
         tmp.game_rules = SMAC_RULE_DEFAULT_VICTORY;

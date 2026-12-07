@@ -169,7 +169,7 @@ static inline void set_active_faction(smac_world *w, uint8_t fac)
 
 static inline void check_round_trip(const smac_world *w)
 {
-    _Static_assert(SMAC_SIM_NATIVE_VERSION == 8, "expected native save version 8");
+    _Static_assert(SMAC_SIM_NATIVE_VERSION == 9, "expected native save version 9");
     smac_world copy = {0};
     uint8_t *buf = NULL;
     size_t len = 0;
@@ -560,7 +560,7 @@ static void test_v8_persistence_and_v7_compat(void)
         src += FACTION_BYTES;
         dst += FACTION_BYTES - 1;
     }
-    const size_t post = len - CHECKSUM_BYTES - src;
+    const size_t post = len - CHECKSUM_BYTES - 1 - src;
     memmove(v7 + dst, v7 + src, post);
     const size_t v7_len = dst + post + CHECKSUM_BYTES;
     v7[8] = 7;
@@ -578,7 +578,7 @@ static void test_v8_persistence_and_v7_compat(void)
     w.victory_winners_mask = (1u << 3);
     check_round_trip(&w);
     CHECK(smac_world_save_native(&w, &buf, &len) == 0);
-    buf[len - CHECKSUM_BYTES - 11] = (1u << 3) | (1u << 2);
+    buf[len - CHECKSUM_BYTES - 12] = (1u << 3) | (1u << 2);
     rewrite_native_checksum(buf, len);
     CHECK(smac_world_load_native(buf, len, &r, &bad) < 0);
     free(buf);

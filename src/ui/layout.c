@@ -247,6 +247,29 @@ static void layout_hotseat(smac_ui_layout *out, int32_t W, int32_t H)
     layout_screen_buttons(panel, out->hotseat_btns, SMAC_UI_HOTSEAT_BTN_COUNT);
 }
 
+static void layout_editor(smac_ui_layout *out, int32_t W, int32_t H)
+{
+    smac_ui_rect panel = layout_screen_panel(W, H);
+    if (panel.w < 160 || panel.h < 120) return;
+    out->editor_panel = panel;
+    layout_screen_buttons(panel, out->editor_btns, SMAC_UI_EDITOR_BTN_COUNT);
+
+    int32_t tab_y = panel.y + 32;
+    int32_t tab_h = H < 300 ? 20 : 26;
+    int32_t rows_y = tab_y + tab_h + 4;
+    int32_t rows_h = out->editor_btns[0].y - 4 - rows_y;
+    int32_t list_w = (panel.w - 32) / 2;
+    int32_t arrow_w = 28;
+    layout_columns((smac_ui_rect){panel.x + 12, tab_y, panel.w - 24, tab_h},
+                   out->editor_tabs, SMAC_UI_EDITOR_TAB_COUNT);
+    layout_rows((smac_ui_rect){panel.x + 12 + list_w + 8, rows_y, arrow_w, rows_h},
+                out->editor_prev, SMAC_UI_EDITOR_ROW_COUNT);
+    for (int32_t i = 0; i < SMAC_UI_EDITOR_ROW_COUNT; ++i) {
+        out->editor_next[i] = out->editor_prev[i];
+        out->editor_next[i].x = panel.x + panel.w - 12 - arrow_w;
+    }
+}
+
 static void layout_text_entry(smac_ui_layout *out, int32_t W, int32_t H)
 {
     smac_ui_rect panel = layout_screen_panel(W, H);
@@ -346,7 +369,7 @@ void smac_ui_compute_layout_for_ui(const smac_ui_state *ui, unsigned vw, unsigne
     int32_t mx = (W - mw) / 2, my = (H - mh) / 2;
     out->menu_panel = (smac_ui_rect){mx, my, mw, mh};
     int32_t mgap = H < 360 ? 2 : gap;
-    int32_t item_h = max_i32(18, min_i32(34,
+    int32_t item_h = max_i32(16, min_i32(34,
         (mh - 32 - (rows - 1) * mgap) / rows));
     int32_t col_w = (mw - 24 - (cols - 1) * mgap) / cols;
     int32_t menu_y = my + 24;
@@ -369,6 +392,7 @@ void smac_ui_compute_layout_for_ui(const smac_ui_state *ui, unsigned vw, unsigne
     layout_files(out, W, H);
     layout_text_entry(out, W, H);
     layout_hotseat(out, W, H);
+    layout_editor(out, W, H);
 
     int32_t hw = min_i32(W - 24, 420);
     int32_t hh = min_i32(H - 24, 180);
@@ -500,7 +524,8 @@ const char *smac_ui_menu_label(unsigned idx)
     static const char *const labels[] = {
         "Resume", "Save", "Load", "End Turn", "Social Eng.", "Design Workshop",
         "Commlink", "Council", "Unit Orders", "Research", "Datalinks", "Reports",
-        "Preferences", "Save/Load Files", "Hotseat Seats", "Corner Market", "Retire", "Quit"
+        "Preferences", "Save/Load Files", "Hotseat Seats", "Scenario Editor",
+        "Corner Market", "Retire", "Quit"
     };
     return idx < SMAC_UI_MENU_COUNT ? labels[idx] : NULL;
 }

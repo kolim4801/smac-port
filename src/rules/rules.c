@@ -3,6 +3,8 @@
 
 #include "fmt/txt.h"
 
+#include <inttypes.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -17,6 +19,16 @@ typedef int (*parse_row_fn)(const smac_rules *, const char *, void *);
 const char *smac_rules_component(void)
 {
     return "rules";
+}
+
+void smac_faction_free(smac_faction *fac)
+{
+    if (!fac)
+        return;
+
+    free(fac->base_names);
+    free(fac->water_base_names);
+    memset(fac, 0, sizeof *fac);
 }
 
 void smac_rules_free(smac_rules *r)
@@ -35,10 +47,8 @@ void smac_rules_free(smac_rules *r)
     free(r->units);
     free(r->facilities);
     if (r->factions) {
-        for (size_t i = 0; i < r->faction_count; ++i) {
-            free(r->factions[i].base_names);
-            free(r->factions[i].water_base_names);
-        }
+        for (size_t i = 0; i < r->faction_count; ++i)
+            smac_faction_free(&r->factions[i]);
     }
     free(r->factions);
     free(r->terrain);
@@ -891,6 +901,17 @@ static int read_doc(const smac_vfs *vfs, const char *path, uint8_t **buf,
     return smac_txt_parse(*buf, len, doc);
 }
 
+static const char faction_whitespace[] = " \t\r\n\v\f";
+
+static size_t trim_base_name(const char **name)
+{
+    *name += strspn(*name, faction_whitespace);
+    size_t len = strlen(*name);
+    while (len && strchr(faction_whitespace, (*name)[len - 1]))
+        --len;
+    return len;
+}
+
 static int copy_base_list(const smac_txt_section *sec,
                           char (**out_names)[SMAC_RULES_MAX_NAME], size_t *out_count)
 {
@@ -904,12 +925,9 @@ static int copy_base_list(const smac_txt_section *sec,
     if (!names)
         return -1;
 
-    const char whitespace[] = " \t\r\n\v\f";
     for (size_t i = 0; i < sec->line_count; ++i) {
-        const char *name = sec->lines[i] + strspn(sec->lines[i], whitespace);
-        size_t len = strlen(name);
-        while (len && strchr(whitespace, name[len - 1]))
-            --len;
+        const char *name = sec->lines[i];
+        size_t len = trim_base_name(&name);
         if (len >= sizeof names[i])
             len = sizeof names[i] - 1;
         memcpy(names[i], name, len);
@@ -1426,7 +1444,7 @@ static int valid_prereqs(const smac_rules *r)
 
 static int valid_faction(const smac_rules *r, const smac_faction *row)
 {
-    if (!valid_str(row->file_stem, sizeof row->file_stem) ||
+    if (!row || !valid_str(row->file_stem, sizeof row->file_stem) ||
         !valid_str(row->section_key, sizeof row->section_key) ||
         !valid_str(row->formal_name, sizeof row->formal_name) ||
         !valid_str(row->noun, sizeof row->noun) ||
@@ -1436,14 +1454,18 @@ static int valid_faction(const smac_rules *r, const smac_faction *row)
         !valid_str(row->leader_gender, sizeof row->leader_gender) ||
         !valid_faction_pref(&row->favored, 0) ||
         !valid_faction_pref(&row->aversion, 1) ||
-        !row->base_name_count || !row->mod_count || row->mod_count > SMAC_RULES_MAX_MODS)
+        !row->base_names || !row->base_name_count ||
+        row->base_name_count > SIZE_MAX / sizeof *row->base_names ||
+        (row->water_base_name_count && !row->water_base_names) ||
+        row->water_base_name_count > SIZE_MAX / sizeof *row->water_base_names ||
+        !row->mod_count || row->mod_count > SMAC_RULES_MAX_MODS)
         return 0;
 
-    for (size_t i = 0; row->base_names && i < row->base_name_count; ++i) {
+    for (size_t i = 0; i < row->base_name_count; ++i) {
         if (!valid_str(row->base_names[i], sizeof row->base_names[i]))
             return 0;
     }
-    for (size_t i = 0; row->water_base_names && i < row->water_base_name_count; ++i) {
+    for (size_t i = 0; i < row->water_base_name_count; ++i) {
         if (!valid_str(row->water_base_names[i], sizeof row->water_base_names[i]))
             return 0;
     }
@@ -1640,5 +1662,310 @@ int smac_rules_validate(const smac_rules *r)
                 return -1;
         }
     }
+    return 0;
+}
+
+static const char faction_csv_delimiters[] = ",\r\n#;";
+static const char faction_key_chars[] =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_";
+
+static int valid_faction_key(const char *key)
+{
+    return key && key[0] && strlen(key) < SMAC_RULES_MAX_ID &&
+           key[strspn(key, faction_key_chars)] == '\0';
+}
+
+static int valid_faction_field(const char *field, size_t cap)
+{
+    if (!field || !field[0])
+        return 0;
+    size_t len = strlen(field);
+    if (len >= cap || (unsigned char)field[0] == ' ' ||
+        (unsigned char)field[len - 1] == ' ')
+        return 0;
+    for (size_t i = 0; i < len; ++i) {
+        unsigned char ch = (unsigned char)field[i];
+        if (ch < 0x20u || ch == 0x7fu || strchr(faction_csv_delimiters, ch) != NULL)
+            return 0;
+    }
+    return 1;
+}
+
+static int make_faction_base_names(const char *const *source, size_t count,
+                                   char (**out)[SMAC_RULES_MAX_NAME])
+{
+    if (!count)
+        return 0;
+
+    char (*names)[SMAC_RULES_MAX_NAME] = calloc(count, sizeof *names);
+    if (!names)
+        return -1;
+
+    for (size_t i = 0; i < count; ++i) {
+        const char *name = source[i];
+        size_t len = name ? trim_base_name(&name) : 0;
+        if (!len || len >= sizeof names[i] ||
+            strcspn(name, faction_csv_delimiters) < len) {
+            free(names);
+            return -1;
+        }
+        memcpy(names[i], name, len);
+    }
+
+    *out = names;
+    return 0;
+}
+
+int smac_faction_set_base_names(smac_faction *fac, const char *const *land_names,
+                                size_t land_count, const char *const *water_names,
+                                size_t water_count)
+{
+    if (!fac || !land_names || !land_count ||
+        land_count > SMAC_TXT_MAX_SECTION_LINES ||
+        (water_count && (!water_names || water_count > SMAC_TXT_MAX_SECTION_LINES)))
+        return -1;
+
+    char (*land)[SMAC_RULES_MAX_NAME] = NULL;
+    char (*water)[SMAC_RULES_MAX_NAME] = NULL;
+    if (make_faction_base_names(land_names, land_count, &land) ||
+        make_faction_base_names(water_names, water_count, &water)) {
+        free(land);
+        return -1;
+    }
+
+    free(fac->base_names);
+    free(fac->water_base_names);
+    fac->base_names = land;
+    fac->base_name_count = land_count;
+    fac->water_base_names = water;
+    fac->water_base_name_count = water_count;
+    return 0;
+}
+
+int smac_faction_init_default(smac_faction *out, const char *file_stem,
+                              const char *formal_name, const char *leader_name)
+{
+    if (!out || !valid_faction_field(file_stem, sizeof out->file_stem) ||
+        !valid_faction_field(formal_name, sizeof out->formal_name) ||
+        !valid_faction_field(leader_name, sizeof out->leader_name))
+        return -1;
+
+    smac_faction tmp = {
+        .noun = "Settlers",
+        .plural_name = "Settlers",
+        .gender = "M",
+        .is_plural = 1,
+        .leader_gender = "M",
+        .ai = {0, 1, 1, 0, 1},
+        .mods = {{"SOCIAL", "+RESEARCH"}},
+        .mod_count = 1,
+        .favored = {"Values", "Knowledge", "RESEARCH"},
+        .aversion = {"Politics", "Fundamentalist", "nil"},
+    };
+    COPY(tmp.file_stem, file_stem);
+    COPY(tmp.formal_name, formal_name);
+    COPY(tmp.leader_name, leader_name);
+
+    for (size_t i = 0; file_stem[i]; ++i) {
+        char ch = file_stem[i];
+        if (ch >= 'a' && ch <= 'z')
+            ch = (char)(ch - 'a' + 'A');
+        tmp.section_key[i] = strchr(faction_key_chars, ch) ? ch : '_';
+    }
+
+    const char *const land[] = {"Alpha Base", "Beta Base", "Gamma Base", "Delta Base"};
+    const char *const water[] = {"Sea Alpha", "Sea Beta"};
+    if (smac_faction_set_base_names(&tmp, land, sizeof land / sizeof land[0],
+                                    water, sizeof water / sizeof water[0]))
+        return -1;
+
+    smac_faction_free(out);
+    *out = tmp;
+    return 0;
+}
+
+int smac_faction_validate(const smac_rules *r_opt, const smac_faction *fac)
+{
+    return fac && valid_faction(r_opt, fac) ? 0 : -1;
+}
+
+static int append_faction_text(char *text, size_t cap, size_t *len,
+                               const char *format, ...)
+{
+    va_list args;
+    va_start(args, format);
+    int written = vsnprintf(text + *len, cap - *len, format, args);
+    va_end(args);
+
+    if (written < 0 || (size_t)written >= cap - *len)
+        return -1;
+    *len += (size_t)written;
+    return 0;
+}
+
+int smac_faction_serialize(const smac_faction *fac, char **out_text, size_t *out_len)
+{
+    if (!out_text || !out_len || !valid_faction(NULL, fac) ||
+        !valid_faction_key(fac->section_key) ||
+        fac->base_name_count > SMAC_TXT_MAX_SECTION_LINES ||
+        fac->water_base_name_count > SMAC_TXT_MAX_SECTION_LINES)
+        return -1;
+
+    const smac_faction_pref *favored = &fac->favored;
+    const smac_faction_pref *aversion = &fac->aversion;
+    const char *const fields[] = {
+        fac->file_stem, fac->formal_name, fac->noun, fac->plural_name,
+        fac->gender, fac->leader_name, fac->leader_gender,
+        favored->category, favored->model, favored->emphasis,
+        aversion->category, aversion->model, aversion->emphasis,
+    };
+    for (size_t i = 0; i < sizeof fields / sizeof fields[0]; ++i) {
+        if (!valid_faction_field(fields[i], SIZE_MAX))
+            return -1;
+    }
+
+    static const char filler[] = "The settlement is ready.\r\n";
+    /* The fixed fields cover the repeated header values and CSV punctuation. */
+    size_t cap = 3u * sizeof *fac + 256u +
+                 (SMAC_RULES_FACTION_SECTION_LINES - 6u) * sizeof filler +
+                 (fac->base_name_count + fac->water_base_name_count) *
+                     (SMAC_RULES_MAX_NAME + 2u);
+    char *text = malloc(cap);
+    if (!text)
+        return -1;
+
+    size_t len = 0;
+    if (append_faction_text(text, cap, &len,
+                            "#%s\r\n%s, %s, %s, %s, %" PRId32 ", %s, %s, "
+                            "%" PRId32 ", %" PRId32 ", %" PRId32 ", %" PRId32 ", %" PRId32 "\r\n",
+                            fac->section_key, fac->formal_name, fac->noun,
+                            fac->plural_name, fac->gender, fac->is_plural,
+                            fac->leader_name, fac->leader_gender, fac->ai[0],
+                            fac->ai[1], fac->ai[2], fac->ai[3], fac->ai[4]))
+        goto error;
+
+    for (size_t i = 0; i < fac->mod_count; ++i) {
+        const smac_faction_mod *mod = &fac->mods[i];
+        if (strpbrk(mod->kind, faction_csv_delimiters) ||
+            strpbrk(mod->value, faction_csv_delimiters) ||
+            append_faction_text(text, cap, &len, "%s%s, %s",
+                                i ? ", " : "", mod->kind, mod->value))
+            goto error;
+    }
+
+    if (append_faction_text(text, cap, &len,
+                            "\r\n%s, %s, %s\r\n%s, %s, %s\r\n"
+                            "%s, %s\r\nCommander, %s, %s, %s\r\n",
+                            favored->category, favored->model, favored->emphasis,
+                            aversion->category, aversion->model, aversion->emphasis,
+                            fac->noun, fac->noun, fac->leader_name,
+                            fac->noun, fac->formal_name))
+        goto error;
+
+    for (size_t i = 6; i < SMAC_RULES_FACTION_SECTION_LINES; ++i) {
+        if (append_faction_text(text, cap, &len, "%s", filler))
+            goto error;
+    }
+
+    if (append_faction_text(text, cap, &len, "#BASES\r\n"))
+        goto error;
+    for (size_t i = 0; i < fac->base_name_count; ++i) {
+        if (strpbrk(fac->base_names[i], faction_csv_delimiters) ||
+            append_faction_text(text, cap, &len, "%s\r\n", fac->base_names[i]))
+            goto error;
+    }
+
+    if (fac->water_base_name_count &&
+        append_faction_text(text, cap, &len, "#WATERBASES\r\n"))
+        goto error;
+    for (size_t i = 0; i < fac->water_base_name_count; ++i) {
+        if (strpbrk(fac->water_base_names[i], faction_csv_delimiters) ||
+            append_faction_text(text, cap, &len, "%s\r\n", fac->water_base_names[i]))
+            goto error;
+    }
+
+    if (append_faction_text(text, cap, &len, "# ;\r\n"))
+        goto error;
+    *out_text = text;
+    *out_len = len;
+    return 0;
+
+error:
+    free(text);
+    return -1;
+}
+
+int smac_faction_parse_text(const char *file_stem, const char *section_key,
+                            const uint8_t *data, size_t len, smac_faction *out)
+{
+    if (!file_stem || !file_stem[0] || strlen(file_stem) >= SMAC_RULES_MAX_ID ||
+        !valid_faction_key(section_key) || !data || len > SMAC_TXT_MAX_FILE_BYTES ||
+        !out)
+        return -1;
+
+    smac_txt_doc doc = {0};
+    if (smac_txt_parse(data, len, &doc))
+        return -1;
+
+    smac_faction tmp = {0};
+    COPY(tmp.file_stem, file_stem);
+    COPY(tmp.section_key, section_key);
+    int invalid = parse_faction_doc(&tmp, &doc) || !valid_faction(NULL, &tmp);
+    smac_txt_free(&doc);
+    if (invalid) {
+        smac_faction_free(&tmp);
+        return -1;
+    }
+
+    smac_faction_free(out);
+    *out = tmp;
+    return 0;
+}
+
+int smac_faction_clone(const smac_faction *src, smac_faction *out)
+{
+    if (!src || !out || !valid_faction(NULL, src))
+        return -1;
+
+    smac_faction copy = *src;
+    size_t land_bytes = src->base_name_count * sizeof *src->base_names;
+    size_t water_bytes = src->water_base_name_count * sizeof *src->water_base_names;
+    copy.base_names = malloc(land_bytes);
+    if (!copy.base_names)
+        return -1;
+    memcpy(copy.base_names, src->base_names, land_bytes);
+
+    copy.water_base_names = NULL;
+    if (water_bytes > 0) {
+        copy.water_base_names = malloc(water_bytes);
+        if (!copy.water_base_names) {
+            free(copy.base_names);
+            return -1;
+        }
+        memcpy(copy.water_base_names, src->water_base_names, water_bytes);
+    }
+
+    smac_faction_free(out);
+    *out = copy;
+    return 0;
+}
+
+int smac_rules_replace_faction(smac_rules *r, size_t idx, const smac_faction *fac)
+{
+    if (!r || !r->factions || idx >= r->faction_count || !valid_faction(r, fac))
+        return -1;
+
+    for (size_t j = 0; j < r->faction_count; ++j) {
+        if (j != idx &&
+            (smac_txt_ieq(fac->file_stem, r->factions[j].file_stem) ||
+             smac_txt_ieq(fac->section_key, r->factions[j].section_key)))
+            return -1;
+    }
+
+    smac_faction copy = {0};
+    if (smac_faction_clone(fac, &copy))
+        return -1;
+    smac_faction_free(&r->factions[idx]);
+    r->factions[idx] = copy;
     return 0;
 }
