@@ -476,7 +476,7 @@ static int proto_is_missile(const smac_world *w, const smac_sim_proto *p)
 int32_t smac_sim_unit_max_moves_thirds(const smac_world *w, const smac_sim_unit *u)
 {
     const smac_sim_proto *p = u ? active_proto(w, u->proto_id) : NULL;
-    if (!p || !p->speed) return 0;
+    if (!p || !p->speed || smac_sim_proto_is_fungal_tower(w, u->proto_id)) return 0;
 
     int32_t speed = p->speed;
     int32_t rate = smac_sim_rule_i32(w->rules, 0, 0, 3);
@@ -513,6 +513,11 @@ uint8_t smac_sim_transport_capacity(const smac_world *w, const smac_sim_unit *tr
     const smac_sim_proto *p = transport ? active_proto(w, transport->proto_id) : NULL;
     if (!p) return 0;
     uint32_t abil = smac_sim_unit_abilities(w, transport);
+    if (smac_sim_proto_is_native_transport(w, transport->proto_id)) {
+        uint8_t cap = (uint8_t)(transport->morale + 1u);
+        if (abil & SMAC_ABIL_HEAVY_TRANSPORT) cap = (uint8_t)((cap * 3u + 1u) / 2u);
+        return cap;
+    }
     uint8_t calc = smac_sim_calc_proto_carry(w->rules, p->chassis_id, p->weapon_id,
                                              p->reactor_id, abil);
     if (calc > 0) return calc;
@@ -581,6 +586,9 @@ static int32_t upgrade_cost(const smac_world *w, uint8_t faction_id, uint16_t ol
 {
     if (!active_faction(w, faction_id) || old_id == new_id ||
         !owns_proto(faction_id, old_id) || !owns_proto(faction_id, new_id)) return -1;
+    if (smac_sim_proto_is_ogre(w, old_id) || smac_sim_proto_is_fungal_tower(w, old_id) ||
+        smac_sim_proto_is_ogre(w, new_id) || smac_sim_proto_is_fungal_tower(w, new_id))
+        return -1;
 
     const smac_sim_proto *old = active_proto(w, old_id);
     const smac_sim_proto *new = active_proto(w, new_id);

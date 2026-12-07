@@ -117,6 +117,7 @@ int smac_world_tile_yield(const smac_world *w, int32_t x, int32_t y,
         } else {
             if (t->landmarks & SMAC_LM_FRESH) ++nutrients;
             if (t->landmarks & SMAC_LM_GEOTHERMAL) ++energy;
+            if (t->landmarks & SMAC_LM_FOSSIL) ++minerals;
         }
     }
     if (faction_id > 0 && sea && t->altitude_level == SMAC_MAP_SEA_LEVEL_MAX &&

@@ -199,9 +199,10 @@ static void place_features_and_landmarks(gen_grid *g, smac_rng *rng, const smac_
     if (o && o->no_landmarks) return;
     size_t width = g->ax / 2u;
     int32_t min_dist = g->count >= 2000 ? 6 : 3;
-    for (unsigned k = 0; k < 12; ++k) {
+    unsigned lm_limit = (r && r->is_expansion) ? 16u : 12u;
+    for (unsigned k = 0; k < lm_limit; ++k) {
         uint16_t bit = (uint16_t)(UINT16_C(1) << k);
-        int want_sea = k == 4 || k == 7 || k == 10;
+        int want_sea = k == 4 || k == 7 || k == 10 || k == 15;
         size_t start = smac_rng_below(rng, (uint32_t)g->count);
         for (size_t n = 0; n < g->count; ++n) {
             size_t i = (start + n) % g->count;
@@ -230,6 +231,45 @@ static void place_features_and_landmarks(gen_grid *g, smac_rng *rng, const smac_
             if (k == 6) { g->rain[i] = 0; g->rock[i] = 0; }
             if (k == 8) { g->alt[i] = 5; g->rock[i] = 0; }
             if (k == 9 || k == 11) g->rock[i] = 2;
+            if (k == 12) {
+                uint32_t clear = SMAC_ITEM_FARM | SMAC_ITEM_ENRICHER | SMAC_ITEM_MINE |
+                    SMAC_ITEM_SOLAR | SMAC_ITEM_FOREST | SMAC_ITEM_FUNGUS |
+                    SMAC_ITEM_MONOLITH | SMAC_ITEM_CONDENSER | SMAC_ITEM_MIRROR |
+                    SMAC_ITEM_SUPPLY_POD | SMAC_ITEM_BONUS_RES;
+                g->items[i] = (g->items[i] & ~clear) | SMAC_ITEM_BOREHOLE;
+                unsigned placed = 0;
+                for (unsigned d = 1; d < 8 && placed < 2; d += 2) {
+                    int32_t nx, ny;
+                    if (grid_step(g->ax, g->ay, x, y, d, &nx, &ny)) continue;
+                    size_t ni = tile_idx(g->ax, nx, ny);
+                    if (g->alt[ni] > SMAC_MAP_SEA_LEVEL_MAX &&
+                        !(g->items[ni] & (SMAC_ITEM_MONOLITH | SMAC_ITEM_BOREHOLE))) {
+                        g->items[ni] = (g->items[ni] & ~clear) | SMAC_ITEM_BOREHOLE;
+                        ++placed;
+                    }
+                }
+            }
+            if (k == 13)
+                g->items[i] &= ~(SMAC_ITEM_FUNGUS | SMAC_ITEM_FOREST |
+                                 SMAC_ITEM_BOREHOLE | SMAC_ITEM_MONOLITH);
+            if (k == 14) {
+                g->items[i] &= ~(SMAC_ITEM_FOREST | SMAC_ITEM_MONOLITH |
+                                 SMAC_ITEM_BOREHOLE | SMAC_ITEM_BONUS_RES);
+                g->items[i] |= SMAC_ITEM_SUPPLY_POD;
+                unsigned placed = 0;
+                for (unsigned d = 1; d < 8 && placed < 2; d += 2) {
+                    int32_t nx, ny;
+                    if (grid_step(g->ax, g->ay, x, y, d, &nx, &ny)) continue;
+                    size_t ni = tile_idx(g->ax, nx, ny);
+                    if (g->alt[ni] > SMAC_MAP_SEA_LEVEL_MAX &&
+                        !(g->items[ni] & (SMAC_ITEM_MONOLITH | SMAC_ITEM_BOREHOLE |
+                                          SMAC_ITEM_BONUS_RES))) {
+                        g->items[ni] &= ~SMAC_ITEM_FOREST;
+                        g->items[ni] |= SMAC_ITEM_SUPPLY_POD;
+                        ++placed;
+                    }
+                }
+            }
 
             smac_map_landmark *lm = &map->landmarks[map->landmark_count++];
             lm->x = x;

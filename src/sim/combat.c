@@ -95,6 +95,7 @@ int smac_sim_can_attack_unit(const smac_world *w, const smac_sim_unit *att,
         def->proto_id >= w->proto_count) return 0;
 
     const smac_sim_proto *ap = &w->protos[att->proto_id];
+    if (smac_sim_proto_is_fungal_tower(w, att->proto_id)) return 0;
     if (ap->offense <= 0 && !ap->is_psi_weapon) return 0;
     if (smac_sim_is_planet_buster(w, ap)) return 0;
     uint32_t abil = smac_sim_unit_abilities(w, att);
@@ -220,6 +221,9 @@ static int64_t scale_combat_strength(int64_t strength, int32_t scale)
     return strength * scale / 100;
 }
 
+static const char psi_attack_project[] = "Dream Twister";
+static const char psi_defense_project[] = "Neural Amplifier";
+
 void smac_sim_compute_combat_strengths(const smac_world *w, const smac_sim_unit *att,
                                        const smac_sim_unit *def, const smac_sim_tile *dst,
                                        int use_nerve_gas, int64_t *out_atk, int64_t *out_dfs)
@@ -250,11 +254,12 @@ void smac_sim_compute_combat_strengths(const smac_world *w, const smac_sim_unit 
                 clamp_combat_value(def_planet * planet_bonus, -50, 50);
             dfs = apply_bonus(dfs, fungus);
         }
+        if (smac_sim_proto_is_fungal_tower(w, def->proto_id)) dfs = apply_bonus(dfs, 50);
         if (att_abil & SMAC_ABIL_EMPATH) atk = apply_bonus(atk, rule_percent(w, 33, 50));
         if (def_abil & SMAC_ABIL_TRANCE) dfs = apply_bonus(dfs, rule_percent(w, 32, 50));
-        if (smac_sim_faction_has_project(w, att->faction_id, "Dream Twister"))
+        if (smac_sim_faction_has_project(w, att->faction_id, psi_attack_project))
             atk = apply_bonus(atk, 50);
-        if (smac_sim_faction_has_project(w, def->faction_id, "Neural Amplifier"))
+        if (smac_sim_faction_has_project(w, def->faction_id, psi_defense_project))
             dfs = apply_bonus(dfs, 50);
         int32_t att_psi = smac_sim_faction_mod_sum_i32(w, att->faction_id, "PSI");
         int32_t def_psi = smac_sim_faction_mod_sum_i32(w, def->faction_id, "PSI");
@@ -548,7 +553,8 @@ void smac_sim_resolve_combat(smac_world *w, size_t att_idx, size_t def_idx,
     int sheltered = (dst->items & (SMAC_ITEM_BASE | SMAC_ITEM_BUNKER)) != 0;
     int psi = ap->is_psi_weapon || dp->is_psi_armor;
     int can_withdraw = !psi && ap->triad == 0 && dp->triad == 0 && ap->speed == 1 &&
-                       dp->speed > 1 && dp->offense > 0 && !sheltered && !def->transport_id;
+                       dp->speed > 1 && dp->offense > 0 && !sheltered && !def->transport_id &&
+                       !smac_sim_proto_is_fungal_tower(w, def->proto_id);
     int32_t att_step = psi && att->max_hp >= 10 ? att->max_hp / 10 : 1;
     int32_t def_step = psi && def->max_hp >= 10 ? def->max_hp / 10 : 1;
     int64_t atk, dfs;
@@ -578,7 +584,8 @@ void smac_sim_resolve_combat(smac_world *w, size_t att_idx, size_t def_idx,
         if (!def_fac && att_fac && !combat_is_missile(w, ap) &&
             is_lone_defender(w, def, att_fac, dx, dy)) {
             int32_t planet = smac_world_faction_social(w, att_fac, SMAC_SOCIO_PLANET);
-            if (planet >= 1 && (int32_t)smac_rng_below(&w->rng, 100) <
+            if (planet >= 1 && !smac_sim_proto_is_fungal_tower(w, def->proto_id) &&
+                (int32_t)smac_rng_below(&w->rng, 100) <
                                (planet >= 3 ? 75 : planet * 25)) {
                 transfer_unit_owner(w, def, att_fac, def->max_hp);
                 result.captured_unit = 1;
@@ -631,7 +638,8 @@ static const smac_sim_unit *ranged_attacker(const smac_world *w, uint32_t unit_i
 static int artillery_capable(const smac_world *w, const smac_sim_unit *u)
 {
     const smac_sim_proto *p = &w->protos[u->proto_id];
-    return (p->triad == 0 && (smac_sim_unit_abilities(w, u) & SMAC_ABIL_HEAVY_ARTILLERY)) ||
+    return smac_sim_proto_is_psi_artillery(w, u->proto_id) ||
+           (p->triad == 0 && (smac_sim_unit_abilities(w, u) & SMAC_ABIL_HEAVY_ARTILLERY)) ||
            (p->triad == 1 && p->offense > 0 && !p->is_psi_weapon);
 }
 
@@ -643,11 +651,41 @@ static int artillery_target(const smac_world *w, const smac_sim_unit *u, uint8_t
            u->x == x && u->y == y && !smac_sim_is_pact(w, faction, u->faction_id);
 }
 
-int smac_world_can_bombard(const smac_world *w, uint32_t unit_id, int32_t dst_x, int32_t dst_y)
+static const uint32_t SPORE_DESTRUCTIBLE_ITEMS =
+    SMAC_ITEM_FARM | SMAC_ITEM_ENRICHER | SMAC_ITEM_MINE | SMAC_ITEM_SOLAR |
+    SMAC_ITEM_FOREST | SMAC_ITEM_ROAD | SMAC_ITEM_MAGTUBE | SMAC_ITEM_BUNKER |
+    SMAC_ITEM_AIRBASE | SMAC_ITEM_SENSOR | SMAC_ITEM_CONDENSER |
+    SMAC_ITEM_MIRROR | SMAC_ITEM_BOREHOLE;
+
+static int spore_tile_protected(const smac_world *w, uint8_t fac,
+                                const smac_sim_tile *dst, int32_t dst_x, int32_t dst_y)
 {
-    size_t idx;
-    const smac_sim_unit *u = ranged_attacker(w, unit_id, &idx);
-    if (!u || !artillery_capable(w, u)) return 0;
+    if (fac && dst->owner > 0 &&
+        (dst->owner == (int8_t)fac || smac_sim_is_pact(w, fac, (uint8_t)dst->owner)))
+        return 1;
+    for (size_t i = 0; i < w->unit_count; ++i) {
+        const smac_sim_unit *e = &w->units[i];
+        if (e->alive && !e->transport_id && e->x == dst_x && e->y == dst_y &&
+            (e->faction_id == fac || smac_sim_is_pact(w, fac, e->faction_id)))
+            return 1;
+    }
+    return 0;
+}
+
+static int spore_can_hit_improvements(const smac_world *w, const smac_sim_unit *u,
+                                      const smac_sim_tile *dst, int32_t dst_x, int32_t dst_y)
+{
+    return smac_sim_proto_is_psi_artillery(w, u->proto_id) &&
+           !(dst->items & SMAC_ITEM_BASE) && (dst->items & SPORE_DESTRUCTIBLE_ITEMS) &&
+           !spore_tile_protected(w, u->faction_id, dst, dst_x, dst_y);
+}
+
+int smac_sim_can_bombard_idx(const smac_world *w, size_t idx, int32_t dst_x, int32_t dst_y)
+{
+    if (!w || !w->rules || idx >= w->unit_count) return 0;
+    const smac_sim_unit *u = &w->units[idx];
+    if (!u->alive || u->transport_id || u->moves_thirds <= 0 ||
+        u->proto_id >= w->proto_count || !artillery_capable(w, u)) return 0;
 
     dst_x = smac_world_wrap_x(w, dst_x);
     const smac_sim_tile *dst = smac_world_tile_at_const(w, dst_x, dst_y);
@@ -658,20 +696,53 @@ int smac_world_can_bombard(const smac_world *w, uint32_t unit_id, int32_t dst_x,
 
     for (size_t i = 0; i < w->unit_count; ++i)
         if (artillery_target(w, &w->units[i], u->faction_id, dst, dst_x, dst_y)) return 1;
-    return 0;
+    return spore_can_hit_improvements(w, u, dst, dst_x, dst_y);
+}
+
+int smac_world_can_bombard(const smac_world *w, uint32_t unit_id, int32_t dst_x, int32_t dst_y)
+{
+    size_t idx;
+    return ranged_attacker(w, unit_id, &idx) && smac_sim_can_bombard_idx(w, idx, dst_x, dst_y);
 }
 
 static int64_t artillery_strength(const smac_world *w, const smac_sim_unit *shooter,
                                   const smac_sim_proto *target_proto,
-                                  const smac_sim_tile *target_tile, int is_attacker)
+                                  const smac_sim_tile *target_tile, int is_attacker, int is_duel)
 {
     const smac_sim_proto *sp = &w->protos[shooter->proto_id];
     const smac_sim_tile *src = smac_world_tile_at_const(w, shooter->x, shooter->y);
     const smac_faction *f = smac_sim_faction_rules(w, shooter->faction_id);
     int64_t strength = (sp->offense > 0 ? sp->offense : 1) * 100LL;
     int64_t bonus = 0;
-    if (sp->triad == 0 && target_proto->triad == 1) bonus += rule_percent(w, 30, 50);
-    if (src && target_tile && src->altitude_level > target_tile->altitude_level &&
+    int psi = sp->is_psi_weapon || target_proto->is_psi_armor ||
+              (is_duel && (target_proto->is_psi_weapon || sp->is_psi_armor));
+    if (psi) {
+        uint8_t faction = shooter->faction_id;
+        uint32_t abilities = smac_sim_unit_abilities(w, shooter);
+        uint8_t dt = is_attacker ? target_proto->triad : sp->triad;
+        if (dt > 2) dt = 0;
+        strength = 100LL * clamp_combat_value(
+            smac_sim_rule_i32(w->rules, 17u + dt, is_attacker ? 0 : 1,
+                              dt ? 1 : (is_attacker ? 3 : 2)), 1, 1000);
+        if (is_attacker) {
+            int32_t planet = smac_world_faction_social(w, faction, SMAC_SOCIO_PLANET);
+            strength = apply_bonus(strength, planet * rule_percent(w, 41, 10));
+            if (abilities & SMAC_ABIL_EMPATH)
+                strength = apply_bonus(strength, rule_percent(w, 33, 50));
+            if (smac_sim_faction_has_project(w, faction, psi_attack_project))
+                strength = apply_bonus(strength, 50);
+        } else {
+            if (abilities & SMAC_ABIL_TRANCE)
+                strength = apply_bonus(strength, rule_percent(w, 32, 50));
+            if (smac_sim_faction_has_project(w, faction, psi_defense_project))
+                strength = apply_bonus(strength, 50);
+        }
+        strength = apply_bonus(strength, smac_sim_faction_mod_sum_i32(w, faction, "PSI"));
+    } else if (sp->triad == 0 && target_proto->triad == 1) {
+        bonus += rule_percent(w, 30, 50);
+    }
+    if ((!psi || is_attacker) && src && target_tile &&
+        src->altitude_level > target_tile->altitude_level &&
         target_tile->altitude_level > SMAC_MAP_SEA_LEVEL_MAX)
         bonus += rule_percent(w, 31, 25) * (src->altitude_level - target_tile->altitude_level);
     strength = apply_bonus(strength, bonus);
@@ -704,13 +775,23 @@ static void bombard_stack(smac_world *w, const smac_sim_unit *att, int32_t x, in
     else if (dst->altitude_level <= SMAC_MAP_SEA_LEVEL_MAX) cap = rule_percent(w, 64, 100);
     else cap = rule_percent(w, 63, 99);
 
+    const smac_sim_tile *src = smac_world_tile_at_const(w, att->x, att->y);
     for (size_t i = w->unit_count; i > 0; --i) {
         smac_sim_unit *t = &w->units[i - 1];
         if (!artillery_target(w, t, att->faction_id, dst, x, y)) continue;
         hit_factions[t->faction_id] = 1;
-        int64_t dfs, unused_atk;
-        smac_sim_compute_combat_strengths(w, att, t, dst, 0, &unused_atk, &dfs);
-        int64_t atk = artillery_strength(w, att, &w->protos[t->proto_id], dst, 1);
+        int64_t psi_atk, dfs;
+        smac_sim_compute_combat_strengths(w, att, t, dst, 0, &psi_atk, &dfs);
+        int64_t atk;
+        if (w->protos[att->proto_id].is_psi_weapon || w->protos[t->proto_id].is_psi_armor) {
+            atk = psi_atk;
+            if (src && src->altitude_level > dst->altitude_level &&
+                dst->altitude_level > SMAC_MAP_SEA_LEVEL_MAX)
+                atk = apply_bonus(atk, rule_percent(w, 31, 25) *
+                                      (src->altitude_level - dst->altitude_level));
+        } else {
+            atk = artillery_strength(w, att, &w->protos[t->proto_id], dst, 1, 0);
+        }
         int64_t floor_hp = cap >= 100 ? 0 : ((int64_t)t->max_hp * (100 - cap) + 99) / 100;
         if (cap < 100 && floor_hp < 1) floor_hp = 1;
         int64_t rolls = (t->max_hp * num) / den;
@@ -735,27 +816,27 @@ static void bombard_stack(smac_world *w, const smac_sim_unit *att, int32_t x, in
     result->attacker_won = 1;
 }
 
-int smac_world_bombard(smac_world *w, uint32_t unit_id, int32_t dst_x, int32_t dst_y,
-                       smac_combat_result *combat_out)
+int smac_sim_bombard_idx(smac_world *w, size_t idx, int32_t dst_x, int32_t dst_y,
+                         smac_combat_result *combat_out)
 {
-    if (!smac_world_can_bombard(w, unit_id, dst_x, dst_y)) return -1;
-    size_t idx = 0;
-    smac_sim_find_unit_index(w, unit_id, &idx);
+    if (!smac_sim_can_bombard_idx(w, idx, dst_x, dst_y)) return -1;
     smac_sim_unit *att = &w->units[idx];
+    uint16_t att_proto = att->proto_id;
+    uint8_t att_fac = att->faction_id;
     dst_x = smac_world_wrap_x(w, dst_x);
     const smac_sim_tile *dst = smac_world_tile_at_const(w, dst_x, dst_y);
     const smac_sim_tile *src = smac_world_tile_at_const(w, att->x, att->y);
-    const smac_sim_proto *ap = &w->protos[att->proto_id];
+    const smac_sim_proto *ap = &w->protos[att_proto];
     smac_combat_result result = {.happened = 1, .attacker_id = att->id};
 
     smac_sim_unit *def = NULL;
     int64_t dfs = 0;
     for (size_t i = 0; i < w->unit_count; ++i) {
         smac_sim_unit *e = &w->units[i];
-        if (!artillery_target(w, e, att->faction_id, dst, dst_x, dst_y) ||
+        if (!artillery_target(w, e, att_fac, dst, dst_x, dst_y) ||
             !artillery_capable(w, e))
             continue;
-        int64_t strength = artillery_strength(w, e, ap, src, 0);
+        int64_t strength = artillery_strength(w, e, ap, src, 0, 1);
         strength = clamp_combat_value(strength, 1, 1000000000LL);
         if (strength > dfs) {
             def = e;
@@ -766,7 +847,7 @@ int smac_world_bombard(smac_world *w, uint32_t unit_id, int32_t dst_x, int32_t d
     uint8_t hit_factions[SMAC_SIM_MAX_FACTIONS] = {0};
     if (def) {
         hit_factions[def->faction_id] = 1;
-        int64_t atk = artillery_strength(w, att, &w->protos[def->proto_id], dst, 1);
+        int64_t atk = artillery_strength(w, att, &w->protos[def->proto_id], dst, 1, 1);
         result.artillery_duel = 1;
         result.defender_id = def->id;
         result.attacker_strength = (uint32_t)atk;
@@ -785,8 +866,23 @@ int smac_world_bombard(smac_world *w, uint32_t unit_id, int32_t dst_x, int32_t d
     } else {
         bombard_stack(w, att, dst_x, dst_y, dst, &result, hit_factions);
     }
-    for (uint8_t hit_fac = 1; hit_fac < SMAC_SIM_MAX_FACTIONS; ++hit_fac)
-        if (hit_factions[hit_fac]) smac_sim_on_hostile_act(w, att->faction_id, hit_fac);
+    if (smac_sim_proto_is_psi_artillery(w, att_proto) && (!def || result.attacker_won)) {
+        smac_sim_tile *dst_mut = smac_world_tile_at(w, dst_x, dst_y);
+        if (dst_mut && !(dst_mut->items & SMAC_ITEM_BASE) &&
+            (dst_mut->items & SPORE_DESTRUCTIBLE_ITEMS) &&
+            !spore_tile_protected(w, att_fac, dst_mut, dst_x, dst_y)) {
+            dst_mut->items &= ~SPORE_DESTRUCTIBLE_ITEMS;
+            if (att_fac > 0 && dst_mut->owner > 0 && dst_mut->owner != (int8_t)att_fac)
+                hit_factions[dst_mut->owner] = 1;
+            smac_sim_cancel_illegal_terraforms(w, dst_x, dst_y);
+            smac_sim_recalc_bases_near_tile(w, dst_x, dst_y);
+            result.attacker_won = 1;
+        }
+    }
+    if (att_fac > 0) {
+        for (uint8_t hit_fac = 1; hit_fac < SMAC_SIM_MAX_FACTIONS; ++hit_fac)
+            if (hit_factions[hit_fac]) smac_sim_on_hostile_act(w, att_fac, hit_fac);
+    }
 
     if (att->alive) {
         att->moves_thirds = 0;
@@ -799,6 +895,14 @@ int smac_world_bombard(smac_world *w, uint32_t unit_id, int32_t dst_x, int32_t d
     result.attacker_hp_left = att->hp;
     if (combat_out) *combat_out = result;
     return 0;
+}
+
+int smac_world_bombard(smac_world *w, uint32_t unit_id, int32_t dst_x, int32_t dst_y,
+                       smac_combat_result *combat_out)
+{
+    size_t idx;
+    if (!ranged_attacker(w, unit_id, &idx)) return -1;
+    return smac_sim_bombard_idx(w, idx, dst_x, dst_y, combat_out);
 }
 
 int smac_world_can_launch_planet_buster(const smac_world *w, uint32_t unit_id,

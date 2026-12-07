@@ -243,7 +243,8 @@ int smac_world_attack_unit(smac_world *w, uint32_t unit_id, smac_dir dir,
     uint8_t fac = u->faction_id;
     int32_t ox = u->x, oy = u->y, nx, ny;
     if (fac != w->active_faction || u->moves_thirds <= 0 ||
-        u->proto_id >= w->proto_count || smac_world_step(w, ox, oy, dir, &nx, &ny))
+        u->proto_id >= w->proto_count || smac_sim_proto_is_fungal_tower(w, u->proto_id) ||
+        smac_world_step(w, ox, oy, dir, &nx, &ny))
         return -1;
     if (nx == ox && ny == oy) return -1;
     if (nx > INT16_MAX || ny > INT16_MAX) return -1;
@@ -409,7 +410,7 @@ int smac_world_attack_unit(smac_world *w, uint32_t unit_id, smac_dir dir,
     smac_sim_reveal_around(w, nx, ny, smac_sim_unit_sight_radius(w, u), fac);
     wake_sentries_around(w, nx, ny, fac);
     if (!boarding && (dst->items & SMAC_ITEM_MONOLITH)) {
-        u->hp = u->max_hp;
+        if (!smac_sim_proto_is_ogre(w, u->proto_id)) u->hp = u->max_hp;
         if (!(u->state_flags & SMAC_UNIT_FLAG_MONOLITH) && u->morale < 6) {
             ++u->morale;
             if (u->morale == 6 && ap->speed > 0) {
@@ -1101,6 +1102,22 @@ static int16_t nearest_friendly_base(const smac_world *w, uint8_t fac, int32_t x
 
 static int spawn_pod_unit(smac_world *w, uint8_t fac, int32_t x, int32_t y, uint8_t triad)
 {
+    if (w->ruleset_is_expansion && w->proto_count) {
+        uint16_t choices[SMAC_SIM_MAX_PROTOS];
+        size_t count = 0;
+        for (size_t i = 0; i < w->proto_count && count < SMAC_SIM_MAX_PROTOS; ++i) {
+            const smac_sim_proto *p = &w->protos[i];
+            if (p->active && p->preq_tech == SMAC_PREQ_DISABLE &&
+                smac_sim_proto_icon(w, (uint16_t)i) == -1 && p->plan != 9 &&
+                (p->offense > 0 || p->plan == 7) &&
+                (triad ? p->triad == 1 : (p->triad == 0 || p->triad == 2)))
+                choices[count++] = (uint16_t)i;
+        }
+        if (count) {
+            uint16_t proto = choices[smac_rng_below(&w->rng, (uint32_t)count)];
+            return smac_sim_add_unit(w, fac, proto, x, y, -1, NULL) == 0;
+        }
+    }
     for (size_t i = 0; i < w->proto_count; ++i) {
         const smac_sim_proto *p = &w->protos[i];
         if (!p->active || p->triad != triad || p->offense <= 0 ||
@@ -1113,20 +1130,80 @@ static int spawn_pod_unit(smac_world *w, uint8_t fac, int32_t x, int32_t y, uint
 
 static int spawn_pod_worms(smac_world *w, int32_t x, int32_t y)
 {
+    if (!w->proto_count) return 0;
+    uint16_t choices[SMAC_SIM_MAX_PROTOS];
     for (smac_dir dir = SMAC_DIR_N; dir < SMAC_DIR_COUNT; ++dir) {
         int32_t wx, wy;
         if (smac_world_step(w, x, y, dir, &wx, &wy) || (wx == x && wy == y)) continue;
         const smac_sim_tile *tile = smac_world_tile_at_const(w, wx, wy);
         if (!tile || (tile->items & SMAC_ITEM_BASE) ||
-            smac_sim_strongest_enemy(w, wx, wy, 0, NULL, 0) != w->unit_count) continue;
+            smac_sim_tile_has_any_unit(w, wx, wy)) continue;
         uint8_t triad = tile->altitude_level <= SMAC_MAP_SEA_LEVEL_MAX;
-        for (size_t i = 0; i < w->proto_count; ++i) {
+        size_t count = 0;
+        for (size_t i = 0; i < w->proto_count && count < SMAC_SIM_MAX_PROTOS; ++i) {
             const smac_sim_proto *p = &w->protos[i];
-            if (!p->active || p->triad != triad || !p->is_psi_weapon) continue;
-            if (smac_sim_add_unit(w, 0, (uint16_t)i, wx, wy, -1, NULL)) return 0;
-            wake_sentries_around(w, wx, wy, 0);
-            return 1;
+            if (p->active && p->triad == triad && p->is_psi_weapon && p->speed > 0)
+                choices[count++] = (uint16_t)i;
         }
+        if (!count) continue;
+        size_t pick = w->ruleset_is_expansion && count > 1
+            ? smac_rng_below(&w->rng, (uint32_t)count) : 0;
+        if (smac_sim_add_unit(w, 0, choices[pick], wx, wy, -1, NULL)) return 0;
+        wake_sentries_around(w, wx, wy, 0);
+        return 1;
+    }
+    return 0;
+}
+
+static int spawn_pod_artifact(smac_world *w, uint8_t fac, int32_t x, int32_t y)
+{
+    for (size_t i = 0; i < w->proto_count; ++i) {
+        const smac_sim_proto *p = &w->protos[i];
+        if (p->active && p->plan == 12 && p->triad == 0)
+            return smac_sim_add_unit(w, fac, (uint16_t)i, x, y, -1, NULL) == 0;
+    }
+    return 0;
+}
+
+static int spawn_pod_ogre(smac_world *w, uint8_t fac, int32_t x, int32_t y)
+{
+    if (!w->proto_count) return 0;
+    uint16_t choices[SMAC_SIM_MAX_PROTOS];
+    size_t count = 0;
+    for (size_t i = 0; i < w->proto_count && count < SMAC_SIM_MAX_PROTOS; ++i) {
+        if (w->protos[i].active && smac_sim_proto_is_ogre(w, (uint16_t)i))
+            choices[count++] = (uint16_t)i;
+    }
+    if (!count) return 0;
+    size_t tier = w->turn >= 80 ? 2 : w->turn >= 40 ? 1 : 0;
+    if (tier >= count) tier = count - 1;
+    return smac_sim_add_unit(w, fac, choices[tier], x, y, -1, NULL) == 0;
+}
+
+static int spawn_pod_tower(smac_world *w, int32_t x, int32_t y)
+{
+    size_t proto = 0;
+    for (; proto < w->proto_count; ++proto) {
+        if (w->protos[proto].active && smac_sim_proto_is_fungal_tower(w, (uint16_t)proto))
+            break;
+    }
+    if (proto == w->proto_count) return 0;
+    for (smac_dir dir = SMAC_DIR_N; dir <= SMAC_DIR_NW; ++dir) {
+        int32_t tx, ty;
+        if (smac_world_step(w, x, y, dir, &tx, &ty) || (tx == x && ty == y)) continue;
+        smac_sim_tile *tile = smac_world_tile_at(w, tx, ty);
+        if (!tile || tile->altitude_level <= SMAC_MAP_SEA_LEVEL_MAX ||
+            (tile->items & (SMAC_ITEM_BASE | SMAC_ITEM_MONOLITH | SMAC_ITEM_BOREHOLE)) ||
+            smac_sim_tile_has_any_unit(w, tx, ty)) continue;
+        if (smac_sim_add_unit(w, 0, (uint16_t)proto, tx, ty, -1, NULL)) return 0;
+        tile->items &= ~(SMAC_ITEM_FARM | SMAC_ITEM_ENRICHER | SMAC_ITEM_MINE |
+                         SMAC_ITEM_SOLAR | SMAC_ITEM_FOREST | SMAC_ITEM_CONDENSER |
+                         SMAC_ITEM_MIRROR);
+        tile->items |= SMAC_ITEM_FUNGUS;
+        smac_sim_cancel_illegal_terraforms(w, tx, ty);
+        smac_sim_recalc_bases_near_tile(w, tx, ty);
+        wake_sentries_around(w, tx, ty, 0);
+        return 1;
     }
     return 0;
 }
@@ -1134,9 +1211,10 @@ static int spawn_pod_worms(smac_world *w, int32_t x, int32_t y)
 static void open_supply_pod(smac_world *w, uint8_t fac, int32_t x, int32_t y, uint8_t *out_pod)
 {
     smac_sim_tile *dst = smac_world_tile_at(w, x, y);
+    uint8_t sea = dst->altitude_level <= SMAC_MAP_SEA_LEVEL_MAX;
     dst->items &= ~SMAC_ITEM_SUPPLY_POD;
     uint8_t outcome = SMAC_POD_ENERGY;
-    switch (smac_rng_next(&w->rng) % 6u) {
+    switch (smac_rng_next(&w->rng) % (w->ruleset_is_expansion ? 9u : 6u)) {
     case 1: {
         int16_t home = nearest_friendly_base(w, fac, x, y);
         if (home >= 0) {
@@ -1159,18 +1237,28 @@ static void open_supply_pod(smac_world *w, uint8_t fac, int32_t x, int32_t y, ui
     }
     case 3:
         if (!(dst->items & (SMAC_ITEM_BONUS_RES | SMAC_ITEM_MONOLITH | SMAC_ITEM_BOREHOLE)) &&
-            (dst->altitude_level <= SMAC_MAP_SEA_LEVEL_MAX || !(dst->items & SMAC_ITEM_FUNGUS))) {
+            (sea || !(dst->items & SMAC_ITEM_FUNGUS))) {
             dst->items |= SMAC_ITEM_NUTRIENT_RES << (smac_rng_next(&w->rng) % 3u);
             smac_sim_recalc_bases_near_tile(w, x, y);
             outcome = SMAC_POD_RESOURCE;
         }
         break;
     case 4:
-        if (spawn_pod_unit(w, fac, x, y, dst->altitude_level <= SMAC_MAP_SEA_LEVEL_MAX))
+        if (spawn_pod_unit(w, fac, x, y, sea))
             outcome = SMAC_POD_UNIT;
         break;
     case 5:
         if (spawn_pod_worms(w, x, y)) outcome = SMAC_POD_WORMS;
+        break;
+    case 6:
+        if (!sea && spawn_pod_artifact(w, fac, x, y)) outcome = SMAC_POD_ARTIFACT;
+        break;
+    case 7:
+        if (!sea && spawn_pod_ogre(w, fac, x, y)) outcome = SMAC_POD_OGRE;
+        break;
+    case 8:
+        if (!sea && spawn_pod_tower(w, x, y)) outcome = SMAC_POD_TOWER;
+        else if (spawn_pod_worms(w, x, y)) outcome = SMAC_POD_WORMS;
         break;
     default:
         break;
@@ -1230,7 +1318,8 @@ static void heal_stationary_units(smac_world *w, uint8_t fac)
     int nano = smac_sim_faction_has_project(w, fac, "Nano Factory");
     for (size_t i = 0; i < w->unit_count; ++i) {
         smac_sim_unit *u = &w->units[i];
-        if (!u->alive || u->faction_id != fac || u->hp >= u->max_hp) continue;
+        if (!u->alive || u->faction_id != fac || u->hp >= u->max_hp ||
+            smac_sim_proto_is_ogre(w, u->proto_id)) continue;
         if (u->transport_id != 0) {
             size_t ti;
             if (smac_sim_find_unit_index(w, u->transport_id, &ti)) continue;

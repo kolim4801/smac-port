@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "sim/internal.h"
 #include "core/replay.h"
+#include "rules/rules.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -24,6 +25,37 @@ int smac_sim_valid_rules_ptrs(const smac_rules *r)
            (!r->resource_count || r->resources) &&
            (!r->proposal_count || r->proposals) &&
            (!r->tech_count || r->techs);
+}
+
+int smac_sim_proto_icon(const smac_world *w, uint16_t proto_id)
+{
+    if (!w || !w->rules || !w->rules->units || proto_id >= w->rules->unit_count)
+        return -1;
+    return w->rules->units[proto_id].icon;
+}
+
+int smac_sim_proto_is_ogre(const smac_world *w, uint16_t proto_id)
+{
+    return smac_sim_proto_icon(w, proto_id) == 6;
+}
+
+int smac_sim_proto_is_fungal_tower(const smac_world *w, uint16_t proto_id)
+{
+    return smac_sim_proto_icon(w, proto_id) == 1;
+}
+
+int smac_sim_proto_is_psi_artillery(const smac_world *w, uint16_t proto_id)
+{
+    return w && proto_id < w->proto_count && w->protos[proto_id].active &&
+           w->protos[proto_id].triad == 0 && w->protos[proto_id].is_psi_weapon &&
+           (w->protos[proto_id].ability_flags & SMAC_ABIL_HEAVY_ARTILLERY) != 0;
+}
+
+int smac_sim_proto_is_native_transport(const smac_world *w, uint16_t proto_id)
+{
+    return w && proto_id < w->proto_count && w->protos[proto_id].active &&
+           w->protos[proto_id].triad == 1 && w->protos[proto_id].is_psi_weapon &&
+           w->protos[proto_id].plan == 7;
 }
 
 static void mix_cstr(struct smac_replay *h, const char *s, size_t cap)
@@ -332,6 +364,17 @@ int smac_world_find_unit_at(const smac_world *w, int32_t x, int32_t y,
     return -1;
 }
 
+int smac_sim_tile_has_any_unit(const smac_world *w, int32_t x, int32_t y)
+{
+    if (!w) return 0;
+    x = smac_world_wrap_x(w, x);
+    for (size_t i = 0; i < w->unit_count; ++i) {
+        const smac_sim_unit *u = &w->units[i];
+        if (u->alive && u->x == x && u->y == y) return 1;
+    }
+    return 0;
+}
+
 int smac_world_find_base_at(const smac_world *w, int32_t x, int32_t y, uint32_t *out_base_id)
 {
     if (!w || !out_base_id) return -1;
@@ -514,11 +557,18 @@ int smac_sim_add_base(smac_world *w, uint8_t faction_id, int32_t x, int32_t y,
     const smac_sim_tile *center = t;
     const smac_sim_tile *claimed[SMAC_SIM_BASE_RADIUS_TILES];
     size_t claimed_count = 0;
+    int claimed_nexus = 0;
+    int prev_nexus_owner = 0;
     for (size_t slot = 0; slot < SMAC_SIM_BASE_RADIUS_TILES; ++slot) {
         t = smac_world_tile_at(w, x + radius_offsets[slot][0], y + radius_offsets[slot][1]);
         if (!t) continue;
         t->items |= SMAC_ITEM_BASE_RADIUS;
         if (slot == 0 || t->owner < 0) {
+            if (t->landmarks & SMAC_LM_NEXUS) {
+                claimed_nexus = 1;
+                if (slot == 0 && t->owner > 0 && t->owner != (int8_t)faction_id)
+                    prev_nexus_owner = t->owner;
+            }
             t->owner = (int8_t)faction_id;
             if (t->items & SMAC_ITEM_SENSOR)
                 smac_sim_reveal_around(w, x + radius_offsets[slot][0], y + radius_offsets[slot][1],
@@ -561,6 +611,8 @@ int smac_sim_add_base(smac_world *w, uint8_t faction_id, int32_t x, int32_t y,
     smac_sim_reveal_base_radius(w, x, y, faction_id);
     smac_sim_auto_assign_workers(w, i);
     smac_sim_recalc_base(w, i);
+    if (claimed_nexus) smac_sim_recalc_faction_bases(w, faction_id);
+    if (prev_nexus_owner > 0) smac_sim_recalc_faction_bases(w, (uint8_t)prev_nexus_owner);
     if (out_id) *out_id = base.id;
     return 0;
 }

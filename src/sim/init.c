@@ -56,6 +56,7 @@ static int alloc_protos(smac_world *w)
 int smac_sim_populate_protos_from_rules(smac_world *w, const smac_rules *r)
 {
     if (alloc_protos(w)) return -1;
+    uint8_t icon6_tier = 0;
     for (size_t i = 0; i < r->unit_count && i < w->proto_count; ++i) {
         const smac_unit_proto *u = &r->units[i];
         smac_sim_proto *p = &w->protos[i];
@@ -82,6 +83,14 @@ int smac_sim_populate_protos_from_rules(smac_world *w, const smac_rules *r)
         if (r->defense_count && (j == r->defense_count || j > UINT8_MAX)) return -1;
         p->armor_id = (uint8_t)j;
         resolve_stats(p, r);
+        if (u->icon == 6) {
+            p->reactor_id = r->reactor_count
+                ? (uint8_t)(icon6_tier < r->reactor_count ? icon6_tier : r->reactor_count - 1)
+                : 0;
+            ++icon6_tier;
+        } else if (u->icon == 1) {
+            p->speed = 0;
+        }
         p->ability_flags = u->ability_bits;
         int64_t cost = smac_sim_calc_proto_cost(r, p->chassis_id, p->weapon_id,
                                                p->armor_id, p->reactor_id, p->ability_flags);
@@ -100,6 +109,7 @@ int smac_sim_populate_protos_from_rules(smac_world *w, const smac_rules *r)
         snprintf(p->name, sizeof(p->name), "%.32s", u->name);
         p->carry_capacity = smac_sim_calc_proto_carry(r, p->chassis_id, p->weapon_id,
                                                      p->reactor_id, p->ability_flags);
+        if (!p->carry_capacity && u->carry > 0) p->carry_capacity = clamp_u8(u->carry);
         p->cost = (uint8_t)(cost > 255 ? 255 : cost);
         p->plan = clamp_u8(u->plan);
         p->preq_tech = u->preq_idx < INT16_MIN ? INT16_MIN : u->preq_idx > INT16_MAX ? INT16_MAX : (int16_t)u->preq_idx;
@@ -565,6 +575,7 @@ int smac_world_init_from_sav(smac_world *w, const smac_rules *r, const smac_sav 
         };
         snprintf(p->name, sizeof(p->name), "%.32s", s->name);
         resolve_stats(p, r);
+        if (p->active && i < r->unit_count && r->units[i].icon == 1) p->speed = 0;
         if (p->active) {
             uint8_t carry = smac_sim_calc_proto_carry(r, p->chassis_id, p->weapon_id,
                                                      p->reactor_id, p->ability_flags);

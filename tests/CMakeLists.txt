@@ -281,3 +281,9 @@ target_include_directories(test_expansion_factions PRIVATE ${CMAKE_SOURCE_DIR}/s
 target_link_libraries(test_expansion_factions PRIVATE smac_sim smac_rules smac_fmt smac_vfs smac_core)
 add_test(NAME expansion_factions COMMAND test_expansion_factions)
 set_tests_properties(expansion_factions PROPERTIES TIMEOUT 180)
+
+add_executable(test_expansion_world test_expansion_world.c)
+target_include_directories(test_expansion_world PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(test_expansion_world PRIVATE smac_sim smac_rules smac_fmt smac_vfs smac_core)
+add_test(NAME expansion_world COMMAND test_expansion_world)
+set_tests_properties(expansion_world PROPERTIES TIMEOUT 180)

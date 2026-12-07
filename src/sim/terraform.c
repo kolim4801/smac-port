@@ -499,13 +499,20 @@ void smac_sim_advance_terraforming(smac_world *w, uint8_t faction_id)
     }
 }
 
-static size_t find_native_mind_worm_proto(const smac_world *w)
+static size_t pick_native_eco_proto(smac_world *w, uint8_t triad)
 {
-    for (size_t i = 0; i < w->proto_count; ++i) {
+    if (!w->proto_count) return w->proto_count;
+    uint16_t choices[SMAC_SIM_MAX_PROTOS];
+    size_t count = 0;
+    for (size_t i = 0; i < w->proto_count && count < SMAC_SIM_MAX_PROTOS; ++i) {
         const smac_sim_proto *p = &w->protos[i];
-        if (p->active && p->triad == 0 && p->is_psi_weapon) return i;
+        if (p->active && p->triad == triad && p->is_psi_weapon && p->speed > 0)
+            choices[count++] = (uint16_t)i;
     }
-    return w->proto_count;
+    if (!count) return w->proto_count;
+    size_t pick = w->ruleset_is_expansion && count > 1
+        ? smac_rng_below(&w->rng, (uint32_t)count) : 0;
+    return choices[pick];
 }
 
 static void base_slot_coords(const smac_world *w, const smac_sim_base *b, uint8_t slot,
@@ -523,13 +530,15 @@ void smac_sim_check_base_ecology(smac_world *w, size_t base_idx)
     if (!b->alive || b->eco_damage <= 0) return;
     if (smac_rng_next(&w->rng) % 1000u >= (uint64_t)b->eco_damage * 5u) return;
 
+    const smac_sim_tile *bt = smac_world_tile_at_const(w, b->x, b->y);
+    int allow_sea = (bt && tile_is_sea(bt)) || w->ruleset_is_expansion;
     uint8_t slots[SMAC_SIM_BASE_RADIUS_TILES - 1];
     size_t count = 0;
     for (uint8_t slot = 1; slot < SMAC_SIM_BASE_RADIUS_TILES; ++slot) {
         int32_t x, y;
         base_slot_coords(w, b, slot, &x, &y);
         const smac_sim_tile *t = smac_world_tile_at_const(w, x, y);
-        if (t && !tile_is_sea(t) &&
+        if (t && (allow_sea || !tile_is_sea(t)) &&
             !(t->items & (SMAC_ITEM_BASE | SMAC_ITEM_MONOLITH | SMAC_ITEM_FUNGUS)))
             slots[count++] = slot;
     }
@@ -544,7 +553,8 @@ void smac_sim_check_base_ecology(smac_world *w, size_t base_idx)
     smac_sim_recalc_bases_near_tile(w, x, y);
 
     if (tile_has_enemy(w, x, y, 0)) return;
-    size_t worm_proto = find_native_mind_worm_proto(w);
+    uint8_t triad = tile_is_sea(t) ? 1 : 0;
+    size_t worm_proto = pick_native_eco_proto(w, triad);
     if (worm_proto < w->proto_count)
         smac_sim_add_unit(w, 0, (uint16_t)worm_proto, x, y, -1, NULL);
 }

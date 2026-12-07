@@ -12,6 +12,11 @@ int smac_sim_faction_has_freeproto(const smac_world *w, uint8_t faction_id);
 int smac_sim_proto_needs_prototyping(const smac_world *w, uint8_t faction_id, uint16_t proto_id);
 int32_t smac_sim_base_unit_raw_cost(const smac_world *w, const smac_sim_base *b, uint16_t proto_id);
 void smac_sim_mark_proto_tried(smac_world *w, uint8_t faction_id, uint16_t proto_id);
+int smac_sim_proto_icon(const smac_world *w, uint16_t proto_id);
+int smac_sim_proto_is_ogre(const smac_world *w, uint16_t proto_id);
+int smac_sim_proto_is_fungal_tower(const smac_world *w, uint16_t proto_id);
+int smac_sim_proto_is_psi_artillery(const smac_world *w, uint16_t proto_id);
+int smac_sim_proto_is_native_transport(const smac_world *w, uint16_t proto_id);
 int32_t smac_sim_unit_max_moves_thirds(const smac_world *w, const smac_sim_unit *u);
 int32_t smac_sim_air_max_range(const smac_world *w, const smac_sim_unit *u);
 uint8_t smac_sim_transport_capacity(const smac_world *w, const smac_sim_unit *transport);
@@ -32,6 +37,7 @@ void smac_sim_reveal_around(smac_world *w, int32_t x, int32_t y, int32_t radius,
 void smac_sim_reveal_owned_sensors(smac_world *w);
 void smac_sim_reveal_base_radius(smac_world *w, int32_t x, int32_t y, uint8_t faction_id);
 int32_t smac_sim_unit_sight_radius(const smac_world *w, const smac_sim_unit *u);
+int smac_sim_tile_has_any_unit(const smac_world *w, int32_t x, int32_t y);
 int smac_sim_tile_has_friendly_sensor(const smac_world *w, int32_t x, int32_t y, uint8_t faction_id);
 void smac_sim_refresh_unit_tile_flag(smac_world *w, int32_t x, int32_t y);
 int smac_sim_find_unit_index(const smac_world *w, uint32_t unit_id, size_t *out_idx);
@@ -112,6 +118,9 @@ size_t smac_sim_strongest_enemy(const smac_world *w, int32_t x, int32_t y, uint8
 void smac_sim_resolve_combat(smac_world *w, size_t att_idx, size_t def_idx,
                              int32_t dx, int32_t dy, int use_nerve_gas,
                              smac_combat_result *out);
+int smac_sim_can_bombard_idx(const smac_world *w, size_t idx, int32_t dst_x, int32_t dst_y);
+int smac_sim_bombard_idx(smac_world *w, size_t idx, int32_t dst_x, int32_t dst_y,
+                         smac_combat_result *combat_out);
 void smac_sim_apply_base_morale(smac_world *w, const smac_sim_base *b, smac_sim_unit *u);
 int smac_sim_is_probe(const smac_world *w, const smac_sim_proto *p);
 void smac_sim_recalc_commerce_group(smac_world *w, uint8_t faction_id);

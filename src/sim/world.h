@@ -68,6 +68,7 @@ enum {
 #define SMAC_LM_UNITY      UINT16_C(0x4000)
 #define SMAC_LM_FOSSIL     UINT16_C(0x8000)
 #define SMAC_LM_BASE_MASK  UINT16_C(0x0FFF)
+#define SMAC_LM_EXPANSION_MASK UINT16_C(0xFFFF)
 
 #define SMAC_BASE_FLAG_RIOT       0x01u
 #define SMAC_BASE_FLAG_GOLDEN_AGE 0x02u
@@ -133,7 +134,10 @@ typedef enum smac_pod_outcome {
     SMAC_POD_TECH,
     SMAC_POD_RESOURCE,
     SMAC_POD_UNIT,
-    SMAC_POD_WORMS
+    SMAC_POD_WORMS,
+    SMAC_POD_ARTIFACT,
+    SMAC_POD_OGRE,
+    SMAC_POD_TOWER
 } smac_pod_outcome;
 
 typedef struct smac_sim_tile {

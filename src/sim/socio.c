@@ -100,6 +100,17 @@ static int stat_has_mod(const smac_world *w, uint8_t faction_id, const char *kin
         (stat == SMAC_SOCIO_ECONOMY && smac_sim_faction_has_mod_value(w, faction_id, kind, "ENERGY"));
 }
 
+static int faction_controls_nexus(const smac_world *w, uint8_t faction_id)
+{
+    if (!w || !w->tiles || !faction_id) return 0;
+    for (size_t i = 0; i < w->tile_count; ++i) {
+        if ((w->tiles[i].landmarks & SMAC_LM_NEXUS) &&
+            w->tiles[i].owner == (int8_t)faction_id)
+            return 1;
+    }
+    return 0;
+}
+
 int32_t smac_world_preview_social(const smac_world *w, uint8_t faction_id,
                                   const uint8_t choices[SMAC_RULES_SOCIO_CATEGORIES],
                                   smac_socio_stat stat)
@@ -134,6 +145,11 @@ int32_t smac_world_preview_social(const smac_world *w, uint8_t faction_id,
         rating += pos_sum + neg_sum;
     }
     rating += project_bonus(w, faction_id, stat);
+    if (stat == SMAC_SOCIO_PLANET && faction_controls_nexus(w, faction_id))
+        ++rating;
+    else if (stat == SMAC_SOCIO_RESEARCH && smac_sim_faction_is_alien(w, faction_id) &&
+             faction_controls_nexus(w, faction_id))
+        ++rating;
     if (rating < INT32_MIN) rating = INT32_MIN;
     if (rating > INT32_MAX) rating = INT32_MAX;
     return (int32_t)rating;
