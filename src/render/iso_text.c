@@ -18,6 +18,8 @@ void smac_iso_assets_free(smac_iso_assets *a)
     for (unsigned i = 0; i < SMAC_ISO_MODEL_COUNT; ++i) smac_cvr_free(&a->models[i]);
     smac_voxel_cache_free(&a->voxel_cache);
     if (a->has_font) smac_ttf_close(&a->font);
+    if (a->has_bold_font) smac_ttf_close(&a->bold_font);
+    if (a->has_title_font) smac_ttf_close(&a->title_font);
     smac_iso_assets_free_extra(a);
     memset(a, 0, sizeof(*a));
 }
@@ -47,6 +49,64 @@ int smac_iso_assets_load_terrain_pcx(smac_iso_assets *a, const uint8_t *data, si
     size_t count;
     int result = -1;
     if (!a || !data || smac_pcx_decode(data, len, &img) != 0) return -1;
+    if (img.width >= 1024 && img.height >= 768) {
+        static const uint16_t coords[SMAC_ISO_BIOME_COUNT][2] = {
+            [SMAC_ISO_BIOME_SHELF] = {280, 79},
+            [SMAC_ISO_BIOME_DEEP_SEA] = {280, 136},
+            [SMAC_ISO_BIOME_ARID] = {1, 58},
+            [SMAC_ISO_BIOME_SOIL] = {1, 172},
+            [SMAC_ISO_BIOME_MOIST] = {1, 343},
+            [SMAC_ISO_BIOME_RAINY] = {1, 514},
+            [SMAC_ISO_BIOME_ROCKY] = {58, 628},
+            [SMAC_ISO_BIOME_FUNGUS] = {394, 687}
+        };
+        for (unsigned i = 0; i < SMAC_ISO_BIOME_COUNT; ++i) {
+            uint32_t r = 0, g = 0, b = 0, opaque = 0;
+            uint32_t *pixels = malloc(56u * 56u * sizeof(*pixels));
+            if (!pixels) goto done;
+            next[i] = (smac_iso_swatch){56, 56, 0, pixels};
+            if (i == SMAC_ISO_BIOME_FUNGUS) {
+                for (unsigned y = 0; y < 56; ++y)
+                    for (unsigned x = 0; x < 56; ++x) {
+                        unsigned idx = img.pixels[(size_t)(coords[i][1] + y) * img.width + coords[i][0] + x];
+                        if (idx >= 252) continue;
+                        r += img.palette[3 * idx];
+                        g += img.palette[3 * idx + 1];
+                        b += img.palette[3 * idx + 2];
+                        ++opaque;
+                    }
+                if (!opaque) {
+                    for (unsigned y = 0; y < 56; ++y)
+                        for (unsigned x = 0; x < 56; ++x) {
+                            unsigned idx = img.pixels[(size_t)(coords[i][1] + y) * img.width + coords[i][0] + x];
+                            r += img.palette[3 * idx];
+                            g += img.palette[3 * idx + 1];
+                            b += img.palette[3 * idx + 2];
+                        }
+                    opaque = 56u * 56u;
+                }
+            }
+            uint32_t average = opaque ? opaque_rgb(r / opaque, g / opaque, b / opaque) :
+                                       opaque_rgb(0, 0, 0);
+            r = g = b = 0;
+            for (unsigned y = 0; y < 56; ++y)
+                for (unsigned x = 0; x < 56; ++x) {
+                    unsigned idx = img.pixels[(size_t)(coords[i][1] + y) * img.width + coords[i][0] + x];
+                    if (i == SMAC_ISO_BIOME_ROCKY && idx >= 252)
+                        idx = img.pixels[(size_t)(58 + y) * img.width + 1 + x];
+                    const uint8_t *rgb = img.palette + 3 * idx;
+                    uint32_t color = i == SMAC_ISO_BIOME_FUNGUS && idx >= 252 ?
+                        average : opaque_rgb(rgb[0], rgb[1], rgb[2]);
+                    pixels[y * 56u + x] = color;
+                    r += color >> 24;
+                    g += (color >> 16) & 255u;
+                    b += (color >> 8) & 255u;
+                }
+            next[i].avg_rgba = opaque_rgb(r / (56u * 56u), g / (56u * 56u), b / (56u * 56u));
+        }
+        result = 0;
+        goto commit;
+    }
     if (smac_pcx_find_atlas_cells(&img, 254, 16, 16, cells, 256, &count) != 0)
         goto done;
     if (count == 0) cells[count++] = (smac_pcx_rect){0, 0, img.width, img.height};
@@ -96,6 +156,7 @@ int smac_iso_assets_load_terrain_pcx(smac_iso_assets *a, const uint8_t *data, si
             }
         result = 0;
     }
+commit:
     if (result == 0)
         for (unsigned i = 0; i < SMAC_ISO_BIOME_COUNT; ++i) {
             free(a->biomes[i].rgba);
@@ -123,18 +184,57 @@ int smac_iso_assets_load_model_cvr(smac_iso_assets *a, unsigned slot,
     return 0;
 }
 
-int smac_iso_assets_load_font_ttf(smac_iso_assets *a, const uint8_t *data,
-                                  size_t len, uint16_t pixel_size)
+static int load_font_slot(const uint8_t *data, size_t len, uint16_t pixel_size,
+                           smac_ttf *dst_font, uint8_t *dst_has)
 {
     smac_ttf tmp = {0};
-    if (!a || !data) return -1;
+    if (!data) return -1;
     int status = smac_ttf_open(data, len, pixel_size, &tmp);
     if (status != SMAC_TTF_OK)
         return status == SMAC_TTF_ERR_UNAVAILABLE ? status : -1;
-    if (a->has_font) smac_ttf_close(&a->font);
-    a->font = tmp;
-    a->has_font = 1;
+    if (*dst_has) smac_ttf_close(dst_font);
+    *dst_font = tmp;
+    *dst_has = 1;
     return 0;
+}
+
+int smac_iso_assets_load_font_ttf(smac_iso_assets *a, const uint8_t *data,
+                                  size_t len, uint16_t pixel_size)
+{
+    return a ? load_font_slot(data, len, pixel_size, &a->font, &a->has_font) : -1;
+}
+
+int smac_iso_assets_load_bold_font_ttf(smac_iso_assets *a, const uint8_t *data,
+                                       size_t len, uint16_t pixel_size)
+{
+    return a ? load_font_slot(data, len, pixel_size, &a->bold_font, &a->has_bold_font) : -1;
+}
+
+int smac_iso_assets_load_title_font_ttf(smac_iso_assets *a, const uint8_t *data,
+                                        size_t len, uint16_t pixel_size)
+{
+    return a ? load_font_slot(data, len, pixel_size, &a->title_font, &a->has_title_font) : -1;
+}
+
+static smac_ttf *resolve_font(smac_iso_assets *assets, int font_role)
+{
+    if (!assets) return NULL;
+    if (font_role == SMAC_ISO_FONT_TITLE && assets->has_title_font) return &assets->title_font;
+    if ((font_role == SMAC_ISO_FONT_TITLE || font_role == SMAC_ISO_FONT_BOLD) &&
+        assets->has_bold_font) return &assets->bold_font;
+    return assets->has_font ? &assets->font : NULL;
+}
+
+int32_t smac_iso_font_line_height(const smac_iso_assets *assets, int font_role)
+{
+    const smac_ttf *f = NULL;
+    if (assets) {
+        if (font_role == SMAC_ISO_FONT_TITLE && assets->has_title_font) f = &assets->title_font;
+        else if ((font_role == SMAC_ISO_FONT_TITLE || font_role == SMAC_ISO_FONT_BOLD) &&
+                 assets->has_bold_font) f = &assets->bold_font;
+        else if (assets->has_font) f = &assets->font;
+    }
+    return f && f->line_height > 0 ? f->line_height : f ? f->pixel_size : 7;
 }
 
 uint32_t smac_iso_faction_color(uint8_t f)
@@ -239,20 +339,21 @@ static uint32_t next_codepoint(const char **p)
     return cp;
 }
 
-void smac_iso_draw_text(smac_iso_assets *assets, uint32_t *fb, unsigned vw,
+void smac_iso_draw_text_ex(smac_iso_assets *assets, int font_role, uint32_t *fb, unsigned vw,
                         unsigned vh, int32_t x, int32_t y, const char *text,
                         uint32_t rgba)
 {
     if (!fb || !text || !(rgba & 255u)) return;
+    smac_ttf *f = resolve_font(assets, font_role);
     int64_t pen = x;
     while (*text && pen < (int64_t)vw - INT16_MIN) {
         uint32_t cp = next_codepoint(&text);
-        if (assets && assets->has_font) {
+        if (f) {
             smac_ttf_glyph g;
-            if (smac_ttf_rasterize_glyph(&assets->font, cp, SMAC_TTF_RENDER_GRAY, &g) != 0)
+            if (smac_ttf_rasterize_glyph(f, cp, SMAC_TTF_RENDER_GRAY, &g) != 0)
                 continue;
             int64_t left = pen + g.bearing_x;
-            int64_t top = (int64_t)y + assets->font.ascender - g.bearing_y;
+            int64_t top = (int64_t)y + f->ascender - g.bearing_y;
             for (unsigned row = 0; g.alpha != NULL && row < g.height; ++row)
                 for (unsigned col = 0; col < g.width; ++col) {
                     int64_t px = left + col, py = top + row;
@@ -274,15 +375,16 @@ void smac_iso_draw_text(smac_iso_assets *assets, uint32_t *fb, unsigned vw,
     }
 }
 
-int32_t smac_iso_measure_text(smac_iso_assets *assets, const char *text)
+int32_t smac_iso_measure_text_ex(smac_iso_assets *assets, int font_role, const char *text)
 {
     if (!text) return 0;
-    if (assets && assets->has_font) {
+    smac_ttf *f = resolve_font(assets, font_role);
+    if (f) {
         int64_t width = 0;
         while (*text) {
             uint32_t cp = next_codepoint(&text);
             int16_t adv;
-            if (smac_ttf_measure_glyph(&assets->font, cp, &adv, NULL) != 0)
+            if (smac_ttf_measure_glyph(f, cp, &adv, NULL) != 0)
                 continue;
             width += adv;
             if (width < INT32_MIN || width > INT32_MAX) return -1;
@@ -296,4 +398,16 @@ int32_t smac_iso_measure_text(smac_iso_assets *assets, const char *text)
         width += 6;
     }
     return width;
+}
+
+void smac_iso_draw_text(smac_iso_assets *assets, uint32_t *fb, unsigned vw,
+                        unsigned vh, int32_t x, int32_t y, const char *text,
+                        uint32_t rgba)
+{
+    smac_iso_draw_text_ex(assets, SMAC_ISO_FONT_UI, fb, vw, vh, x, y, text, rgba);
+}
+
+int32_t smac_iso_measure_text(smac_iso_assets *assets, const char *text)
+{
+    return smac_iso_measure_text_ex(assets, SMAC_ISO_FONT_UI, text);
 }

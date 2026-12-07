@@ -97,6 +97,7 @@ typedef enum smac_ui_text_purpose {
 typedef struct smac_ui_state {
     smac_ui_screen screen;
     smac_iso_camera cam;
+    uint32_t anim_tick;
     int32_t cursor_x;
     int32_t cursor_y;
     uint32_t selected_unit_id;

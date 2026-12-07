@@ -323,3 +323,11 @@ target_include_directories(test_sav_interchange PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(test_sav_interchange PRIVATE smac_sim smac_rules smac_fmt smac_vfs smac_core m)
 add_test(NAME sav_interchange COMMAND test_sav_interchange)
 set_tests_properties(sav_interchange PROPERTIES TIMEOUT 180)
+
+add_executable(test_visual_parity test_visual_parity.c)
+target_include_directories(test_visual_parity PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(test_visual_parity PRIVATE smac_ui smac_sim smac_render smac_rules smac_fmt smac_vfs smac_input smac_core PkgConfig::SDL2 m)
+add_test(NAME visual_parity COMMAND test_visual_parity)
+set_tests_properties(visual_parity PROPERTIES
+  TIMEOUT 180
+  ENVIRONMENT "SDL_VIDEODRIVER=offscreen;SDL_AUDIODRIVER=dummy;ASAN_OPTIONS=detect_leaks=0")

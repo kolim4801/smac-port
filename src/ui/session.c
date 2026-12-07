@@ -15,6 +15,10 @@ static const uint64_t TER1_PCX_HASH = 0xf2d1957bb36954feULL;
 static const uint64_t CONSOLE2_PCX_HASH = 0x783d069409b6a8e5ULL;
 static const uint64_t CONSOLE_PCX_HASH = 0x61d87bee369df9d7ULL;
 static const uint64_t UI_FONT_HASH = 0x6c0b013a45b13ad2ULL;
+static const uint64_t CONSOLE2_X_PCX_HASH = 0xcef5f40d2628f581ULL;
+static const uint64_t CONSOLE_X_PCX_HASH = 0x16ee42258f704c17ULL;
+static const uint64_t BOLD_FONT_HASH = 0x00bbbb035e884870ULL;
+static const uint64_t TITLE_FONT_HASH = 0x3cb096124faefc54ULL;
 static const uint64_t SCENARIO_TXT_HASH = 0x5a57351ae2adf789ULL;
 static const uint64_t TUTOR_TXT_HASH = 0x3cd9940f432a2d79ULL;
 static const uint64_t model_hashes[SMAC_ISO_MODEL_COUNT] = {
@@ -233,8 +237,11 @@ static void load_assets(smac_session *s)
         free(buf);
     }
 
-    const uint64_t console_hashes[] = {CONSOLE2_PCX_HASH, CONSOLE_PCX_HASH};
-    for (size_t i = 0; i < sizeof(console_hashes) / sizeof(console_hashes[0]); ++i) {
+    const uint64_t console_hashes[] = {
+        CONSOLE2_X_PCX_HASH, CONSOLE_X_PCX_HASH, CONSOLE2_PCX_HASH, CONSOLE_PCX_HASH
+    };
+    for (size_t i = s->world.ruleset_is_expansion ? 0u : 2u;
+         i < sizeof(console_hashes) / sizeof(console_hashes[0]); ++i) {
         path = find_by_hash(s->vfs, console_hashes[i]);
         if (path && smac_vfs_read_file(s->vfs, path, 4u * small_limit, &buf, &len) == 0) {
             int rc = smac_iso_assets_load_console_pcx(&s->assets, buf, len);
@@ -265,6 +272,16 @@ static void load_assets(smac_session *s)
     path = find_by_hash(s->vfs, UI_FONT_HASH);
     if (path && smac_vfs_read_file(s->vfs, path, small_limit, &buf, &len) == 0) {
         smac_iso_assets_load_font_ttf(&s->assets, buf, len, 13);
+        free(buf);
+    }
+    path = find_by_hash(s->vfs, BOLD_FONT_HASH);
+    if (path && smac_vfs_read_file(s->vfs, path, small_limit, &buf, &len) == 0) {
+        smac_iso_assets_load_bold_font_ttf(&s->assets, buf, len, 13);
+        free(buf);
+    }
+    path = find_by_hash(s->vfs, TITLE_FONT_HASH);
+    if (path && smac_vfs_read_file(s->vfs, path, small_limit, &buf, &len) == 0) {
+        smac_iso_assets_load_title_font_ttf(&s->assets, buf, len, 16);
         free(buf);
     }
 }

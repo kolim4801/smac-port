@@ -10,10 +10,14 @@ typedef struct {
     int32_t *zrow, row;
     int pass;
     unsigned vw, vh;
+    unsigned map_vh;
+    uint32_t anim_tick;
     int32_t tw, th, elev;
     int64_t sx, sy, cy;
 } canvas;
 static int camera_params(const smac_iso_camera *cam, canvas *c) {
+    c->map_vh = (cam->view_h && cam->view_h < c->vh) ? cam->view_h : c->vh;
+    c->anim_tick = cam->anim_tick;
     c->tw = cam->tile_w ? cam->tile_w : SMAC_ISO_DEFAULT_TILE_W;
     c->th = cam->tile_h ? cam->tile_h : SMAC_ISO_DEFAULT_TILE_H;
     c->elev = cam->elev_px <= 32 ? cam->elev_px : SMAC_ISO_DEFAULT_ELEV_PX;
@@ -25,7 +29,7 @@ static void viewport_bounds(const smac_world *w, const smac_iso_camera *cam, con
                             int horiz_pad, int top_pad, int bot_pad, int32_t *ty_min,
                             int32_t *ty_max, int64_t *gx_min, int64_t *gx_max) {
     int max_elev = 4 * c->elev, hh = c->th / 2;
-    int64_t origin_y = (int64_t)(c->vh / 2) - cam->pan_px_y;
+    int64_t origin_y = (int64_t)(c->map_vh / 2) - cam->pan_px_y;
     int64_t low = -origin_y - hh - bot_pad;
     int64_t high = (int64_t)c->vh - 1 - origin_y + hh + max_elev + top_pad;
     *ty_min = (int32_t)max(0, min(cam->center_y + low / hh + (low % hh > 0), w->axis_y));
@@ -65,7 +69,7 @@ static void tile_corner_elevations(const smac_world *w, uint8_t viewer_faction,
 int smac_iso_tile_to_screen(const smac_world *w, const smac_iso_camera *cam,
                             uint8_t viewer_faction, int32_t tx, int32_t ty,
                             unsigned vw, unsigned vh, int32_t *out_sx, int32_t *out_sy) {
-    canvas c;
+    canvas c = {.vw = vw, .vh = vh};
     if (!w || !w->tiles || !cam || !out_sx || !out_sy || !vw || !vh ||
         w->axis_x < 2 || w->axis_x % 2 || camera_params(cam, &c) ||
         !smac_world_tile_at_const(w, tx, ty)) return -1;
@@ -76,7 +80,8 @@ int smac_iso_tile_to_screen(const smac_world *w, const smac_iso_camera *cam,
     if (dx_px >= wrap_px - wrap_px / 2) dx_px -= wrap_px;
     int h[4]; tile_corner_elevations(w, viewer_faction, tx, ty, c.elev, h);
     int64_t sx = (int64_t)(vw / 2) + dx_px;
-    int64_t sy = (int64_t)(vh / 2) + ((int64_t)ty - (int64_t)cam->center_y) * (c.th / 2)
+    unsigned map_vh = (cam->view_h && cam->view_h < vh) ? cam->view_h : vh;
+    int64_t sy = (int64_t)(map_vh / 2) + ((int64_t)ty - (int64_t)cam->center_y) * (c.th / 2)
         - (int64_t)cam->pan_px_y - (h[1] + h[3]) / 2;
     if (sx < INT32_MIN || sx > INT32_MAX || sy < INT32_MIN || sy > INT32_MAX) return -1;
     *out_sx = (int32_t)sx; *out_sy = (int32_t)sy;
@@ -87,7 +92,7 @@ static int tile_mesh(const smac_world *w, const smac_iso_camera *cam, canvas *c,
                      point p[4], int horiz_pad) {
     int hw = c->tw / 2, hh = c->th / 2;
     c->sx = (int64_t)(c->vw / 2) + (gx - (int64_t)cam->center_x) * hw - cam->pan_px_x;
-    c->sy = (int64_t)(c->vh / 2) + ((int64_t)y - cam->center_y) * hh - cam->pan_px_y;
+    c->sy = (int64_t)(c->map_vh / 2) + ((int64_t)y - cam->center_y) * hh - cam->pan_px_y;
     if (c->sx + hw + horiz_pad < 0 || c->sx - hw - horiz_pad >= c->vw) return -1;
     int h[4]; tile_corner_elevations(w, viewer_faction, x, y, c->elev, h);
     c->cy = c->sy - (h[1] + h[3]) / 2;
@@ -114,6 +119,8 @@ int smac_iso_pick_tile(const smac_world *w, const smac_iso_camera *cam,
         px < 0 || (uint32_t)px >= vw || py < 0 || (uint32_t)py >= vh ||
         w->axis_x < 2 || w->axis_x % 2 || w->axis_x > INT32_MAX || !w->axis_y || w->axis_y > INT32_MAX ||
         camera_params(cam, &c)) return -1;
+    unsigned map_vh = (cam->view_h && cam->view_h < vh) ? cam->view_h : vh;
+    c.map_vh = map_vh;
     int32_t ty_min, ty_max; int64_t gx_min, gx_max;
     viewport_bounds(w, cam, &c, 0, 0, 0, &ty_min, &ty_max, &gx_min, &gx_max);
     for (int32_t ty = ty_max; ty >= ty_min; --ty)
@@ -228,9 +235,9 @@ static const struct {
     {SMAC_ITEM_SOLAR, SMAC_TER_SOLAR_LAND, SMAC_TER_SOLAR_SEA, {{0xFFD269FFu, 4, -1, 2, 1}}},
     {SMAC_ITEM_MIRROR, SMAC_TER_MIRROR, SMAC_TER_MIRROR, {{0xFFD269FFu, 4, -1, 2, 1}}},
     {SMAC_ITEM_BOREHOLE, SMAC_TER_BOREHOLE, SMAC_TER_BOREHOLE, {{0xEF8039FFu, 1, 1, 3, 2}, {0x43251FFFu, 1, 1, 1, 1}}},
-    {SMAC_ITEM_BUNKER, SMAC_TER_COUNT, SMAC_TER_COUNT, {{0x555F67FFu, -6, 3, 2, 1}, {0xC0C8CBFFu, -6, 2, 1, 1}}},
-    {SMAC_ITEM_AIRBASE, SMAC_TER_COUNT, SMAC_TER_COUNT, {{0x555A65FFu, 6, 3, 3, 1}, {0xFFE5A1FFu, 6, 3, 1, 1}}},
-    {SMAC_ITEM_SENSOR, SMAC_TER_COUNT, SMAC_TER_COUNT, {{0x34645EFFu, 0, -4, 1, 2}, {0x80FFC7FFu, 0, -6, 2, 1}}},
+    {SMAC_ITEM_BUNKER, SMAC_TER_BUNKER, SMAC_TER_BUNKER, {{0x555F67FFu, -6, 3, 2, 1}, {0xC0C8CBFFu, -6, 2, 1, 1}}},
+    {SMAC_ITEM_AIRBASE, SMAC_TER_AIRBASE, SMAC_TER_AIRBASE, {{0x555A65FFu, 6, 3, 3, 1}, {0xFFE5A1FFu, 6, 3, 1, 1}}},
+    {SMAC_ITEM_SENSOR, SMAC_TER_SENSOR, SMAC_TER_SENSOR, {{0x34645EFFu, 0, -4, 1, 2}, {0x80FFC7FFu, 0, -6, 2, 1}}},
     {SMAC_ITEM_FOREST, SMAC_TER_COUNT, SMAC_TER_COUNT, {{0x24492FFFu, -4, 1, 2, 2}, {0x305F38FFu, -2, 0, 2, 2}}},
     {SMAC_ITEM_MONOLITH, SMAC_TER_MONOLITH, SMAC_TER_MONOLITH, {{0x94F4FFFFu, 0, -2, 2, 3}}},
     {SMAC_ITEM_SUPPLY_POD, SMAC_TER_POD_LAND, SMAC_TER_POD_SEA, {{0xDAE0E7FFu, -3, 1, 1, 1}}},
@@ -313,11 +320,13 @@ static unsigned model_slot(const smac_world *w, const smac_sim_unit *u) {
     return p && p->speed >= 2 ? SMAC_ISO_MODEL_ROVER : SMAC_ISO_MODEL_INFANTRY;
 }
 static void draw_centered_label(const canvas *c, smac_iso_assets *a, int64_t y,
-                                const char *label, uint32_t color) {
-    int64_t x = c->sx - smac_iso_measure_text(a, label) / 2;
+                                const char *label, uint32_t color, int font_role) {
+    int32_t width = smac_iso_measure_text_ex(a, font_role, label);
+    if (width < 0) return;
+    int64_t x = c->sx - width / 2;
     if (x < INT32_MIN || x >= INT32_MAX || y < INT32_MIN || y >= INT32_MAX) return;
-    smac_iso_draw_text(a, c->fb, c->vw, c->vh, (int32_t)x + 1, (int32_t)y + 1, label, 0x04080EFFu);
-    smac_iso_draw_text(a, c->fb, c->vw, c->vh, (int32_t)x, (int32_t)y, label, color);
+    smac_iso_draw_text_ex(a, font_role, c->fb, c->vw, c->vh, (int32_t)x + 1, (int32_t)y + 1, label, 0x04080EFFu);
+    smac_iso_draw_text_ex(a, font_role, c->fb, c->vw, c->vh, (int32_t)x, (int32_t)y, label, color);
 }
 static void draw_base_and_units(const canvas *c, const smac_world *w, smac_iso_assets *a,
                                 const smac_sim_base *b, const smac_sim_unit *u,
@@ -359,33 +368,64 @@ static void draw_base_and_units(const canvas *c, const smac_world *w, smac_iso_a
         uint32_t text_rgba = smac_iso_faction_color_ex(a, b->faction_id, SMAC_ISO_COLOR_TEXT) << 8 | 255u;
         uint32_t badge_rgba = smac_iso_faction_color_ex(a, b->faction_id, SMAC_ISO_COLOR_PRIMARY) << 8 | 255u;
         uint32_t border_rgba = smac_iso_faction_color_ex(a, b->faction_id, SMAC_ISO_COLOR_BORDER) << 8 | 255u;
-        int line_h = a && a->has_font && a->font.line_height > 0 ? a->font.line_height : 7;
-        int pop_w = smac_iso_measure_text(a, pop) + 6, badge_h = line_h + 4;
+        int32_t line_h = smac_iso_font_line_height(a, SMAC_ISO_FONT_BOLD);
+        int32_t pop_text_w = smac_iso_measure_text_ex(a, SMAC_ISO_FONT_BOLD, pop);
+        int64_t pop_w = (int64_t)pop_text_w + 6, badge_h = (int64_t)line_h + 4;
+        int64_t size = max(pop_w, badge_h);
         int64_t bx = c->sx - (int64_t)c->tw * 26 / 80, by = c->sy - (int64_t)c->th * 26 / 40;
-        if (bx > INT32_MIN && bx <= INT32_MAX - pop_w &&
-            by > INT32_MIN && by <= INT32_MAX - badge_h) {
+        if (pop_text_w >= 0 && size <= INT32_MAX - 4 &&
+            bx >= INT32_MIN + 2 && bx <= INT32_MAX - size - 2 &&
+            by >= INT32_MIN + 2 && by <= INT32_MAX - size - 2) {
+            smac_iso_draw_rect(c->fb, c->vw, c->vh, (int32_t)bx - 2, (int32_t)by - 2,
+                               (int32_t)size + 4, (int32_t)size + 4, 0x080C10FFu);
             smac_iso_draw_rect(c->fb, c->vw, c->vh, (int32_t)bx - 1, (int32_t)by - 1,
-                               pop_w + 2, badge_h + 2, border_rgba);
-            smac_iso_draw_rect(c->fb, c->vw, c->vh, (int32_t)bx, (int32_t)by, pop_w, badge_h, badge_rgba);
-            smac_iso_draw_text(a, c->fb, c->vw, c->vh, (int32_t)bx + 3, (int32_t)by + 2, pop, 0xF5FAFFFFu);
+                               (int32_t)size + 2, (int32_t)size + 2, border_rgba);
+            smac_iso_draw_rect(c->fb, c->vw, c->vh, (int32_t)bx, (int32_t)by,
+                               (int32_t)size, (int32_t)size, badge_rgba);
+            smac_iso_draw_text_ex(a, SMAC_ISO_FONT_BOLD, c->fb, c->vw, c->vh,
+                                  (int32_t)(bx + (size - pop_text_w) / 2),
+                                  (int32_t)(by + (size - line_h) / 2), pop, 0xF5FAFFFFu);
         }
         int64_t name_y = c->sy + (int64_t)c->th * 16 / 40;
-        draw_centered_label(c, a, name_y, name, text_rgba);
-        if (prod[0]) draw_centered_label(c, a, name_y + line_h + 1, prod, text_rgba);
+        draw_centered_label(c, a, name_y, name, text_rgba, SMAC_ISO_FONT_BOLD);
+        if (prod[0]) draw_centered_label(c, a, name_y + line_h + 1, prod, text_rgba, SMAC_ISO_FONT_UI);
     }
     if (!u) return;
     unsigned slot = model_slot(w, u);
     uint32_t color = smac_iso_faction_color_ex(a, u->faction_id, SMAC_ISO_COLOR_VEHICLE);
     uint16_t uw = (uint16_t)max(32, min(96, (int64_t)c->tw * 3 / 4));
     uint16_t uh = (uint16_t)(uw * 3u / 4u);
+    uint32_t frame_idx = (a && a->has_model[slot] && a->models[slot].frame_count > 1u && c->anim_tick > 0u) ?
+        ((c->anim_tick / 6u + u->id) % a->models[slot].frame_count) : 0u;
     const smac_voxel_sprite *s = a && a->has_model[slot] ?
-        smac_voxel_cache_get(&a->voxel_cache, slot + 1u, &a->models[slot], 0, 1, color, uw, uh) : NULL;
+        smac_voxel_cache_get(&a->voxel_cache, slot + 1u, &a->models[slot], frame_idx, 1, color, uw, uh) : NULL;
     int offset = b ? -3 : 4;
     if (hud) {
-        int hp = u->max_hp > 0 && u->hp > 0 ? 14 * u->hp / u->max_hp : 0;
-        int bar_y = s ? offset - 2 - s->anchor_y : -7;
-        for (int x = 0; x < 14; ++x)
-            pixel(c, x - 7, bar_y, x >= hp ? 0x26202AFFu : hp >= 10 ? 0x59DB65FFu : hp >= 5 ? 0xFFD34EFFu : 0xF55348FFu);
+        int hp = u->max_hp > 0 && u->hp > 0 ? (int)min(14, 14 * (int32_t)u->hp / u->max_hp) : 0;
+        int bar_y = s ? offset - s->anchor_y : -16;
+        int64_t bx = c->sx - 10, by = c->sy + bar_y;
+        if (bx >= INT32_MIN && bx <= INT32_MAX - 14 &&
+            by >= INT32_MIN && by <= INT32_MAX - 16 &&
+            bx + 14 > 0 && bx < c->vw && by + 16 > 0 && by < c->vh) {
+            int32_t x = (int32_t)bx, y = (int32_t)by;
+            uint32_t hp_color = hp >= 10 ? 0x59DB65FFu : hp >= 5 ? 0xFFD34EFFu : 0xF55348FFu;
+            smac_iso_draw_rect(c->fb, c->vw, c->vh, x, y, 4, 16, 0x080C10FFu);
+            smac_iso_draw_rect(c->fb, c->vw, c->vh, x + 1, y + 1, 2, 14, 0x26202AFFu);
+            smac_iso_draw_rect(c->fb, c->vw, c->vh, x + 1, y + 15 - hp, 2, hp, hp_color);
+            smac_iso_draw_rect(c->fb, c->vw, c->vh, x + 5, y, 9, 11, 0x080C10FFu);
+            uint32_t badge = smac_iso_faction_color_ex(a, u->faction_id, SMAC_ISO_COLOR_PRIMARY) << 8 | 255u;
+            smac_iso_draw_rect(c->fb, c->vw, c->vh, x + 6, y + 1, 7, 9, badge);
+            const char *order = u->order >= SMAC_ORDER_TERRAFORM_BASE ? "f" :
+                u->order == SMAC_ORDER_HOLD ? "H" : u->order == SMAC_ORDER_SENTRY ? "L" : "-";
+            int32_t width = smac_iso_measure_text_ex(a, SMAC_ISO_FONT_BOLD, order);
+            int32_t height = smac_iso_font_line_height(a, SMAC_ISO_FONT_BOLD);
+            int64_t text_x = bx + 5 + (9 - (int64_t)width) / 2;
+            int64_t text_y = by + (11 - (int64_t)height) / 2;
+            if (width >= 0 && text_x >= INT32_MIN && text_x <= INT32_MAX &&
+                text_y >= INT32_MIN && text_y <= INT32_MAX)
+                smac_iso_draw_text_ex(a, SMAC_ISO_FONT_BOLD, c->fb, c->vw, c->vh,
+                                      (int32_t)text_x, (int32_t)text_y, order, 0xF5FAFFFFu);
+        }
     } else if (s) {
         for (int y = 0; y < s->height; ++y)
             for (int x = 0; x < s->width; ++x) {
@@ -489,7 +529,10 @@ int smac_iso_render_world(const smac_world *w, smac_iso_assets *assets, const sm
                 uint32_t grid = cam->hide_grid ? 0u : (explored ? shade_rgb(0x101822FFu, light, 100) : SHROUD_GRID);
                 uint32_t edges[4] = {grid, grid, grid, grid};
                 if (tx == cursor_x && ty == cursor_y) {
-                    for (int i = 0; i < 4; ++i) edges[i] = 0xFFD848FFu;
+                    unsigned phase = (cam->anim_tick / 4u) & 7u;
+                    int brightness = 72 + (int)(phase <= 4u ? phase : 8u - phase) * 7;
+                    uint32_t cursor = cam->anim_tick ? shade_rgb(0xFFD848FFu, brightness, 100) : 0xFFD848FFu;
+                    for (int i = 0; i < 4; ++i) edges[i] = cursor;
                 } else if (explored) {
                     int8_t own = tile_known_owner(w, tx, ty, viewer_faction);
                     if (own > 0) {

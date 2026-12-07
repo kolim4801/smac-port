@@ -25,9 +25,13 @@ void smac_ui_center_on(smac_ui_state *ui, const smac_world *w, int32_t tx, int32
     ui->cursor_x = tx;
     ui->cursor_y = ty;
     int32_t cy = ty;
-    if (w->axis_y >= 24 && ui->viewport_h >= 480) {
+    smac_ui_layout lay;
+    smac_ui_compute_layout_for_ui(ui, ui->viewport_w, ui->viewport_h, &lay);
+    uint32_t vis_h = (lay.has_console && lay.bottom_bar.y > 0) ? (uint32_t)lay.bottom_bar.y : ui->viewport_h;
+    ui->cam.view_h = (lay.has_console && lay.bottom_bar.y > 0) ? (uint16_t)lay.bottom_bar.y : 0;
+    if (w->axis_y >= 24 && vis_h >= 340) {
         int32_t hh = (ui->cam.tile_h ? ui->cam.tile_h : SMAC_ISO_DEFAULT_TILE_H) / 2;
-        int32_t min_cy = hh > 0 ? (int32_t)(ui->viewport_h / 2) / hh - 2 : 0;
+        int32_t min_cy = hh > 0 ? (int32_t)(vis_h / 2) / hh - 2 : 0;
         if (min_cy < 0) min_cy = 0;
         if (min_cy >= (int32_t)(w->axis_y / 2)) min_cy = (int32_t)(w->axis_y / 2) - 1;
         int32_t max_cy = (int32_t)w->axis_y - 1 - min_cy;

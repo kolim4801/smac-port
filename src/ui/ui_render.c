@@ -32,6 +32,52 @@ static void panel(canvas c, smac_ui_rect r, uint32_t bg, uint32_t border)
     smac_ui_draw_panel(c.fb, c.vw, c.vh, r, bg, border);
 }
 
+static void draw_scanline_panel(uint32_t *fb, unsigned vw, unsigned vh, smac_ui_rect r,
+                                uint32_t even_rgba, uint32_t odd_rgba)
+{
+    if (!fb || r.w <= 0 || r.h <= 0) return;
+    int64_t left = r.x < 0 ? 0 : r.x;
+    int64_t top = r.y < 0 ? 0 : r.y;
+    int64_t right = (int64_t)r.x + r.w, bottom = (int64_t)r.y + r.h;
+    if (right > vw) right = vw;
+    if (bottom > vh) bottom = vh;
+    for (int64_t y = top; y < bottom; ++y)
+        for (int64_t x = left; x < right; ++x)
+            fb[(size_t)y * vw + (size_t)x] = (y & 1) ? odd_rgba : even_rgba;
+}
+
+static void draw_label_ex(smac_iso_assets *assets, int font_role, uint32_t *fb,
+                          unsigned vw, unsigned vh, smac_ui_rect r, const char *s,
+                          int center, uint32_t rgba)
+{
+    int32_t height = 7;
+    if (assets) {
+        if (font_role == SMAC_ISO_FONT_TITLE && assets->has_title_font)
+            height = assets->title_font.pixel_size;
+        else if ((font_role == SMAC_ISO_FONT_TITLE || font_role == SMAC_ISO_FONT_BOLD) &&
+                 assets->has_bold_font)
+            height = assets->bold_font.pixel_size;
+        else if (assets->has_font)
+            height = assets->font.pixel_size;
+    }
+    if (height > r.h) { assets = NULL; height = 7; }
+    if (r.w <= 0 || r.h < height || !s || !*s) return;
+    char buf[192];
+    size_t len = 0;
+    while (len < sizeof buf - 1 && s[len]) ++len;
+    while (len && ((unsigned char)s[len] & 0xC0) == 0x80) --len;
+    memcpy(buf, s, len);
+    buf[len] = '\0';
+    while (len && smac_iso_measure_text_ex(assets, font_role, buf) > r.w) {
+        do { --len; } while (len && ((unsigned char)buf[len] & 0xC0) == 0x80);
+        buf[len] = '\0';
+    }
+    int32_t width = smac_iso_measure_text_ex(assets, font_role, buf);
+    smac_iso_draw_text_ex(assets, font_role, fb, vw, vh,
+                          r.x + (center ? (r.w - width) / 2 : 0),
+                          r.y + (r.h - height) / 2, buf, rgba);
+}
+
 void smac_ui_draw_label(smac_iso_assets *assets, uint32_t *fb, unsigned vw, unsigned vh,
                         smac_ui_rect r, const char *s, int center)
 {
@@ -74,12 +120,13 @@ static uint32_t faction_color(canvas c, uint8_t faction)
     return (smac_iso_faction_color_ex(c.assets, faction, SMAC_ISO_COLOR_PRIMARY) << 8) | 0xFFu;
 }
 
-static void draw_minimap(canvas c, smac_ui_rect r, const smac_world *w, uint8_t f)
+static void draw_minimap(canvas c, smac_ui_rect r, const smac_world *w, uint8_t f,
+                          const smac_iso_camera *cam, unsigned map_vh)
 {
     panel(c, r, 0x080C12FFu, edge);
     int32_t width = r.w - 2, height = r.h - 2;
     uint32_t cols = w->axis_x / 2u, rows = w->axis_y;
-    if (!cols || !rows) return;
+    if (!cols || !rows || width <= 0 || height <= 0) return;
     for (int32_t y = 0; y < height; ++y) {
         int32_t ty = (int32_t)((uint64_t)y * rows / height);
         for (int32_t x = 0; x < width; ++x) {
@@ -105,6 +152,39 @@ static void draw_minimap(canvas c, smac_ui_rect r, const smac_world *w, uint8_t 
         int32_t y1 = (int32_t)(((uint64_t)(b->y + 1) * height + rows - 1) / rows);
         smac_iso_draw_rect(c.fb, c.vw, c.vh, r.x + 1 + x0, r.y + 1 + y0,
                            x1 - x0, y1 - y0, faction_color(c, b->faction_id));
+    }
+    int32_t tw = cam->tile_w ? cam->tile_w : SMAC_ISO_DEFAULT_TILE_W;
+    int32_t th = cam->tile_h ? cam->tile_h : SMAC_ISO_DEFAULT_TILE_H;
+    int32_t hw = tw / 2, hh = th / 2;
+    if (hw <= 0 || hh <= 0) return;
+    /* Project the flat camera footprint; split its edges at the world seam. */
+    int64_t world_px = (int64_t)w->axis_x * hw;
+    int64_t left_px = (int64_t)cam->center_x * hw + cam->pan_px_x - c.vw / 2;
+    left_px = (left_px % world_px + world_px) % world_px;
+    int32_t x0 = (int32_t)(left_px * width / world_px);
+    int64_t footprint_w = ((int64_t)c.vw * width + world_px - 1) / world_px;
+    if (footprint_w < 1) footprint_w = 1;
+    if (footprint_w >= width) { footprint_w = width; x0 = 0; }
+    int32_t box_w = (int32_t)footprint_w;
+    int64_t world_py = (int64_t)rows * hh;
+    int64_t top_px = (int64_t)cam->center_y * hh + cam->pan_px_y - map_vh / 2;
+    int64_t bottom_px = top_px + map_vh;
+    if (top_px < 0) top_px = 0;
+    if (top_px >= world_py) top_px = world_py - 1;
+    if (bottom_px < 0) bottom_px = 0;
+    if (bottom_px >= world_py) bottom_px = world_py - 1;
+    int32_t y0 = (int32_t)(top_px * height / world_py);
+    int32_t y1 = (int32_t)(bottom_px * height / world_py);
+    if (y1 < y0) y1 = y0;
+    for (int32_t i = 0; i < box_w; ++i) {
+        int32_t x = (x0 + i) % width;
+        smac_iso_draw_rect(c.fb, c.vw, c.vh, r.x + 1 + x, r.y + 1 + y0, 1, 1, 0xE8F4FFFFu);
+        smac_iso_draw_rect(c.fb, c.vw, c.vh, r.x + 1 + x, r.y + 1 + y1, 1, 1, 0xE8F4FFFFu);
+    }
+    int32_t x1 = (x0 + box_w - 1) % width;
+    for (int32_t y = y0; y <= y1; ++y) {
+        smac_iso_draw_rect(c.fb, c.vw, c.vh, r.x + 1 + x0, r.y + 1 + y, 1, 1, 0xE8F4FFFFu);
+        smac_iso_draw_rect(c.fb, c.vw, c.vh, r.x + 1 + x1, r.y + 1 + y, 1, 1, 0xE8F4FFFFu);
     }
 }
 
@@ -175,17 +255,23 @@ static smac_ui_rect console_rect(console_scale scale, int32_t x, int32_t y,
                           console_y(scale, bottom) - top};
 }
 
+static void console_label_colored(canvas c, console_scale scale, int32_t x, int32_t y,
+                                  int32_t right, int32_t bottom, const char *s,
+                                  int font_role, uint32_t rgba, int center)
+{
+    smac_ui_rect r = console_rect(scale, x, y, right, bottom);
+    draw_label_ex(c.assets, font_role, c.fb, c.vw, c.vh, r, s, center, rgba);
+}
+
 static void console_label(canvas c, console_scale scale, int32_t x, int32_t y,
                           int32_t right, int32_t bottom, const char *s)
 {
-    smac_ui_rect r = console_rect(scale, x, y, right, bottom);
-    if (c.assets->has_font && c.assets->font.pixel_size > r.h)
-        c.assets = NULL;
-    label(c, r, s, 0);
+    console_label_colored(c, scale, x, y, right, bottom, s,
+                          SMAC_ISO_FONT_UI, 0x68CC6AFFu, 0);
 }
 
 static void draw_console_unit(canvas c, smac_ui_rect r, const smac_sim_unit *u,
-                              const smac_sim_proto *p)
+                              const smac_sim_proto *p, const smac_ui_state *ui)
 {
     unsigned slot = SMAC_ISO_MODEL_INFANTRY;
     if (p && p->plan == 8) slot = SMAC_ISO_MODEL_COLONY;
@@ -196,10 +282,12 @@ static void draw_console_unit(canvas c, smac_ui_rect r, const smac_sim_unit *u,
     else if (p && p->speed >= 2) slot = SMAC_ISO_MODEL_ROVER;
 
     smac_iso_assets *a = c.assets;
-    if (!a->has_model[slot]) return;
+    uint32_t frame_idx = (a && a->has_model[slot] && a->models[slot].frame_count > 1u && ui->anim_tick > 0u)
+        ? ((ui->anim_tick / 6u + u->id) % a->models[slot].frame_count) : 0u;
+    if (!a || !a->has_model[slot]) return;
     uint32_t rgb = smac_iso_faction_color_ex(a, u->faction_id, SMAC_ISO_COLOR_VEHICLE);
     const smac_voxel_sprite *s = smac_voxel_cache_get(&a->voxel_cache, slot + 1u,
-                                                    &a->models[slot], 0, 1, rgb, 56, 42);
+                                                    &a->models[slot], frame_idx, 1, rgb, 56, 42);
     if (!s) return;
     smac_iso_sprite sprite = {.rgba = s->rgba, .w = s->width, .h = s->height};
     int32_t x = r.x + (r.w - (int32_t)s->width) / 2;
@@ -234,8 +322,29 @@ static void draw_console_left(canvas c, console_scale scale, const smac_ui_state
     smac_tile_yield yield;
     if (u && u->faction_id == id) {
         const smac_sim_proto *p = u->proto_id < w->proto_count ? &w->protos[u->proto_id] : NULL;
-        draw_console_unit(c, console_rect(scale, 18, 74, 112, 130), u, p);
-        console_label(c, scale, 14, 134, 236, 150, p ? p->name : "Unit");
+        draw_console_unit(c, console_rect(scale, 18, 74, 112, 130), u, p, ui);
+        smac_ui_rect hp = console_rect(scale, 20, 78, 24, 94);
+        smac_iso_draw_rect(c.fb, c.vw, c.vh, hp.x, hp.y, hp.w, hp.h, 0x080C10FFu);
+        if (hp.w > 2 && hp.h > 2) {
+            int32_t hp_h = u->max_hp > 0 ? (int32_t)((int64_t)(hp.h - 2) * u->hp / u->max_hp) : 0;
+            if (hp_h < 0) hp_h = 0;
+            if (hp_h > hp.h - 2) hp_h = hp.h - 2;
+            smac_iso_draw_rect(c.fb, c.vw, c.vh, hp.x + 1, hp.y + 1,
+                               hp.w - 2, hp.h - 2, 0x18301AFFu);
+            smac_iso_draw_rect(c.fb, c.vw, c.vh, hp.x + 1, hp.y + hp.h - 1 - hp_h,
+                               hp.w - 2, hp_h, 0x94EE96FFu);
+        }
+        const char *order = u->order >= SMAC_ORDER_TERRAFORM_BASE ? "f" :
+                            u->order == SMAC_ORDER_HOLD ? "H" :
+                            u->order == SMAC_ORDER_SENTRY ? "L" : "-";
+        smac_ui_rect ob = console_rect(scale, 25, 78, 36, 90);
+        smac_iso_draw_rect(c.fb, c.vw, c.vh, ob.x, ob.y, ob.w, ob.h, 0x080C10FFu);
+        if (ob.w > 2 && ob.h > 2)
+            smac_iso_draw_rect(c.fb, c.vw, c.vh, ob.x + 1, ob.y + 1,
+                               ob.w - 2, ob.h - 2, faction_color(c, u->faction_id));
+        draw_label_ex(c.assets, SMAC_ISO_FONT_BOLD, c.fb, c.vw, c.vh, ob, order, 1, 0xF5FAFFFFu);
+        console_label_colored(c, scale, 14, 134, 236, 150, p ? p->name : "Unit",
+                              SMAC_ISO_FONT_UI, 0x94EE96FFu, 0);
         if (p) {
             snprintf(s, sizeof s, "(%d-%d-%u)", p->offense, p->defense, (unsigned)p->speed);
             console_label(c, scale, 14, 150, 236, 166, s);
@@ -246,14 +355,18 @@ static void draw_console_left(canvas c, console_scale scale, const smac_ui_state
         console_label(c, scale, 14, 182, 236, 198, s);
         if (explored) {
             snprintf(s, sizeof s, "(%" PRId32 ",%" PRId32 ")", x, y);
-            console_label(c, scale, 124, 78, 232, 96, s);
-            snprintf(s, sizeof s, "Elev:%u", (unsigned)tile->altitude_level);
+            console_label_colored(c, scale, 124, 78, 232, 96, s,
+                                  SMAC_ISO_FONT_UI, 0x94EE96FFu, 0);
+            int32_t elev_m = tile->contour ? ((int32_t)tile->contour - 60) * 50 :
+                                           ((int32_t)tile->altitude_level - 3) * 1000;
+            snprintf(s, sizeof s, "Elev: %" PRId32 "m", elev_m);
             console_label(c, scale, 124, 96, 232, 114, s);
             console_label(c, scale, 124, 114, 232, 132, tile_terrain_desc(tile));
         }
     } else if (explored) {
         snprintf(s, sizeof s, "Tile (%" PRId32 ",%" PRId32 ")", x, y);
-        console_label(c, scale, 14, 78, 236, 96, s);
+        console_label_colored(c, scale, 14, 78, 236, 96, s,
+                              SMAC_ISO_FONT_UI, 0x94EE96FFu, 0);
         if (in_sight && smac_world_tile_yield(w, x, y, id, &yield) == 0) {
             snprintf(s, sizeof s, "N:%" PRId32 " M:%" PRId32 " E:%" PRId32,
                      yield.nutrients, yield.minerals, yield.energy);
@@ -261,7 +374,9 @@ static void draw_console_left(canvas c, console_scale scale, const smac_ui_state
         } else {
             console_label(c, scale, 14, 96, 236, 114, "Fog of war");
         }
-        snprintf(s, sizeof s, "Elev:%u", (unsigned)tile->altitude_level);
+        int32_t elev_m = tile->contour ? ((int32_t)tile->contour - 60) * 50 :
+                                       ((int32_t)tile->altitude_level - 3) * 1000;
+        snprintf(s, sizeof s, "Elev: %" PRId32 "m", elev_m);
         console_label(c, scale, 14, 114, 236, 132, s);
         console_label(c, scale, 14, 132, 236, 150, tile_terrain_desc(tile));
     } else {
@@ -284,19 +399,24 @@ static void draw_console(canvas c, const smac_ui_layout *lay, const smac_ui_stat
     };
     for (size_t i = 0; i < sizeof backings / sizeof backings[0]; ++i) {
         smac_ui_rect r = backings[i];
-        smac_iso_draw_rect(c.fb, c.vw, c.vh, r.x, r.y, r.w, r.h, 0x060A0EFFu);
+        draw_scanline_panel(c.fb, c.vw, c.vh, r, 0x060C14FFu, 0x0A1420FFu);
     }
     smac_iso_blit_sprite(c.fb, c.vw, c.vh, bezel, 0, by, c.vw, bh);
+    console_label_colored(c, scale, 12, 16, 122, 36, "MENU",
+                          SMAC_ISO_FONT_BOLD, 0xDCA850FFu, 1);
+    console_label_colored(c, scale, 896, 16, 1010, 36, "COMMLINK",
+                          SMAC_ISO_FONT_BOLD, 0xDCA850FFu, 1);
 
     draw_console_left(c, scale, ui, w, id);
-    smac_ui_rect swatch = console_rect(scale, 252, 81, 264, 93);
+    smac_ui_rect swatch = console_rect(scale, 266, 81, 278, 93);
     smac_iso_draw_rect(c.fb, c.vw, c.vh, swatch.x, swatch.y, swatch.w, swatch.h,
                        faction_color(c, id));
     char s[192];
     int32_t credits = f ? f->energy_credits : 0;
     snprintf(s, sizeof s, "Mission Year: %" PRIu32 "  %s", w->year,
              f && f->formal_name[0] ? f->formal_name : "Player");
-    console_label(c, scale, 270, 78, 772, 96, s);
+    console_label_colored(c, scale, 284, 78, 758, 96, s,
+                          SMAC_ISO_FONT_UI, 0x94EE96FFu, 0);
     uint8_t ae = f ? f->alloc_econ : 50u;
     uint8_t ap = f ? f->alloc_psych : 0u;
     uint8_t al = f ? f->alloc_labs : 50u;
@@ -306,18 +426,20 @@ static void draw_console(canvas c, const smac_ui_layout *lay, const smac_ui_stat
     else
         snprintf(s, sizeof s, "Econ: %u%%  Labs: %u%%  Techs: %" PRIu32,
                  (unsigned)ae, (unsigned)al, f ? f->tech_count : 0);
-    console_label(c, scale, 252, 96, 772, 114, s);
+    console_label(c, scale, 266, 96, 758, 114, s);
     if (ui->status_msg[0])
-        console_label(c, scale, 252, 114, 772, 132, ui->status_msg);
+        console_label(c, scale, 266, 114, 758, 132, ui->status_msg);
     else if (ui->editor_paint_mode)
-        console_label(c, scale, 252, 114, 772, 132, "PAINT");
+        console_label(c, scale, 266, 114, 758, 132, "PAINT");
 
-    if (ui->show_minimap) draw_minimap(c, lay->minimap, w, map_viewer);
+    if (ui->show_minimap)
+        draw_minimap(c, lay->minimap, w, map_viewer, &ui->cam,
+                     lay->bottom_bar.y > 0 ? (unsigned)lay->bottom_bar.y : c.vh);
     snprintf(s, sizeof s, "MY %" PRIu32 "  Energy: %" PRId32, w->year, credits);
     int32_t summary_x = console_x(scale, 788);
     smac_ui_rect summary = {summary_x, console_y(scale, 196),
                             console_x(scale, 1010) - summary_x, 18};
-    label(c, summary, s, 0);
+    draw_label_ex(c.assets, SMAC_ISO_FONT_UI, c.fb, c.vw, c.vh, summary, s, 0, 0x94EE96FFu);
 
     for (unsigned i = 0; i < SMAC_UI_BAR_COUNT; ++i) {
         const char *bar_label = i == SMAC_UI_BAR_END_TURN && ui->confirm_end_turn
@@ -456,7 +578,8 @@ static void draw_ending(canvas c, const smac_ui_layout *lay, const smac_ui_state
     smac_ui_rect row = {p.x + 12, p.y + 8, p.w - 24, row_h};
     char s[SMAC_RULES_MAX_NAME + 48];
     panel(c, p, steel, edge);
-    label(c, row, title ? title : "DEFEAT", 1);
+    draw_label_ex(c.assets, SMAC_ISO_FONT_TITLE, c.fb, c.vw, c.vh,
+                  row, title ? title : "DEFEAT", 1, ink);
     row.y += row_h;
 
     uint8_t winner = w->victory_faction;
@@ -539,13 +662,15 @@ int smac_ui_render(smac_ui_state *ui, const smac_world *w, smac_iso_assets *asse
     }
     smac_iso_camera cam = ui->cam;
     cam.hide_grid = !ui->prefs.show_grid;
+    cam.view_h = (lay.has_console && lay.bottom_bar.y > 0) ? (uint16_t)lay.bottom_bar.y : 0;
+    cam.anim_tick = ui->anim_tick;
     if (smac_iso_render_world(w, assets, &cam, map_viewer, ui->cursor_x, ui->cursor_y, fb, vw, vh))
         return -1;
     if (lay.has_console && assets->console_bezel.rgba) {
         draw_console(c, &lay, ui, w, f, id, map_viewer);
     } else {
         draw_bars(c, &lay, ui, w, f);
-        if (ui->show_minimap) draw_minimap(c, lay.minimap, w, map_viewer);
+        if (ui->show_minimap) draw_minimap(c, lay.minimap, w, map_viewer, &cam, vh);
     }
     if (ui->screen == SMAC_UI_SCREEN_BASE) {
         const smac_sim_base *b = smac_ui_find_base(w, ui->open_base_id);
@@ -581,7 +706,9 @@ int smac_ui_render(smac_ui_state *ui, const smac_world *w, smac_iso_assets *asse
     } else if (ui->screen == SMAC_UI_SCREEN_MENU) {
         smac_ui_rect p = lay.menu_panel;
         panel(c, p, steel, edge);
-        label(c, (smac_ui_rect){p.x, p.y + 1, p.w, lay.menu_items[0].y - p.y - 1}, "GAME MENU", 1);
+        draw_label_ex(c.assets, SMAC_ISO_FONT_TITLE, c.fb, c.vw, c.vh,
+                      (smac_ui_rect){p.x, p.y + 1, p.w, lay.menu_items[0].y - p.y - 1},
+                      "GAME MENU", 1, ink);
         for (unsigned i = 0; i < SMAC_UI_MENU_COUNT; ++i) {
             const char *menu_label = smac_ui_menu_label(i);
             char buf[48];

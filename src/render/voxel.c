@@ -48,12 +48,13 @@ static uint32_t voxel_color(const smac_cvr_palette *palette, const smac_cvr_voxe
     float nx = cosf(az) * horizontal, ny = sinf(az) * horizontal;
     float dot = -0.42f * (nx * cy - ny * sy) + 0.48f * (nx * sy + ny * cy)
                 + 0.77f * sinf(el);
-    unsigned row = (unsigned)(5.0f + (fmaxf(-1.0f, fminf(1.0f, dot)) + 1.0f) * 8.5f);
+    unsigned row = (unsigned)((fmaxf(-1.0f, fminf(1.0f, dot)) + 1.0f) * 7.5f);
     unsigned idx = palette->shade_index[row * 256u + v->color_index];
     uint32_t r = palette->rgb[idx * 3u];
     uint32_t g = palette->rgb[idx * 3u + 1u];
     uint32_t b = palette->rgb[idx * 3u + 2u];
-    if (faction_rgb && v->color_index >= 144u && v->color_index <= 175u) {
+    if (faction_rgb && ((v->color_index >= 144u && v->color_index <= 175u) ||
+                        v->color_index == 245u)) {
         uint32_t lum = (r * 77u + g * 150u + b * 29u) >> 8u;
         uint32_t scale = lum * 255u / 176u;
         if (scale > 255u)

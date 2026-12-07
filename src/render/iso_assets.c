@@ -77,6 +77,9 @@ int smac_iso_assets_load_ter_pcx(smac_iso_assets *a, const uint8_t *pcx,
         [SMAC_TER_POD_SEA] = {418, 379}, [SMAC_TER_POD_LAND] = {519, 379},
         [SMAC_TER_FARM] = {822, 453},
         [SMAC_TER_ENRICHER] = {923, 453},
+        [SMAC_TER_BUNKER] = {506, 316},
+        [SMAC_TER_AIRBASE] = {607, 316},
+        [SMAC_TER_SENSOR] = {708, 316},
     };
     smac_pcx_image img;
     uint8_t mask[32] = {0};

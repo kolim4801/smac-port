@@ -75,7 +75,16 @@ enum smac_iso_ter_sprite {
     SMAC_TER_POD_LAND,
     SMAC_TER_FARM,
     SMAC_TER_ENRICHER,
+    SMAC_TER_BUNKER,
+    SMAC_TER_AIRBASE,
+    SMAC_TER_SENSOR,
     SMAC_TER_COUNT
+};
+
+enum smac_iso_font_role {
+    SMAC_ISO_FONT_UI = 0,
+    SMAC_ISO_FONT_BOLD = 1,
+    SMAC_ISO_FONT_TITLE = 2
 };
 
 enum smac_iso_color_role {
@@ -103,6 +112,10 @@ typedef struct smac_iso_assets {
     smac_voxel_cache voxel_cache;
     smac_ttf font;
     uint8_t has_font;
+    smac_ttf bold_font;
+    uint8_t has_bold_font;
+    smac_ttf title_font;
+    uint8_t has_title_font;
     smac_iso_sprite ter_sprites[SMAC_TER_COUNT];
     smac_iso_faction_art faction_art[8];
     smac_iso_sprite console_bezel;
@@ -117,6 +130,8 @@ typedef struct smac_iso_camera {
     uint16_t tile_h;
     uint16_t elev_px;
     uint8_t hide_grid; /* 0 draws tile grid outlines, 1 suppresses them. */
+    uint16_t view_h; /* 0 = full vh; otherwise center vertically in [0, view_h). */
+    uint32_t anim_tick; /* Presentation only; never touches simulation RNG. */
 } smac_iso_camera;
 
 void smac_iso_assets_init(smac_iso_assets *a);
@@ -134,6 +149,10 @@ int smac_iso_assets_load_model_cvr(smac_iso_assets *a, unsigned slot,
                                    const uint8_t *data, size_t len);
 int smac_iso_assets_load_font_ttf(smac_iso_assets *a, const uint8_t *data,
                                   size_t len, uint16_t pixel_size);
+int smac_iso_assets_load_bold_font_ttf(smac_iso_assets *a, const uint8_t *data,
+                                       size_t len, uint16_t pixel_size);
+int smac_iso_assets_load_title_font_ttf(smac_iso_assets *a, const uint8_t *data,
+                                        size_t len, uint16_t pixel_size);
 
 /* Returns the faction color as 0x00RRGGBB. */
 uint32_t smac_iso_faction_color(uint8_t faction_id);
@@ -164,5 +183,10 @@ void smac_iso_draw_text(smac_iso_assets *assets, uint32_t *fb, unsigned vw,
                         unsigned vh, int32_t x, int32_t y, const char *text,
                         uint32_t rgba);
 int32_t smac_iso_measure_text(smac_iso_assets *assets, const char *text);
+void smac_iso_draw_text_ex(smac_iso_assets *assets, int font_role, uint32_t *fb,
+                           unsigned vw, unsigned vh, int32_t x, int32_t y,
+                           const char *text, uint32_t rgba);
+int32_t smac_iso_measure_text_ex(smac_iso_assets *assets, int font_role, const char *text);
+int32_t smac_iso_font_line_height(const smac_iso_assets *assets, int font_role);
 
 #endif

@@ -201,7 +201,7 @@ void smac_ui_init(smac_ui_state *ui, const smac_world *w, smac_seats *seats,
                   unsigned vw, unsigned vh) {
     if (!ui) return;
     *ui = (smac_ui_state){.viewport_w = vw ? vw : 800, .viewport_h = vh ? vh : 600,
-        .pointer_device = -1,
+        .pointer_device = -1, .anim_tick = 0,
         .cam = {.tile_w = SMAC_ISO_DEFAULT_TILE_W, .tile_h = SMAC_ISO_DEFAULT_TILE_H,
                 .elev_px = SMAC_ISO_DEFAULT_ELEV_PX}};
     ui->prefs = (smac_ui_prefs){.show_grid = 1, .confirm_actions = 1, .autosave_turn = 0,
@@ -564,8 +564,10 @@ static int handle_active_screen_event(smac_ui_state *ui, smac_world *w, smac_sea
             }
             return 1;
         }
+        smac_iso_camera cam = ui->cam;
+        cam.view_h = (lay.has_console && lay.bottom_bar.y > 0) ? (uint16_t)lay.bottom_bar.y : 0;
         if (py < lay.top_bar.h || py >= lay.bottom_bar.y ||
-            smac_iso_pick_tile(w, &ui->cam, ui->viewer_faction, ui->viewport_w,
+            smac_iso_pick_tile(w, &cam, ui->viewer_faction, ui->viewport_w,
                                ui->viewport_h, px, py, &x, &y)) return 0;
         return activate_tile(ui, w, seats, x, y);
     }

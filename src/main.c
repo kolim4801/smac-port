@@ -47,6 +47,12 @@ static void on_tick(void *user, uint32_t index)
   smac_input_event ev;
 
   (void)index;
+  if (a->has_session) {
+    ++a->session.ui.anim_tick;
+    if (a->session.ui.screen == SMAC_UI_SCREEN_MAP &&
+        (a->session.ui.anim_tick % 6u) == 0u)
+      a->dirty = 1;
+  }
   /* time-driven input (touch long-press) + drain the command stream */
   smac_input_poll(a->input);
   if (a->has_session &&
