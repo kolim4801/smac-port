@@ -546,6 +546,66 @@ static int handle_active_screen_event(smac_ui_state *ui, smac_world *w, smac_sea
         ui->pointer_x = (int32_t)ev->x;
         ui->pointer_y = (int32_t)ev->y;
         int32_t px = ui->pointer_x, py = ui->pointer_y, x, y;
+        if (lay.has_console) {
+            if (smac_ui_rect_contains(&lay.console_commlink_btn, px, py)) {
+                ui->confirm_end_turn = 0;
+                smac_ui_open_diplo(ui, w);
+                return 1;
+            }
+            if (smac_ui_rect_contains(&lay.console_m_btn, px, py))
+                return bar_action(ui, w, seats, SMAC_UI_BAR_MENU);
+            if (smac_ui_rect_contains(&lay.console_i_btn, px, py)) {
+                ui->confirm_end_turn = 0;
+                smac_ui_open_datalinks(ui, w, 0, 0);
+                return 1;
+            }
+            if (smac_ui_rect_contains(&lay.console_grid_btn, px, py)) {
+                ui->confirm_end_turn = 0;
+                ui->prefs.show_grid = !ui->prefs.show_grid;
+                ui->cam.hide_grid = !ui->prefs.show_grid;
+                return status(ui, ui->prefs.show_grid ? "Grid on" : "Grid off");
+            }
+            if (smac_ui_rect_contains(&lay.console_globe_btn, px, py)) {
+                ui->confirm_end_turn = 0;
+                ui->show_minimap = !ui->show_minimap;
+                return 1;
+            }
+            for (unsigned k = 0; k < 6u; ++k) {
+                if (!smac_ui_rect_contains(&lay.console_stack_cards[k], px, py)) continue;
+                uint32_t tbid = friendly_base(w, ui->cursor_x, ui->cursor_y);
+                const smac_sim_unit *stack[6] = {0};
+                uint32_t scnt = 0;
+                if (smac_world_tile_visible(w, ui->cursor_x, ui->cursor_y, ui->viewer_faction)) {
+                    for (size_t ui_idx = 0; ui_idx < w->unit_count && scnt < 6u; ++ui_idx) {
+                        const smac_sim_unit *su = &w->units[ui_idx];
+                        if (su->alive && su->faction_id == ui->viewer_faction &&
+                            su->x == ui->cursor_x && su->y == ui->cursor_y)
+                            stack[scnt++] = su;
+                    }
+                }
+                if (k == 0u) {
+                    if (tbid || !scnt || stack[0]->id == ui->selected_unit_id)
+                        return bar_action(ui, w, seats, SMAC_UI_BAR_OPEN_BASE);
+                    ui->selected_unit_id = stack[0]->id;
+                    return status(ui, "Unit selected");
+                }
+                uint32_t uidx = tbid ? (k - 1u) : k;
+                if (uidx < scnt) {
+                    const smac_sim_unit *su = stack[uidx];
+                    const smac_sim_proto *sp = su->proto_id < w->proto_count ? &w->protos[su->proto_id] : NULL;
+                    if (su->id != ui->selected_unit_id) {
+                        ui->selected_unit_id = su->id;
+                        return status(ui, "Unit selected");
+                    }
+                    if (k == 1u && !tbid && sp && sp->plan == 8)
+                        return bar_action(ui, w, seats, SMAC_UI_BAR_FOUND_BASE);
+                    return 1;
+                }
+                if (k == 1u && !tbid)
+                    return bar_action(ui, w, seats, SMAC_UI_BAR_FOUND_BASE);
+                return 0;
+            }
+        }
         for (unsigned i = 0; i < SMAC_UI_BAR_COUNT; ++i)
             if (smac_ui_rect_contains(&lay.bar_buttons[i], px, py)) return bar_action(ui, w, seats, i);
         if (ui->show_minimap && smac_ui_rect_contains(&lay.minimap, px, py)) {

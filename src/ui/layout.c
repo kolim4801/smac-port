@@ -419,11 +419,76 @@ void smac_ui_compute_layout_for_ui(const smac_ui_state *ui, unsigned vw, unsigne
         out->console_panel = (smac_ui_rect){0, by, W, (int32_t)bh};
         out->top_bar = (smac_ui_rect){0, 0, W, 0};
         out->bottom_bar = (smac_ui_rect){0, console_top, W, H - console_top};
+        /* Scale virtual 1024x257 console coordinates cleanly to active viewport. */
+        out->bar_buttons[SMAC_UI_BAR_MENU] = (smac_ui_rect){
+            (int32_t)((int64_t)10 * W / SMAC_UI_CONSOLE_REF_W),
+            by + (int32_t)((int64_t)14 * (int32_t)bh / SMAC_UI_CONSOLE_REF_H),
+            (int32_t)((int64_t)114 * W / SMAC_UI_CONSOLE_REF_W),
+            (int32_t)((int64_t)24 * (int32_t)bh / SMAC_UI_CONSOLE_REF_H)
+        };
+        out->console_commlink_btn = (smac_ui_rect){
+            (int32_t)((int64_t)894 * W / SMAC_UI_CONSOLE_REF_W),
+            by + (int32_t)((int64_t)14 * (int32_t)bh / SMAC_UI_CONSOLE_REF_H),
+            (int32_t)((int64_t)118 * W / SMAC_UI_CONSOLE_REF_W),
+            (int32_t)((int64_t)24 * (int32_t)bh / SMAC_UI_CONSOLE_REF_H)
+        };
+        out->bar_buttons[SMAC_UI_BAR_END_TURN] = (smac_ui_rect){
+            (int32_t)((int64_t)788 * W / SMAC_UI_CONSOLE_REF_W),
+            by + (int32_t)((int64_t)62 * (int32_t)bh / SMAC_UI_CONSOLE_REF_H),
+            (int32_t)((int64_t)222 * W / SMAC_UI_CONSOLE_REF_W),
+            (int32_t)((int64_t)24 * (int32_t)bh / SMAC_UI_CONSOLE_REF_H)
+        };
+        out->bar_buttons[SMAC_UI_BAR_NEXT_UNIT] = (smac_ui_rect){
+            (int32_t)((int64_t)8 * W / SMAC_UI_CONSOLE_REF_W),
+            by + (int32_t)((int64_t)62 * (int32_t)bh / SMAC_UI_CONSOLE_REF_H),
+            (int32_t)((int64_t)118 * W / SMAC_UI_CONSOLE_REF_W),
+            (int32_t)((int64_t)120 * (int32_t)bh / SMAC_UI_CONSOLE_REF_H)
+        };
+        out->console_tile_preview = (smac_ui_rect){
+            (int32_t)((int64_t)130 * W / SMAC_UI_CONSOLE_REF_W),
+            by + (int32_t)((int64_t)62 * (int32_t)bh / SMAC_UI_CONSOLE_REF_H),
+            (int32_t)((int64_t)110 * W / SMAC_UI_CONSOLE_REF_W),
+            (int32_t)((int64_t)72 * (int32_t)bh / SMAC_UI_CONSOLE_REF_H)
+        };
+        out->console_m_btn = (smac_ui_rect){
+            (int32_t)((int64_t)734 * W / SMAC_UI_CONSOLE_REF_W),
+            by + (int32_t)((int64_t)74 * (int32_t)bh / SMAC_UI_CONSOLE_REF_H),
+            (int32_t)((int64_t)20 * W / SMAC_UI_CONSOLE_REF_W),
+            (int32_t)((int64_t)20 * (int32_t)bh / SMAC_UI_CONSOLE_REF_H)
+        };
+        out->console_i_btn = (smac_ui_rect){
+            (int32_t)((int64_t)734 * W / SMAC_UI_CONSOLE_REF_W),
+            by + (int32_t)((int64_t)144 * (int32_t)bh / SMAC_UI_CONSOLE_REF_H),
+            (int32_t)((int64_t)20 * W / SMAC_UI_CONSOLE_REF_W),
+            (int32_t)((int64_t)20 * (int32_t)bh / SMAC_UI_CONSOLE_REF_H)
+        };
+        for (int i = 0; i < 6; ++i) {
+            out->console_stack_cards[i] = (smac_ui_rect){
+                (int32_t)((int64_t)(258 + i * 85) * W / SMAC_UI_CONSOLE_REF_W),
+                by + (int32_t)((int64_t)188 * (int32_t)bh / SMAC_UI_CONSOLE_REF_H),
+                (int32_t)((int64_t)82 * W / SMAC_UI_CONSOLE_REF_W),
+                (int32_t)((int64_t)56 * (int32_t)bh / SMAC_UI_CONSOLE_REF_H)
+            };
+        }
+        out->bar_buttons[SMAC_UI_BAR_OPEN_BASE] = out->console_stack_cards[0];
+        out->bar_buttons[SMAC_UI_BAR_FOUND_BASE] = out->console_stack_cards[1];
         int32_t mx0 = (int32_t)((int64_t)788 * W / SMAC_UI_CONSOLE_REF_W);
         int32_t mx1 = (int32_t)((int64_t)1010 * W / SMAC_UI_CONSOLE_REF_W);
-        int32_t my0 = by + (int32_t)((int64_t)84 * (int32_t)bh / SMAC_UI_CONSOLE_REF_H);
-        int32_t my1 = by + (int32_t)((int64_t)192 * (int32_t)bh / SMAC_UI_CONSOLE_REF_H);
+        int32_t my0 = by + (int32_t)((int64_t)90 * (int32_t)bh / SMAC_UI_CONSOLE_REF_H);
+        int32_t my1 = by + (int32_t)((int64_t)202 * (int32_t)bh / SMAC_UI_CONSOLE_REF_H);
         out->minimap = (smac_ui_rect){mx0, my0, mx1 - mx0, my1 - my0};
+        out->console_globe_btn = (smac_ui_rect){
+            (int32_t)((int64_t)904 * W / SMAC_UI_CONSOLE_REF_W),
+            by + (int32_t)((int64_t)212 * (int32_t)bh / SMAC_UI_CONSOLE_REF_H),
+            (int32_t)((int64_t)54 * W / SMAC_UI_CONSOLE_REF_W),
+            (int32_t)((int64_t)32 * (int32_t)bh / SMAC_UI_CONSOLE_REF_H)
+        };
+        out->console_grid_btn = (smac_ui_rect){
+            (int32_t)((int64_t)959 * W / SMAC_UI_CONSOLE_REF_W),
+            by + (int32_t)((int64_t)212 * (int32_t)bh / SMAC_UI_CONSOLE_REF_H),
+            (int32_t)((int64_t)54 * W / SMAC_UI_CONSOLE_REF_W),
+            (int32_t)((int64_t)32 * (int32_t)bh / SMAC_UI_CONSOLE_REF_H)
+        };
     }
 }
 

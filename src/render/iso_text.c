@@ -248,14 +248,17 @@ uint32_t smac_iso_faction_color(uint8_t f)
 static void blend(uint32_t *dst, uint32_t rgba)
 {
     uint32_t alpha = rgba & 255u;
-    if (alpha == 255) *dst = rgba;
+    if (alpha == 255u) *dst = rgba;
     else if (alpha) {
-        uint32_t result = 255u;
-        for (unsigned shift = 8; shift <= 24; shift += 8) {
-            uint32_t src = (rgba >> shift) & 255u, old = (*dst >> shift) & 255u;
-            result |= ((src * alpha + old * (255u - alpha)) / 255u) << shift;
-        }
-        *dst = result;
+        uint32_t inv = 255u - alpha;
+        uint32_t d = *dst;
+        uint32_t r = (((rgba >> 24) & 255u) * alpha + ((d >> 24) & 255u) * inv + 128u);
+        uint32_t g = (((rgba >> 16) & 255u) * alpha + ((d >> 16) & 255u) * inv + 128u);
+        uint32_t b = (((rgba >> 8) & 255u) * alpha + ((d >> 8) & 255u) * inv + 128u);
+        r = (r + (r >> 8)) >> 8;
+        g = (g + (g >> 8)) >> 8;
+        b = (b + (b >> 8)) >> 8;
+        *dst = (r << 24) | (g << 16) | (b << 8) | 255u;
     }
 }
 

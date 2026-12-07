@@ -124,6 +124,12 @@ int smac_iso_assets_load_faction_pcx(smac_iso_assets *a, uint8_t faction_id,
         }
     }
     extract_sprite(&img, 701, 1, 70, 70, 0, 0, mask, &fa->logo);
+    smac_pcx_mask_set(mask, 254);
+    extract_sprite(&img, 531, 1, 164, 198, 0, 0, mask, &fa->portrait_dl);
+    extract_sprite(&img, 304, 457, 131, 157, 0, 0, mask, &fa->portrait_diplo);
+    extract_sprite(&img, 88, 457, 96, 115, 0, 0, mask, &fa->portrait_council);
+    extract_sprite(&img, 501, 457, 234, 124, 0, 0, mask, &fa->diplo_landscape);
+    extract_sprite(&img, 15, 457, 59, 68, 0, 0, mask, &fa->council_logo);
 
     fa->text_rgb = sample_swatch_rgb(&img, 4, 755, mask, &rgb)
                  ? rgb : smac_iso_faction_color(faction_id);
@@ -156,6 +162,93 @@ int smac_iso_assets_load_console_pcx(smac_iso_assets *a, const uint8_t *pcx,
     return result;
 }
 
+int smac_iso_assets_load_interface_pcx(smac_iso_assets *a, const uint8_t *pcx,
+                                       size_t len)
+{
+    smac_pcx_image img;
+    uint8_t mask[32] = {0};
+
+    if (!a || !pcx || !len || smac_pcx_decode(pcx, len, &img) != 0)
+        return -1;
+    if (img.width < 650 || img.height < 850) {
+        smac_pcx_free(&img);
+        return -1;
+    }
+    smac_pcx_mask_set(mask, 254);
+    smac_pcx_mask_set(mask, 255);
+    for (unsigned s = 0; s < 3; ++s) {
+        extract_sprite(&img, 532, (uint16_t)(143 + s * 33), 54, 32, 0, 0,
+                       mask, &a->btn_globe[s]);
+        extract_sprite(&img, 587, (uint16_t)(143 + s * 33), 54, 32, 0, 0,
+                       mask, &a->btn_grid[s]);
+        extract_sprite(&img, 332, (uint16_t)(1 + s * 49), 48, 48, 0, 0,
+                       mask, &a->citizen_faces[s]);
+    }
+    extract_sprite(&img, 296, 711, 185, 134, 0, 0, mask, &a->popup_chrome);
+    smac_pcx_free(&img);
+    return 0;
+}
+
+int smac_iso_assets_load_console_extras_pcx(smac_iso_assets *a, const uint8_t *pcx,
+                                            size_t len)
+{
+    smac_pcx_image img;
+    uint8_t mask[32] = {0};
+
+    if (!a || !pcx || !len || smac_pcx_decode(pcx, len, &img) != 0)
+        return -1;
+    if (img.width < 385 || img.height < 140) {
+        smac_pcx_free(&img);
+        return -1;
+    }
+    smac_pcx_mask_set(mask, 254);
+    smac_pcx_mask_set(mask, 255);
+    extract_sprite(&img, 1, 28, 189, 25, 0, 0, mask, &a->btn_turn_dim);
+    extract_sprite(&img, 192, 109, 189, 25, 0, 0, mask, &a->btn_turn_lit);
+    smac_pcx_free(&img);
+    return 0;
+}
+
+int smac_iso_assets_load_menu_pcx(smac_iso_assets *a, const uint8_t *pcx,
+                                  size_t len)
+{
+    smac_pcx_image img;
+    uint8_t mask[32] = {0};
+
+    if (!a || !pcx || !len || smac_pcx_decode(pcx, len, &img) != 0)
+        return -1;
+    if (img.width < 140 || img.height < 64) {
+        smac_pcx_free(&img);
+        return -1;
+    }
+    smac_pcx_mask_set(mask, 254);
+    smac_pcx_mask_set(mask, 255);
+    for (unsigned s = 0; s < 3; ++s)
+        extract_sprite(&img, 1, (uint16_t)(8 + s * 19), 138, 18, 0, 0,
+                       mask, &a->menu_slats[s]);
+    smac_pcx_free(&img);
+    return 0;
+}
+
+int smac_iso_assets_load_sprite_pcx(smac_iso_sprite *out, const uint8_t *pcx, size_t len,
+                                    uint16_t sx, uint16_t sy, uint16_t sw, uint16_t sh,
+                                    int mask_cyan, int mask_magenta)
+{
+    smac_pcx_image img;
+    uint8_t mask[32] = {0};
+    int result = -1;
+
+    if (!out || !pcx || !len || smac_pcx_decode(pcx, len, &img) != 0)
+        return -1;
+    if (!sw) sw = img.width > sx ? (uint16_t)(img.width - sx) : 0;
+    if (!sh) sh = img.height > sy ? (uint16_t)(img.height - sy) : 0;
+    if (mask_cyan) smac_pcx_mask_set(mask, 254);
+    if (mask_magenta) smac_pcx_mask_set(mask, 255);
+    result = extract_sprite(&img, sx, sy, sw, sh, 0, 0, mask, out);
+    smac_pcx_free(&img);
+    return result;
+}
+
 void smac_iso_assets_free_extra(smac_iso_assets *a)
 {
     if (!a)
@@ -168,9 +261,30 @@ void smac_iso_assets_free_extra(smac_iso_assets *a)
             for (unsigned c = 0; c < 4; ++c)
                 sprite_free(&fa->base_sprites[r][c]);
         sprite_free(&fa->logo);
+        sprite_free(&fa->portrait_dl);
+        sprite_free(&fa->portrait_diplo);
+        sprite_free(&fa->portrait_council);
+        sprite_free(&fa->diplo_landscape);
+        sprite_free(&fa->council_logo);
         fa->loaded = 0;
     }
     sprite_free(&a->console_bezel);
+    sprite_free(&a->btn_turn_dim);
+    sprite_free(&a->btn_turn_lit);
+    for (unsigned s = 0; s < 3; ++s) {
+        sprite_free(&a->btn_globe[s]);
+        sprite_free(&a->btn_grid[s]);
+        sprite_free(&a->citizen_faces[s]);
+        sprite_free(&a->menu_slats[s]);
+    }
+    sprite_free(&a->popup_chrome);
+    sprite_free(&a->screen_frame);
+    sprite_free(&a->workshop_bg);
+    sprite_free(&a->socio_icons);
+    sprite_free(&a->council_emblem);
+    sprite_free(&a->report_icons);
+    sprite_free(&a->holobook_bg);
+    sprite_free(&a->hof_bg);
 }
 
 uint32_t smac_iso_faction_color_ex(const smac_iso_assets *a, uint8_t faction_id,
@@ -204,13 +318,21 @@ void smac_iso_blit_sprite(uint32_t *fb, unsigned vw, unsigned vh,
     const int64_t right = (int64_t)dx + dst_w, bottom = (int64_t)dy + dst_h;
     const int64_t x_end = right < (int64_t)vw ? right : (int64_t)vw;
     const int64_t y_end = bottom < (int64_t)vh ? bottom : (int64_t)vh;
+    if (left >= x_end || top >= y_end)
+        return;
+    const uint64_t x_step = ((uint64_t)sp->w << 32) / dst_w;
+    const uint64_t x_start_fp = (uint64_t)(left - dx) * x_step;
     for (int64_t y = top; y < y_end; ++y) {
         const uint32_t sy = (uint32_t)(((uint64_t)(y - dy) * sp->h) / dst_h);
-        for (int64_t x = left; x < x_end; ++x) {
-            const uint32_t sx = (uint32_t)(((uint64_t)(x - dx) * sp->w) / dst_w);
-            const uint32_t px = sp->rgba[(size_t)sy * sp->w + sx];
+        const uint32_t *src_row = sp->rgba + (size_t)sy * sp->w;
+        uint32_t *dst_row = fb + (size_t)y * vw;
+        uint64_t sx_fp = x_start_fp;
+        for (int64_t x = left; x < x_end; ++x, sx_fp += x_step) {
+            uint32_t sx = (uint32_t)(sx_fp >> 32);
+            if (sx >= sp->w) sx = sp->w - 1u;
+            const uint32_t px = src_row[sx];
             if ((px & 0xFFu) >= 128u)
-                fb[(size_t)y * vw + (size_t)x] = px | 0xFFu;
+                dst_row[x] = px | 0xFFu;
         }
     }
 }

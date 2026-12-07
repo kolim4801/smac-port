@@ -104,6 +104,13 @@ typedef struct smac_ui_layout {
     smac_ui_rect ending_panel, ending_continue_btn, ending_quit_btn;
     uint8_t has_console;
     smac_ui_rect console_panel;
+    smac_ui_rect console_commlink_btn;
+    smac_ui_rect console_m_btn;
+    smac_ui_rect console_i_btn;
+    smac_ui_rect console_globe_btn;
+    smac_ui_rect console_grid_btn;
+    smac_ui_rect console_tile_preview;
+    smac_ui_rect console_stack_cards[6];
 } smac_ui_layout;
 
 void smac_ui_compute_layout(unsigned vw, unsigned vh, smac_ui_layout *out);

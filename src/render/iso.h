@@ -97,6 +97,11 @@ enum smac_iso_color_role {
 typedef struct smac_iso_faction_art {
     smac_iso_sprite base_sprites[6][4];
     smac_iso_sprite logo;
+    smac_iso_sprite portrait_dl;
+    smac_iso_sprite portrait_diplo;
+    smac_iso_sprite portrait_council;
+    smac_iso_sprite diplo_landscape;
+    smac_iso_sprite council_logo;
     uint32_t primary_rgb;
     uint32_t text_rgb;
     uint32_t border_rgb;
@@ -119,6 +124,20 @@ typedef struct smac_iso_assets {
     smac_iso_sprite ter_sprites[SMAC_TER_COUNT];
     smac_iso_faction_art faction_art[8];
     smac_iso_sprite console_bezel;
+    smac_iso_sprite btn_turn_dim;
+    smac_iso_sprite btn_turn_lit;
+    smac_iso_sprite btn_globe[3];
+    smac_iso_sprite btn_grid[3];
+    smac_iso_sprite popup_chrome;
+    smac_iso_sprite citizen_faces[3];
+    smac_iso_sprite screen_frame;
+    smac_iso_sprite workshop_bg;
+    smac_iso_sprite socio_icons;
+    smac_iso_sprite council_emblem;
+    smac_iso_sprite report_icons;
+    smac_iso_sprite holobook_bg;
+    smac_iso_sprite hof_bg;
+    smac_iso_sprite menu_slats[3];
 } smac_iso_assets;
 
 typedef struct smac_iso_camera {
@@ -142,6 +161,19 @@ int smac_iso_assets_load_faction_pcx(smac_iso_assets *a, uint8_t faction_id,
                                      const uint8_t *pcx, size_t len);
 int smac_iso_assets_load_console_pcx(smac_iso_assets *a, const uint8_t *pcx,
                                      size_t len);
+int smac_iso_assets_load_interface_pcx(smac_iso_assets *a, const uint8_t *pcx,
+                                       size_t len);
+int smac_iso_assets_load_console_extras_pcx(smac_iso_assets *a, const uint8_t *pcx,
+                                            size_t len);
+int smac_iso_assets_load_menu_pcx(smac_iso_assets *a, const uint8_t *pcx,
+                                  size_t len);
+int smac_iso_assets_load_sprite_pcx(smac_iso_sprite *out, const uint8_t *pcx, size_t len,
+                                    uint16_t sx, uint16_t sy, uint16_t sw, uint16_t sh,
+                                    int mask_cyan, int mask_magenta);
+void smac_iso_draw_tile_preview(const smac_world *w, smac_iso_assets *assets,
+                                int32_t tx, int32_t ty, uint8_t viewer_faction,
+                                uint32_t *fb, unsigned vw, unsigned vh,
+                                int32_t cx, int32_t cy, int32_t hw, int32_t hh);
 void smac_iso_assets_free_extra(smac_iso_assets *a);
 int smac_iso_assets_load_terrain_pcx(smac_iso_assets *a, const uint8_t *data,
                                      size_t len);

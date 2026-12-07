@@ -17,6 +17,16 @@ static const uint64_t CONSOLE_PCX_HASH = 0x61d87bee369df9d7ULL;
 static const uint64_t UI_FONT_HASH = 0x6c0b013a45b13ad2ULL;
 static const uint64_t CONSOLE2_X_PCX_HASH = 0xcef5f40d2628f581ULL;
 static const uint64_t CONSOLE_X_PCX_HASH = 0x16ee42258f704c17ULL;
+static const uint64_t INTERFACE_PCX_HASH = 0xb42e5a9cac4d026dULL;
+static const uint64_t CONSOLE_EXTRAS_HASH = 0x344265f7e84bd0b8ULL;
+static const uint64_t MENU_PCX_HASH = 0xb3335489bfe4daa7ULL;
+static const uint64_t DESWIN_PCX_HASH = 0x0b49956d9bea5c6eULL;
+static const uint64_t SOCWIN_PCX_HASH = 0xbcf64ffdf3c66c7fULL;
+static const uint64_t FRAME_PCX_HASH = 0xc25c8ea0f25c59bbULL;
+static const uint64_t HOLOBOOK_PCX_HASH = 0xedd7c07b7064fe21ULL;
+static const uint64_t COUNCIL_SM_PCX_HASH = 0x2bbfc2b315eb4824ULL;
+static const uint64_t REPORT_PCX_HASH = 0x8e428d982d3763c6ULL;
+static const uint64_t HOF_PCX_HASH = 0x570790aef5c3a117ULL;
 static const uint64_t BOLD_FONT_HASH = 0x00bbbb035e884870ULL;
 static const uint64_t TITLE_FONT_HASH = 0x3cb096124faefc54ULL;
 static const uint64_t SCENARIO_TXT_HASH = 0x5a57351ae2adf789ULL;
@@ -248,6 +258,57 @@ static void load_assets(smac_session *s)
             free(buf);
             if (rc == 0) break;
         }
+    }
+
+    path = find_by_hash(s->vfs, INTERFACE_PCX_HASH);
+    if (path && smac_vfs_read_file(s->vfs, path, 4u * small_limit, &buf, &len) == 0) {
+        smac_iso_assets_load_interface_pcx(&s->assets, buf, len);
+        free(buf);
+    }
+    path = find_by_hash(s->vfs, CONSOLE_EXTRAS_HASH);
+    if (path && smac_vfs_read_file(s->vfs, path, 4u * small_limit, &buf, &len) == 0) {
+        smac_iso_assets_load_console_extras_pcx(&s->assets, buf, len);
+        free(buf);
+    }
+    path = find_by_hash(s->vfs, MENU_PCX_HASH);
+    if (path && smac_vfs_read_file(s->vfs, path, 2u * small_limit, &buf, &len) == 0) {
+        smac_iso_assets_load_menu_pcx(&s->assets, buf, len);
+        free(buf);
+    }
+    path = find_by_hash(s->vfs, FRAME_PCX_HASH);
+    if (path && smac_vfs_read_file(s->vfs, path, 4u * small_limit, &buf, &len) == 0) {
+        smac_iso_assets_load_sprite_pcx(&s->assets.screen_frame, buf, len, 0, 0, 0, 0, 0, 0);
+        free(buf);
+    }
+    path = find_by_hash(s->vfs, DESWIN_PCX_HASH);
+    if (path && smac_vfs_read_file(s->vfs, path, 2u * small_limit, &buf, &len) == 0) {
+        smac_iso_assets_load_sprite_pcx(&s->assets.workshop_bg, buf, len, 23, 0, 545, 368, 0, 1);
+        free(buf);
+    }
+    path = find_by_hash(s->vfs, SOCWIN_PCX_HASH);
+    if (path && smac_vfs_read_file(s->vfs, path, 2u * small_limit, &buf, &len) == 0) {
+        smac_iso_assets_load_sprite_pcx(&s->assets.socio_icons, buf, len, 0, 0, 0, 0, 0, 1);
+        free(buf);
+    }
+    path = find_by_hash(s->vfs, COUNCIL_SM_PCX_HASH);
+    if (path && smac_vfs_read_file(s->vfs, path, small_limit, &buf, &len) == 0) {
+        smac_iso_assets_load_sprite_pcx(&s->assets.council_emblem, buf, len, 0, 0, 0, 0, 0, 0);
+        free(buf);
+    }
+    path = find_by_hash(s->vfs, REPORT_PCX_HASH);
+    if (path && smac_vfs_read_file(s->vfs, path, small_limit, &buf, &len) == 0) {
+        smac_iso_assets_load_sprite_pcx(&s->assets.report_icons, buf, len, 0, 0, 0, 0, 0, 1);
+        free(buf);
+    }
+    path = find_by_hash(s->vfs, HOLOBOOK_PCX_HASH);
+    if (path && smac_vfs_read_file(s->vfs, path, 2u * small_limit, &buf, &len) == 0) {
+        smac_iso_assets_load_sprite_pcx(&s->assets.holobook_bg, buf, len, 0, 0, 0, 0, 0, 0);
+        free(buf);
+    }
+    path = find_by_hash(s->vfs, HOF_PCX_HASH);
+    if (path && smac_vfs_read_file(s->vfs, path, 2u * small_limit, &buf, &len) == 0) {
+        smac_iso_assets_load_sprite_pcx(&s->assets.hof_bg, buf, len, 0, 0, 0, 0, 0, 0);
+        free(buf);
     }
 
     for (size_t faction_id = 1; faction_id < SMAC_SIM_MAX_FACTIONS; ++faction_id) {

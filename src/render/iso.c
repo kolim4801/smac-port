@@ -167,31 +167,241 @@ static void diamond(const canvas *c, int x, int y, int hw, int hh, uint32_t colo
         for (int dx = -span; dx <= span; ++dx) pixel(c, x + dx, y + dy, color);
     }
 }
+static uint32_t mix_rgba(uint32_t a, uint32_t b, int32_t alpha_256)
+{
+    if (alpha_256 <= 0) return a;
+    if (alpha_256 >= 256) return b;
+    uint32_t inv = (uint32_t)(256 - alpha_256);
+    uint32_t w = (uint32_t)alpha_256;
+    uint32_t r = (((a >> 24) & 255u) * inv + ((b >> 24) & 255u) * w) >> 8;
+    uint32_t g = (((a >> 16) & 255u) * inv + ((b >> 16) & 255u) * w) >> 8;
+    uint32_t bl = (((a >> 8) & 255u) * inv + ((b >> 8) & 255u) * w) >> 8;
+    return (r << 24) | (g << 16) | (bl << 8) | 255u;
+}
+static const smac_iso_swatch *valid_swatch(const smac_iso_assets *assets, enum smac_iso_biome b)
+{
+    if (!assets || !assets->has_biome[b]) return NULL;
+    const smac_iso_swatch *s = &assets->biomes[b];
+    return (s->rgba && s->width && s->height) ? s : NULL;
+}
+typedef struct {
+    const smac_iso_swatch *swatch;
+    uint32_t fill;
+    uint8_t diff; /* 0 = same, 1 = biome blend, 2 = land/sea shoreline */
+} blend_neighbor;
+static uint32_t shade_mul256(uint32_t rgba, uint32_t m)
+{
+    if (m == 256u) return rgba;
+    uint32_t r = (((rgba >> 24) & 255u) * m) >> 8;
+    uint32_t g = (((rgba >> 16) & 255u) * m) >> 8;
+    uint32_t b = (((rgba >> 8) & 255u) * m) >> 8;
+    if (r > 255u) r = 255u;
+    if (g > 255u) g = 255u;
+    if (b > 255u) b = 255u;
+    return (r << 24) | (g << 16) | (b << 8) | 255u;
+}
+static uint32_t sample_terrain_px(const smac_iso_swatch *s, uint32_t fill,
+                                  int light, int64_t wx, int64_t wy)
+{
+    if (s) {
+        int64_t sx = ((wx % s->width) + s->width) % s->width;
+        int64_t sy = ((wy % s->height) + s->height) % s->height;
+        uint32_t px = s->rgba[(size_t)sy * s->width + (size_t)sx];
+        return light == 100 ? px : shade_rgb(px, light, 100);
+    }
+    return fill;
+}
 static void draw_tri(const canvas *c, point a, point b, point d, const smac_iso_swatch *s,
                      uint32_t fill, uint32_t edge_w, uint32_t edge_v,
+                     const blend_neighbor *nb_w, const blend_neighbor *nb_v,
+                     const blend_neighbor *nb_corner,
                      int light, int32_t tx, int32_t ty) {
+    static const int8_t coast_wave[16] = {0, 2, 4, 5, 4, 2, 0, -2, -4, -5, -4, -2, 0, 1, -1, 0};
     int64_t area = cross(a, b, d.x, d.y);
     if (!area) return;
-    int64_t left = max(-c->sx, min(a.x, min(b.x, d.x))), right = min(c->vw - c->sx - 1, max(a.x, max(b.x, d.x)));
-    int64_t top = max(-c->sy, min(a.y, min(b.y, d.y))), bottom = min(c->vh - c->sy - 1, max(a.y, max(b.y, d.y)));
-    int64_t ab = max(abs(a.x - b.x), abs(a.y - b.y)), da = max(abs(d.x - a.x), abs(d.y - a.y));
-    int64_t world_x = (int64_t)tx * (c->tw / 2), world_y = (int64_t)ty * (c->th / 2);
-    for (int64_t y = top; y <= bottom; ++y)
-        for (int64_t x = left; x <= right; ++x) {
-            int64_t u = cross(b, d, x, y), v = cross(d, a, x, y), w = cross(a, b, x, y);
-            if (area > 0 ? u < 0 || v < 0 || w < 0 : u > 0 || v > 0 || w > 0) continue;
-            /* Keep the outline inside the mesh and leave the shared diagonal unmarked. */
-            uint32_t color = 0;
-            if (edge_w && llabs(w) < ab) color = edge_w;
-            else if (edge_v && llabs(v) < da) color = edge_v;
-            else if (fill && s) {
-                int64_t sx = ((world_x + x) % s->width + s->width) % s->width;
-                int64_t flat_y = (u * a.flat_y + v * b.flat_y + w * d.flat_y + area * (c->th / 2)) / area - c->th / 2;
-                int64_t sy = ((world_y + flat_y) % s->height + s->height) % s->height;
-                color = shade_rgb(s->rgba[(size_t)sy * s->width + (size_t)sx], light, 100);
-            } else color = fill;
-            if (color) pixel(c, (int)x, (int)y, color);
+    if (area < 0) {
+        point tmp = b; b = d; d = tmp;
+        uint32_t te = edge_w; edge_w = edge_v; edge_v = te;
+        const blend_neighbor *tn = nb_w; nb_w = nb_v; nb_v = tn;
+        area = -area;
+    }
+    int64_t left = max(-c->sx, min(a.x, min(b.x, d.x)));
+    int64_t right = min((int64_t)c->vw - c->sx - 1, max(a.x, max(b.x, d.x)));
+    int64_t top = max(-c->sy, min(a.y, min(b.y, d.y)));
+    int64_t bottom = min((int64_t)c->vh - c->sy - 1, max(a.y, max(b.y, d.y)));
+    if (left > right || top > bottom) return;
+
+    int64_t ab = max(abs(a.x - b.x), abs(a.y - b.y));
+    int64_t da = max(abs(d.x - a.x), abs(d.y - a.y));
+    int64_t u_row = cross(b, d, left, top);
+    int64_t v_row = cross(d, a, left, top);
+    int64_t w_row = cross(a, b, left, top);
+    int64_t du_dx = b.y - d.y, dv_dx = d.y - a.y, dw_dx = a.y - b.y;
+    int64_t du_dy = d.x - b.x, dv_dy = a.x - d.x, dw_dy = b.x - a.x;
+
+    int has_blend = (nb_w && nb_w->diff) || (nb_v && nb_v->diff) || (nb_corner && nb_corner->diff);
+    if (!s && !has_blend) {
+        for (int64_t y = top; y <= bottom; ++y) {
+            int64_t u = u_row, v = v_row, w = w_row;
+            size_t fb_idx = (size_t)(c->sy + y) * c->vw + (size_t)(c->sx + left);
+            for (int64_t x = left; x <= right; ++x, ++fb_idx) {
+                if ((u | v | w) >= 0) {
+                    /* Keep the outline inside the mesh and leave the shared diagonal unmarked. */
+                    uint32_t color = (edge_w && w < ab) ? edge_w :
+                                     (edge_v && v < da) ? edge_v : fill;
+                    if (color) {
+                        c->fb[fb_idx] = color;
+                        c->zrow[fb_idx] = c->row;
+                    }
+                }
+                u += du_dx; v += dv_dx; w += dw_dx;
+            }
+            u_row += du_dy; v_row += dv_dy; w_row += dw_dy;
         }
+        return;
+    }
+
+    int64_t world_x = (int64_t)tx * (c->tw / 2);
+    int64_t world_y = (int64_t)ty * (c->th / 2);
+    uint32_t mul = (light == 100) ? 256u : (uint32_t)((light * 256 + 50) / 100);
+    uint64_t inv_area = ((UINT64_C(1) << 24) + (uint64_t)area - 1u) / (uint64_t)area;
+    int32_t fy_bias = c->th + 64;
+    int64_t afy = (int64_t)a.flat_y + fy_bias;
+    int64_t bfy = (int64_t)b.flat_y + fy_bias;
+    int64_t dfy = (int64_t)d.flat_y + fy_bias;
+    int32_t sw = s ? s->width : 1, sh = s ? s->height : 1;
+    int32_t sx_start = s ? (int32_t)(((world_x + left) % sw + sw) % sw) : 0;
+    int32_t base_sy = s ? (int32_t)((world_y % sh + sh) % sh) : 0;
+
+    int64_t thresh_w_base = (nb_w && nb_w->diff) ? area * (nb_w->diff >= 2 ? 42 : 28) / 100 : 0;
+    int64_t thresh_v_base = (nb_v && nb_v->diff) ? area * (nb_v->diff >= 2 ? 42 : 28) / 100 : 0;
+    int64_t thresh_c = (nb_corner && nb_corner->diff) ? area * 66 / 100 : area + 1;
+    int64_t thresh_w_band = thresh_w_base > 0 ? thresh_w_base + (area >> 4) : 0;
+    int64_t thresh_v_band = thresh_v_base > 0 ? thresh_v_base + (area >> 4) : 0;
+    uint64_t inv_tw = thresh_w_base > 0 ? (UINT64_C(128) << 16) / (uint64_t)thresh_w_base : 0u;
+    uint64_t inv_tv = thresh_v_base > 0 ? (UINT64_C(128) << 16) / (uint64_t)thresh_v_base : 0u;
+    uint64_t inv_tc = (nb_corner && nb_corner->diff && area > thresh_c)
+                      ? (UINT64_C(128) << 16) / (uint64_t)(area - thresh_c) : 0u;
+    int32_t nw_w = (nb_w && nb_w->swatch) ? nb_w->swatch->width : 1;
+    int32_t nw_h = (nb_w && nb_w->swatch) ? nb_w->swatch->height : 1;
+    int32_t nv_w = (nb_v && nb_v->swatch) ? nb_v->swatch->width : 1;
+    int32_t nv_h = (nb_v && nb_v->swatch) ? nb_v->swatch->height : 1;
+    int32_t nc_w = (nb_corner && nb_corner->swatch) ? nb_corner->swatch->width : 1;
+    int32_t nc_h = (nb_corner && nb_corner->swatch) ? nb_corner->swatch->height : 1;
+    int32_t base_sy_w = (nb_w && nb_w->swatch) ? (int32_t)((world_y % nw_h + nw_h) % nw_h) : 0;
+    int32_t base_sy_v = (nb_v && nb_v->swatch) ? (int32_t)((world_y % nv_h + nv_h) % nv_h) : 0;
+    int32_t base_sy_c = (nb_corner && nb_corner->swatch) ? (int32_t)((world_y % nc_h + nc_h) % nc_h) : 0;
+    int32_t sx_w_start = (nb_w && nb_w->swatch) ? (int32_t)(((world_x + left) % nw_w + nw_w) % nw_w) : 0;
+    int32_t sx_v_start = (nb_v && nb_v->swatch) ? (int32_t)(((world_x + left) % nv_w + nv_w) % nv_w) : 0;
+    int32_t sx_c_start = (nb_corner && nb_corner->swatch) ? (int32_t)(((world_x + left) % nc_w + nc_w) % nc_w) : 0;
+
+    for (int64_t y = top; y <= bottom; ++y) {
+        int64_t u = u_row, v = v_row, w = w_row;
+        int32_t sx = sx_start, sx_w = sx_w_start, sx_v = sx_v_start, sx_c = sx_c_start;
+        int64_t wx = world_x + left;
+        size_t fb_idx = (size_t)(c->sy + y) * c->vw + (size_t)(c->sx + left);
+        for (int64_t x = left; x <= right; ++x, ++fb_idx, ++wx) {
+            if ((u | v | w) >= 0) {
+                uint32_t color;
+                if (edge_w && w < ab) {
+                    color = edge_w;
+                } else if (edge_v && v < da) {
+                    color = edge_v;
+                } else if (fill) {
+                    int64_t fy_num = u * afy + v * bfy + w * dfy;
+                    int32_t flat_y = (int32_t)(((uint64_t)fy_num * inv_area) >> 24) - fy_bias;
+                    if (s) {
+                        int32_t sy = base_sy + flat_y;
+                        while (sy < 0) sy += sh;
+                        while (sy >= sh) sy -= sh;
+                        color = shade_mul256(s->rgba[(size_t)sy * (size_t)sw + (size_t)sx], mul);
+                    } else {
+                        color = fill;
+                    }
+                    if (w < thresh_w_band) {
+                        int32_t wy = (int32_t)world_y + flat_y;
+                        int64_t tw = thresh_w_base + ((area * coast_wave[((wx >> 2) ^ (wy >> 1)) & 15]) >> 7);
+                        if (tw > 0 && w < tw) {
+                            int32_t alpha = (int32_t)(((uint64_t)(tw - w) * inv_tw) >> 16);
+                            uint32_t nc = nb_w->fill;
+                            if (nb_w->swatch) {
+                                int32_t nsy = base_sy_w + flat_y;
+                                while (nsy < 0) nsy += nw_h;
+                                while (nsy >= nw_h) nsy -= nw_h;
+                                nc = shade_mul256(nb_w->swatch->rgba[(size_t)nsy * (size_t)nw_w + (size_t)sx_w], mul);
+                            }
+                            color = mix_rgba(color, nc, alpha);
+                        }
+                    }
+                    if (v < thresh_v_band) {
+                        int32_t wy = (int32_t)world_y + flat_y;
+                        int64_t tv = thresh_v_base + ((area * coast_wave[((wx >> 1) + (wy >> 2)) & 15]) >> 7);
+                        if (tv > 0 && v < tv) {
+                            int32_t alpha = (int32_t)(((uint64_t)(tv - v) * inv_tv) >> 16);
+                            uint32_t nc = nb_v->fill;
+                            if (nb_v->swatch) {
+                                int32_t nsy = base_sy_v + flat_y;
+                                while (nsy < 0) nsy += nv_h;
+                                while (nsy >= nv_h) nsy -= nv_h;
+                                nc = shade_mul256(nb_v->swatch->rgba[(size_t)nsy * (size_t)nv_w + (size_t)sx_v], mul);
+                            }
+                            color = mix_rgba(color, nc, alpha);
+                        }
+                    }
+                    if (u > thresh_c && inv_tc) {
+                        int32_t alpha = (int32_t)(((uint64_t)(u - thresh_c) * inv_tc) >> 16);
+                        uint32_t nc = nb_corner->fill;
+                        if (nb_corner->swatch) {
+                            int32_t nsy = base_sy_c + flat_y;
+                            while (nsy < 0) nsy += nc_h;
+                            while (nsy >= nc_h) nsy -= nc_h;
+                            nc = shade_mul256(nb_corner->swatch->rgba[(size_t)nsy * (size_t)nc_w + (size_t)sx_c], mul);
+                        }
+                        color = mix_rgba(color, nc, alpha);
+                    }
+                } else {
+                    color = 0u;
+                }
+                if (color) {
+                    c->fb[fb_idx] = color;
+                    c->zrow[fb_idx] = c->row;
+                }
+            }
+            u += du_dx; v += dv_dx; w += dw_dx;
+            if (++sx == sw) sx = 0;
+            if (++sx_w == nw_w) sx_w = 0;
+            if (++sx_v == nv_w) sx_v = 0;
+            if (++sx_c == nc_w) sx_c = 0;
+        }
+        u_row += du_dy; v_row += dv_dy; w_row += dw_dy;
+    }
+}
+void smac_iso_draw_tile_preview(const smac_world *w, smac_iso_assets *assets,
+                                int32_t tx, int32_t ty, uint8_t viewer_faction,
+                                uint32_t *fb, unsigned vw, unsigned vh,
+                                int32_t cx, int32_t cy, int32_t hw, int32_t hh)
+{
+    if (!w || !fb || !vw || !vh || hw < 4 || hh < 4) return;
+    const smac_sim_tile *t = smac_world_tile_at_const(w, tx, ty);
+    if (!t || (viewer_faction && !smac_world_tile_visible(w, tx, ty, viewer_faction))) return;
+    int sight = !viewer_faction || smac_world_tile_in_sight(w, tx, ty, viewer_faction);
+    enum smac_iso_biome b = pick_biome(t, sight);
+    static const uint32_t prev_fallback[] = {
+        0x15334EFFu, 0x286481FFu, 0x887150FFu, 0x697944FFu, 0x3E743FFFu, 0xB39558FFu, 0x777779FFu, 0x995061FFu};
+    const smac_iso_swatch *sw = valid_swatch(assets, b);
+    uint32_t fill = prev_fallback[b];
+    for (int32_t dy = -hh; dy <= hh; ++dy) {
+        int32_t span = hw - (int32_t)(llabs(dy) * hw / hh);
+        int64_t py = (int64_t)cy + dy;
+        if (py < 0 || py >= vh) continue;
+        for (int32_t dx = -span; dx <= span; ++dx) {
+            int64_t px = (int64_t)cx + dx;
+            if (px < 0 || px >= vw) continue;
+            uint32_t col = sample_terrain_px(sw, fill, 105, (int64_t)tx * 40 + dx, (int64_t)ty * 20 + dy);
+            if (llabs(dx) >= span - 1 || llabs(dy) == hh) col = shade_rgb(col, 65, 100);
+            fb[(size_t)py * vw + (size_t)px] = col;
+        }
+    }
 }
 static void improvement_pixel(const canvas *c, const point m[4], int x, int y, uint32_t color) {
     int64_t px = c->sx + x, py = c->cy + y;
@@ -523,11 +733,51 @@ int smac_iso_render_world(const smac_world *w, smac_iso_assets *assets, const sm
                     continue;
                 }
                 enum smac_iso_biome b = pick_biome(t, sight);
-                const smac_iso_swatch *s = explored && assets && assets->has_biome[b] ? &assets->biomes[b] : NULL;
-                if (s && (!s->rgba || !s->width || !s->height)) s = NULL;
+                const smac_iso_swatch *s = explored ? valid_swatch(assets, b) : NULL;
                 uint32_t fill = explored ? shade_rgb(fallback[b], light, 100) : SHROUD;
                 uint32_t grid = cam->hide_grid ? 0u : (explored ? shade_rgb(0x101822FFu, light, 100) : SHROUD_GRID);
                 uint32_t edges[4] = {grid, grid, grid, grid};
+                blend_neighbor nb[4] = {0}, cnb[2] = {0};
+                if (explored) {
+                    static const int eoff[4][2] = {{1, -1}, {-1, -1}, {-1, 1}, {1, 1}};
+                    static const int coff[2][2] = {{0, -2}, {0, 2}};
+                    int cur_sea = t->altitude_level <= SMAC_MAP_SEA_LEVEL_MAX;
+                    for (int ei = 0; ei < 4; ++ei) {
+                        int64_t ngy = (int64_t)ty + eoff[ei][1];
+                        if (ngy < 0 || ngy >= (int64_t)w->axis_y) continue;
+                        int32_t ntx = wrapped_x(w, gx + eoff[ei][0]);
+                        const smac_sim_tile *nt = smac_world_tile_at_const(w, ntx, (int32_t)ngy);
+                        if (!nt || (viewer_faction && !smac_world_tile_visible(w, ntx, (int32_t)ngy, viewer_faction)))
+                            continue;
+                        int nsight = !viewer_faction || smac_world_tile_in_sight(w, ntx, (int32_t)ngy, viewer_faction);
+                        enum smac_iso_biome nb_biome = pick_biome(nt, nsight);
+                        int nsea = nt->altitude_level <= SMAC_MAP_SEA_LEVEL_MAX;
+                        if (nsea != cur_sea)
+                            nb[ei].diff = 2u;
+                        else if (s && nb_biome != b)
+                            nb[ei].diff = 1u;
+                        if (nb[ei].diff) {
+                            nb[ei].swatch = valid_swatch(assets, nb_biome);
+                            nb[ei].fill = shade_rgb(fallback[nb_biome], light, 100);
+                        }
+                    }
+                    for (int ci = 0; ci < 2; ++ci) {
+                        int64_t ngy = (int64_t)ty + coff[ci][1];
+                        if (ngy < 0 || ngy >= (int64_t)w->axis_y) continue;
+                        int32_t ntx = wrapped_x(w, gx + coff[ci][0]);
+                        const smac_sim_tile *nt = smac_world_tile_at_const(w, ntx, (int32_t)ngy);
+                        if (!nt || (viewer_faction && !smac_world_tile_visible(w, ntx, (int32_t)ngy, viewer_faction)))
+                            continue;
+                        int nsea = nt->altitude_level <= SMAC_MAP_SEA_LEVEL_MAX;
+                        if (nsea != cur_sea) {
+                            int nsight = !viewer_faction || smac_world_tile_in_sight(w, ntx, (int32_t)ngy, viewer_faction);
+                            enum smac_iso_biome nb_biome = pick_biome(nt, nsight);
+                            cnb[ci].diff = 2u;
+                            cnb[ci].swatch = valid_swatch(assets, nb_biome);
+                            cnb[ci].fill = shade_rgb(fallback[nb_biome], light, 100);
+                        }
+                    }
+                }
                 if (tx == cursor_x && ty == cursor_y) {
                     unsigned phase = (cam->anim_tick / 4u) & 7u;
                     int brightness = 72 + (int)(phase <= 4u ? phase : 8u - phase) * 7;
@@ -547,8 +797,10 @@ int smac_iso_render_world(const smac_world *w, smac_iso_assets *assets, const sm
                         }
                     }
                 }
-                draw_tri(&c, p[0], p[1], p[3], s, fill, edges[0], edges[1], light, tx, ty);
-                draw_tri(&c, p[2], p[3], p[1], s, fill, edges[2], edges[3], light, tx, ty);
+                draw_tri(&c, p[0], p[1], p[3], s, fill, edges[0], edges[1],
+                         &nb[0], &nb[1], &cnb[0], light, tx, ty);
+                draw_tri(&c, p[2], p[3], p[1], s, fill, edges[2], edges[3],
+                         &nb[2], &nb[3], &cnb[1], light, tx, ty);
                 draw_improvements(&c, p, assets, t, vis_items, light);
                 if (vis_items & SMAC_ITEM_MAGTUBE)
                     draw_magtube(&c, p, w, tx, ty, viewer_faction, light);
