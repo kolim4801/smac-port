@@ -104,6 +104,15 @@ int smac_world_tile_yield(const smac_world *w, int32_t x, int32_t y,
             }
         }
     }
+    if (faction_id > 0 && (items & (SMAC_ITEM_FUNGUS | SMAC_ITEM_MONOLITH)) &&
+        !(items & (SMAC_ITEM_BASE | SMAC_ITEM_BOREHOLE)) &&
+        smac_sim_faction_has_project(w, faction_id, "Manifold Harmonics")) {
+        int32_t pl = smac_world_faction_social(w, faction_id, SMAC_SOCIO_PLANET);
+        if (pl >= 0) ++energy;
+        if (pl >= 1) ++nutrients;
+        if (pl >= 2) ++minerals;
+        if (pl >= 3) ++energy;
+    }
     if (t->landmarks && !(items & (SMAC_ITEM_MONOLITH | SMAC_ITEM_BOREHOLE)) &&
         (sea || !(items & SMAC_ITEM_FUNGUS))) {
         if (!sea) {
@@ -163,6 +172,18 @@ static int tile_claimed(const smac_world *w, size_t base_idx, const smac_sim_til
     return 0;
 }
 
+static void apply_sea_facility_yield(int has_aqua, int has_trunk, int has_thermo,
+                                     const smac_sim_tile *tile, int64_t *n,
+                                     int64_t *m, int64_t *e)
+{
+    if (tile->altitude_level <= SMAC_MAP_SEA_LEVEL_MAX &&
+        !(tile->items & (SMAC_ITEM_BASE | SMAC_ITEM_MONOLITH | SMAC_ITEM_BOREHOLE))) {
+        if (has_aqua && (tile->items & SMAC_ITEM_FARM)) ++(*n);
+        if (has_trunk && (tile->items & SMAC_ITEM_MINE)) ++(*m);
+        if (has_thermo && (tile->items & SMAC_ITEM_SOLAR)) ++(*e);
+    }
+}
+
 void smac_sim_adjust_workers(smac_world *w, size_t base_idx)
 {
     if (!w || base_idx >= w->base_count) return;
@@ -175,6 +196,9 @@ void smac_sim_adjust_workers(smac_world *w, size_t base_idx)
     const smac_sim_tile *tiles[SMAC_SIM_BASE_RADIUS_TILES];
     tiles[0] = smac_world_tile_at_const(w, b->x, b->y);
     b->worked_mask |= 1u;
+    int has_aqua = smac_sim_base_has_facility_named(w, b, "Aquafarm");
+    int has_trunk = smac_sim_base_has_facility_named(w, b, "Subsea Trunkline");
+    int has_thermo = smac_sim_base_has_facility_named(w, b, "Thermocline Transducer");
     for (uint8_t slot = 1; slot < SMAC_SIM_BASE_RADIUS_TILES; ++slot) {
         int32_t x, y;
         slot_coordinates(b, slot, &x, &y);
@@ -182,8 +206,11 @@ void smac_sim_adjust_workers(smac_world *w, size_t base_idx)
         if (b->worked_mask & (1u << slot)) ++workers;
         smac_tile_yield v;
         scores[slot] = 0;
-        if (tiles[slot] && smac_world_tile_yield(w, x, y, b->faction_id, &v) == 0)
-            scores[slot] = 3LL * v.nutrients + 2LL * v.minerals + 2LL * v.energy;
+        if (tiles[slot] && smac_world_tile_yield(w, x, y, b->faction_id, &v) == 0) {
+            int64_t sn = v.nutrients, sm = v.minerals, se = v.energy;
+            apply_sea_facility_yield(has_aqua, has_trunk, has_thermo, tiles[slot], &sn, &sm, &se);
+            scores[slot] = 3LL * sn + 2LL * sm + 2LL * se;
+        }
     }
 
     while (workers > max_workers) {
@@ -249,6 +276,32 @@ int smac_sim_base_has_facility(const smac_sim_base *b, uint16_t id)
 static int ascii_lower(unsigned char c)
 {
     return c >= 0x41 && c <= 0x5a ? c + 0x20 : c;
+}
+
+static int contains_ci(const char *hay, const char *needle)
+{
+    if (!hay || !needle) return 0;
+    if (!*needle) return 1;
+    for (; *hay; ++hay) {
+        size_t i = 0;
+        while (hay[i] && needle[i] &&
+               ascii_lower((unsigned char)hay[i]) == ascii_lower((unsigned char)needle[i]))
+            ++i;
+        if (!needle[i]) return 1;
+    }
+    return 0;
+}
+
+int smac_sim_base_has_facility_named(const smac_world *w, const smac_sim_base *b,
+                                     const char *name_substr)
+{
+    if (!w || !b || !name_substr || !w->rules || !w->rules->facilities) return 0;
+    for (uint16_t fid = 0; fid < 128 && fid < w->rules->facility_count; ++fid) {
+        if (smac_sim_base_has_facility(b, fid) &&
+            contains_ci(w->rules->facilities[fid].name, name_substr))
+            return 1;
+    }
+    return 0;
 }
 
 static int ci_equal(const char *a, const char *b, size_t limit)
@@ -412,6 +465,9 @@ void smac_sim_recalc_base(smac_world *w, size_t base_idx)
     int32_t eco_tiles = 0;
     const smac_sim_tile *seen[SMAC_SIM_BASE_RADIUS_TILES];
     size_t seen_count = 0;
+    int has_aqua = smac_sim_base_has_facility_named(w, b, "Aquafarm");
+    int has_trunk = smac_sim_base_has_facility_named(w, b, "Subsea Trunkline");
+    int has_thermo = smac_sim_base_has_facility_named(w, b, "Thermocline Transducer");
     for (uint8_t slot = 0; slot < SMAC_SIM_BASE_RADIUS_TILES; ++slot) {
         if (!(b->worked_mask & (1u << slot))) continue;
         int32_t x, y;
@@ -430,6 +486,7 @@ void smac_sim_recalc_base(smac_world *w, size_t base_idx)
         total_n += v.nutrients;
         total_m += v.minerals;
         total_e += v.energy;
+        apply_sea_facility_yield(has_aqua, has_trunk, has_thermo, tile, &total_n, &total_m, &total_e);
     }
 
     size_t facility_count = w->rules ? w->rules->facility_count : 0;
@@ -489,6 +546,10 @@ void smac_sim_recalc_base(smac_world *w, size_t base_idx)
         if (slot == 8) bio_labs = 2;
         if (slot == 22) labs_pct -= 50;
     }
+    if (!((6 < facility_count && smac_sim_base_has_facility(b, 6)) ||
+          smac_sim_base_has_facility_named(w, b, "Energy Bank")) &&
+        smac_sim_faction_has_project(w, b->faction_id, "Planetary Energy Grid"))
+        econ_pct += 50;
     if (labs_pct < 0) labs_pct = 0;
     total_m = total_m * min_pct / 100;
 
@@ -510,7 +571,8 @@ void smac_sim_recalc_base(smac_world *w, size_t base_idx)
     if (5 < facility_count && smac_sim_base_has_facility(b, 5)) base_drones -= 2;
     if (10 < facility_count && smac_sim_base_has_facility(b, 10)) base_drones -= 2;
 
-    int32_t police = smac_world_faction_social(w, b->faction_id, SMAC_SOCIO_POLICE);
+    int32_t police = smac_world_faction_social(w, b->faction_id, SMAC_SOCIO_POLICE) +
+                     (smac_sim_base_has_facility_named(w, b, "Brood Pit") ? 2 : 0);
     int32_t police_cap = police <= -2 ? 0 : police <= 0 ? 1 : police == 1 ? 2 : 3;
     int32_t normal_police = 0, nonlethal_police = 0;
     int32_t supported = 0;

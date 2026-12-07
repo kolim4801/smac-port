@@ -276,6 +276,13 @@ int smac_sim_tile_has_friendly_sensor(const smac_world *w, int32_t x, int32_t y,
                 smac_sim_distance(w, x, y, nx, (int32_t)ny) <= 2) return 1;
         }
     }
+    for (size_t i = 0; i < w->base_count; ++i) {
+        const smac_sim_base *b = &w->bases[i];
+        if (b->alive && b->faction_id == faction_id &&
+            smac_sim_base_has_facility_named(w, b, "Geosynchronous Survey Pod") &&
+            smac_sim_distance(w, x, y, b->x, b->y) <= 2)
+            return 1;
+    }
     return 0;
 }
 
@@ -292,6 +299,9 @@ int smac_world_tile_in_sight(const smac_world *w, int32_t x, int32_t y, uint8_t 
     for (size_t i = 0; i < w->base_count; ++i) {
         const smac_sim_base *b = &w->bases[i];
         if (!b->alive || b->faction_id != faction_id) continue;
+        if (smac_sim_base_has_facility_named(w, b, "Geosynchronous Survey Pod") &&
+            smac_sim_distance(w, x, y, b->x, b->y) <= 3)
+            return 1;
         for (uint8_t slot = 0; slot < SMAC_SIM_BASE_RADIUS_TILES; ++slot) {
             int32_t dx, dy;
             smac_sim_base_radius_offset(slot, &dx, &dy);

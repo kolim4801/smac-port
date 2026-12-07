@@ -765,6 +765,13 @@ static int ascii_contains(const char *hay, const char *needle)
     }
 }
 
+static int is_stockpile_energy(const smac_rules *r, uint16_t id)
+{
+    return r && r->facilities && id < r->facility_count &&
+           !r->facilities[id].is_project && r->facilities[id].cost == 0 &&
+           ascii_contains(r->facilities[id].name, "Stockpile Energy");
+}
+
 int smac_sim_base_can_build(const smac_world *w, const smac_sim_base *b,
                             uint8_t is_facility, uint16_t item_id)
 {
@@ -783,6 +790,13 @@ int smac_sim_base_can_build(const smac_world *w, const smac_sim_base *b,
         id >= w->rules->facility_count) return 0;
     if (smac_sim_base_has_facility(b, id) ||
         !faction_has_tech(w, b->faction_id, w->rules->facilities[id].preq_idx)) return 0;
+    if (ascii_contains(w->rules->facilities[id].name, "Subspace Generator")) {
+        int32_t min_pop = smac_sim_rule_i32(w->rules, 70, 0, 10);
+        if (min_pop < 1) min_pop = 1;
+        if (!smac_sim_faction_is_alien(w, b->faction_id) ||
+            (int32_t)b->pop_size < min_pop)
+            return 0;
+    }
     if (w->rules->facilities[id].is_project) {
         if (ascii_contains(w->rules->facilities[id].name, "Ascent to Transcendence") &&
             (!(w->game_rules & SMAC_RULE_VICTORY_TRANSCENDENCE) ||
@@ -1564,65 +1578,77 @@ int smac_world_end_turn(smac_world *w)
                 smac_sim_set_default_production(w, b);
             uint16_t id = b->prod_id;
             if (smac_sim_base_can_build(w, b, b->prod_is_facility, id)) {
-                int32_t raw = b->prod_is_facility ? w->rules->facilities[id].cost :
-                              smac_sim_base_unit_raw_cost(w, b, id);
-                int64_t cost = (int64_t)(raw < 1 ? 1 : raw) * mult;
-                if (minerals >= cost) {
-                    if (b->prod_is_facility) {
-                        base_set_facility(b, id);
-                        if (id == 0) {
-                            for (size_t j = 0; j < w->base_count; ++j) {
-                                smac_sim_base *other = &w->bases[j];
-                                if (j != i && other->alive && other->faction_id == fac)
-                                    other->facilities_mask[0] &= ~UINT64_C(1);
-                            }
-                        }
-                        int is_project = w->rules->facilities[id].is_project;
-                        if (is_project) {
-                            for (size_t j = 0; j < w->base_count; ++j) {
-                                smac_sim_base *other = &w->bases[j];
-                                if (j == i || !other->alive || !other->prod_is_facility ||
-                                    other->prod_id != id) continue;
-                                smac_sim_set_default_production(w, other);
-                            }
-                            sync_datalinks_for_faction(w, fac);
-                            smac_sim_on_project_completed(w, fac, id);
-                        }
-                        smac_sim_set_default_production(w, b);
-                        minerals -= cost;
-                        if (id == 0 || is_project)
-                            smac_sim_recalc_faction_bases(w, fac);
-                        else
-                            smac_sim_recalc_base(w, i);
-                    } else {
-                        int is_colony = w->protos[id].plan == 8;
-                        int is_proto = (id >= 64 && smac_sim_proto_needs_prototyping(w, fac, id));
-                        uint32_t uid;
-                        if ((!is_colony || b->pop_size >= 2) &&
-                            !smac_sim_add_unit(w, fac, id, b->x, b->y, (int16_t)i, &uid)) {
-                            smac_sim_mark_proto_tried(w, fac, id);
-                            size_t ui;
-                            if (!smac_sim_find_unit_index(w, uid, &ui)) {
-                                smac_sim_unit *nu = &w->units[ui];
-                                smac_sim_apply_base_morale(w, b, nu);
-                                if (is_proto && nu->morale < 6) {
-                                    ++nu->morale;
-                                    if (nu->morale == 6 && w->protos[id].speed > 0) {
-                                        int32_t max_mv = smac_sim_unit_max_moves_thirds(w, nu);
-                                        if (max_mv < 0) max_mv = 0;
-                                        nu->max_moves_thirds =
-                                            (int16_t)(max_mv > INT16_MAX ? INT16_MAX : max_mv);
-                                        nu->moves_thirds = nu->max_moves_thirds;
-                                    }
+                if (b->prod_is_facility && is_stockpile_energy(w->rules, id)) {
+                    if (turn_min > 0) {
+                        int64_t stock_ec = smac_sim_faction_has_project(w, fac, "Planetary Energy Grid")
+                            ? (int64_t)turn_min * 5 / 8 : (int64_t)turn_min / 2;
+                        int64_t sum_ec = (int64_t)turn_econ + stock_ec;
+                        turn_econ = sum_ec > INT32_MAX ? INT32_MAX : (int32_t)sum_ec;
+                    }
+                    if (turn_min >= 0) minerals = b->minerals_stored;
+                } else {
+                    int32_t raw = b->prod_is_facility ? w->rules->facilities[id].cost :
+                                  smac_sim_base_unit_raw_cost(w, b, id);
+                    int64_t cost = (int64_t)(raw < 1 ? 1 : raw) * mult;
+                    if (minerals >= cost) {
+                        if (b->prod_is_facility) {
+                            base_set_facility(b, id);
+                            if (ascii_contains(w->rules->facilities[id].name, "Geosynchronous Survey Pod"))
+                                smac_sim_reveal_around(w, b->x, b->y, 3, fac);
+                            if (id == 0) {
+                                for (size_t j = 0; j < w->base_count; ++j) {
+                                    smac_sim_base *other = &w->bases[j];
+                                    if (j != i && other->alive && other->faction_id == fac)
+                                        other->facilities_mask[0] &= ~UINT64_C(1);
                                 }
                             }
-                            b = &w->bases[i];
-                            minerals -= cost;
-                            if (is_colony) {
-                                --b->pop_size;
-                                smac_sim_adjust_workers(w, i);
+                            int is_project = w->rules->facilities[id].is_project;
+                            if (is_project) {
+                                for (size_t j = 0; j < w->base_count; ++j) {
+                                    smac_sim_base *other = &w->bases[j];
+                                    if (j == i || !other->alive || !other->prod_is_facility ||
+                                        other->prod_id != id) continue;
+                                    smac_sim_set_default_production(w, other);
+                                }
+                                sync_datalinks_for_faction(w, fac);
+                                smac_sim_on_project_completed(w, fac, id);
                             }
-                            smac_sim_recalc_base(w, i);
+                            smac_sim_set_default_production(w, b);
+                            minerals -= cost;
+                            if (id == 0 || is_project)
+                                smac_sim_recalc_faction_bases(w, fac);
+                            else
+                                smac_sim_recalc_base(w, i);
+                        } else {
+                            int is_colony = w->protos[id].plan == 8;
+                            int is_proto = (id >= 64 && smac_sim_proto_needs_prototyping(w, fac, id));
+                            uint32_t uid;
+                            if ((!is_colony || b->pop_size >= 2) &&
+                                !smac_sim_add_unit(w, fac, id, b->x, b->y, (int16_t)i, &uid)) {
+                                smac_sim_mark_proto_tried(w, fac, id);
+                                size_t ui;
+                                if (!smac_sim_find_unit_index(w, uid, &ui)) {
+                                    smac_sim_unit *nu = &w->units[ui];
+                                    smac_sim_apply_base_morale(w, b, nu);
+                                    if (is_proto && nu->morale < 6) {
+                                        ++nu->morale;
+                                        if (nu->morale == 6 && w->protos[id].speed > 0) {
+                                            int32_t max_mv = smac_sim_unit_max_moves_thirds(w, nu);
+                                            if (max_mv < 0) max_mv = 0;
+                                            nu->max_moves_thirds =
+                                                (int16_t)(max_mv > INT16_MAX ? INT16_MAX : max_mv);
+                                            nu->moves_thirds = nu->max_moves_thirds;
+                                        }
+                                    }
+                                }
+                                b = &w->bases[i];
+                                minerals -= cost;
+                                if (is_colony) {
+                                    --b->pop_size;
+                                    smac_sim_adjust_workers(w, i);
+                                }
+                                smac_sim_recalc_base(w, i);
+                            }
                         }
                     }
                 }

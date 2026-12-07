@@ -37,12 +37,7 @@ static int contains_name(const char *text, const char *name)
 static int base_has_facility_named(const smac_world *w, const smac_sim_base *b,
                                    const char *name)
 {
-    if (!b || !w->rules || !w->rules->facilities) return 0;
-    for (uint16_t i = 0; i < w->rules->facility_count && i < 128; ++i) {
-        if (smac_sim_base_has_facility(b, i) &&
-            contains_name(w->rules->facilities[i].name, name)) return 1;
-    }
-    return 0;
+    return smac_sim_base_has_facility_named(w, b, name);
 }
 
 static const smac_sim_base *combat_base_at(const smac_world *w, int32_t x, int32_t y)
@@ -186,7 +181,8 @@ void smac_sim_apply_base_morale(smac_world *w, const smac_sim_base *b, smac_sim_
         if (p->triad == 0 && (base_has_facility_named(w, b, "Command Center") ||
             smac_sim_faction_has_project(w, fac, "Command Nexus"))) fac_bonus += 2;
         if (p->triad == 1 && has_naval_yard(w, b, fac)) fac_bonus += 2;
-        if (p->triad == 2 && base_has_facility_named(w, b, "Aerospace Complex"))
+        if (p->triad == 2 && (base_has_facility_named(w, b, "Aerospace Complex") ||
+            smac_sim_faction_has_project(w, fac, "Cloudbase Academy")))
             fac_bonus += 2;
         if (bio) fac_bonus += 2;
         if (!morale_exempt && soc <= -2) fac_bonus /= 2;
@@ -195,6 +191,7 @@ void smac_sim_apply_base_morale(smac_world *w, const smac_sim_base *b, smac_sim_
         fac_bonus = bio + base_has_facility_named(w, b, "Biology Lab") +
                     base_has_facility_named(w, b, "Centauri Preserve") +
                     base_has_facility_named(w, b, "Temple of Planet") +
+                    base_has_facility_named(w, b, "Brood Pit") +
                     smac_sim_faction_has_project(w, fac, "Pholus Mutagen");
         if (planet > 0) fac_bonus += planet;
     }
@@ -232,7 +229,8 @@ static int64_t base_defense_bonus(const smac_world *w, const smac_sim_base *b,
         if (dp->triad == 0 && (base_has_facility_named(w, b, "Perimeter Defense") ||
             smac_sim_faction_has_project(w, fac, "Citizens' Defense Force"))) bonus += 100;
         if (dp->triad == 1 && has_naval_yard(w, b, fac)) bonus += 100;
-        if (dp->triad == 2 && base_has_facility_named(w, b, "Aerospace Complex")) bonus += 100;
+        if (dp->triad == 2 && (base_has_facility_named(w, b, "Aerospace Complex") ||
+            smac_sim_faction_has_project(w, fac, "Cloudbase Academy"))) bonus += 100;
         if (base_has_facility_named(w, b, "Tachyon Field")) bonus += 100;
     }
     return bonus ? bonus : rule_percent(w, 21, 25);
@@ -269,6 +267,20 @@ static int64_t scale_combat_strength(int64_t strength, int32_t scale)
 static const char psi_attack_project[] = "Dream Twister";
 static const char psi_defense_project[] = "Neural Amplifier";
 
+static int count_nearby_flechette(const smac_world *w, int32_t x, int32_t y, uint8_t fac)
+{
+    if (!fac || fac >= SMAC_SIM_MAX_FACTIONS) return 0;
+    int count = 0;
+    for (size_t i = 0; i < w->base_count && count < 8; ++i) {
+        const smac_sim_base *b = &w->bases[i];
+        if (b->alive && b->faction_id == fac &&
+            base_has_facility_named(w, b, "Flechette Defense System") &&
+            smac_sim_distance(w, x, y, b->x, b->y) <= 2)
+            ++count;
+    }
+    return count;
+}
+
 void smac_sim_compute_combat_strengths(const smac_world *w, const smac_sim_unit *att,
                                        const smac_sim_unit *def, const smac_sim_tile *dst,
                                        int use_nerve_gas, int64_t *out_atk, int64_t *out_dfs)
@@ -297,6 +309,9 @@ void smac_sim_compute_combat_strengths(const smac_world *w, const smac_sim_unit 
             int32_t def_planet = smac_world_faction_social(w, def->faction_id, SMAC_SOCIO_PLANET);
             int64_t fungus = dp->is_psi_weapon || !def->faction_id ? 50 :
                 clamp_combat_value(def_planet * planet_bonus, -50, 50);
+            if (fungus < 0 && base && base->faction_id == def->faction_id &&
+                base_has_facility_named(w, base, "Brood Pit"))
+                fungus = 0;
             dfs = apply_bonus(dfs, fungus);
         }
         if (smac_sim_proto_is_fungal_tower(w, def->proto_id)) dfs = apply_bonus(dfs, 50);
@@ -351,6 +366,11 @@ void smac_sim_compute_combat_strengths(const smac_world *w, const smac_sim_unit 
             dfs = apply_bonus(dfs, 25);
         if ((def_abil & SMAC_ABIL_AAA) && ap->triad == 2)
             dfs = apply_bonus(dfs, rule_percent(w, 39, 100));
+        if (combat_is_missile(w, ap)) {
+            int count = count_nearby_flechette(w, def->x, def->y, def->faction_id);
+            for (int fi = 0; fi < count; ++fi)
+                dfs = apply_bonus(dfs, 50);
+        }
         if (use_nerve_gas && (att_abil & SMAC_ABIL_NERVE_GAS) && def->faction_id)
             atk = apply_bonus(atk, 50);
     }
@@ -373,6 +393,9 @@ void smac_sim_compute_combat_strengths(const smac_world *w, const smac_sim_unit 
     if (def_soc == 2 || def_soc == 3) ++def_morale;
     if (base && base->faction_id == def->faction_id &&
         base_has_facility_named(w, base, "Children's Creche")) ++def_morale;
+    if (dp->is_psi_weapon && base && base->faction_id == def->faction_id &&
+        base_has_facility_named(w, base, "Brood Pit") && def_morale < 2)
+        def_morale = 2;
     if ((att_abil & SMAC_ABIL_SOPORIFIC) && def->faction_id && !dp->is_psi_weapon)
         def_morale -= 2;
 
@@ -1015,6 +1038,17 @@ static int intercept_special_missile(smac_world *w, smac_sim_unit *missile,
             b->facilities_mask[f / 64] &= ~(UINT64_C(1) << (f % 64));
             smac_sim_kill_unit(w, missile);
             smac_sim_recalc_base(w, i);
+            return 1;
+        }
+    }
+    for (size_t i = 0; i < w->base_count; ++i) {
+        const smac_sim_base *b = &w->bases[i];
+        if (b->alive && b->faction_id > 0 && b->faction_id != missile->faction_id &&
+            b->faction_id < SMAC_SIM_MAX_FACTIONS && threatened[b->faction_id] &&
+            smac_sim_distance(w, x, y, b->x, b->y) <= 2 &&
+            base_has_facility_named(w, b, "Flechette Defense System") &&
+            smac_rng_below(&w->rng, 2) == 0) {
+            smac_sim_kill_unit(w, missile);
             return 1;
         }
     }

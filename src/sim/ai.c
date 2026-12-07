@@ -406,6 +406,7 @@ static int32_t ai_prod_score(const smac_world *w, const smac_sim_base *b,
         if (name_contains(f->name, "Ascent to Transcendence")) score += 80;
         return score < 15 ? 15 : score;
     }
+    if (f->cost <= 0) return 5;
     int build = gov_flags & SMAC_GOV_BUILD ? 15 : 0;
     int discover = gov_flags & SMAC_GOV_DISCOVER ? 15 : 0;
     int conquer = gov_flags & SMAC_GOV_CONQUER ? 15 : 0;

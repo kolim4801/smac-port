@@ -82,6 +82,8 @@ int32_t smac_sim_base_free_support(const smac_world *w, uint8_t faction_id);
 int smac_sim_unit_needs_support(const smac_world *w, const smac_sim_unit *u);
 uint32_t smac_sim_unit_abilities(const smac_world *w, const smac_sim_unit *u);
 int smac_sim_base_has_facility(const smac_sim_base *b, uint16_t id);
+int smac_sim_base_has_facility_named(const smac_world *w, const smac_sim_base *b,
+                                     const char *name_substr);
 int smac_sim_populate_protos_from_rules(smac_world *w, const smac_rules *rules);
 void smac_sim_sync_active_seat(smac_world *w);
 int smac_sim_terraform_tile_legal(const smac_world *w, const smac_sim_unit *u, uint8_t terrain_idx);

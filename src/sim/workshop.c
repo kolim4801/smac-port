@@ -336,6 +336,10 @@ int32_t smac_sim_base_unit_raw_cost(const smac_world *w, const smac_sim_base *b,
         int32_t pct = smac_sim_rule_i32(w->rules, 14u + p->triad, 0, 50);
         if (pct > 0) cost += (cost * pct + 50) / 100;
     }
+    if (p->is_psi_weapon && smac_sim_base_has_facility_named(w, b, "Brood Pit")) {
+        cost = cost * 3 / 4;
+        if (cost < 1) cost = 1;
+    }
     return (int32_t)cost;
 }
 
