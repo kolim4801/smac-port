@@ -99,6 +99,16 @@ target_link_libraries(test_vfs PRIVATE smac_vfs smac_core)
 add_test(NAME vfs COMMAND test_vfs)
 set_tests_properties(vfs PROPERTIES TIMEOUT 180)
 
+# L5-05: all decoder/loader rejections and populated output preservation;
+# bounded synthetic inputs only, with leak checks enabled.
+add_executable(test_malformed test_malformed.c)
+target_include_directories(test_malformed PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_compile_options(test_malformed PRIVATE -std=c11 -Wall -Wextra -Wpedantic -Werror)
+target_link_libraries(test_malformed PRIVATE
+  smac_sim smac_render smac_audio smac_rules smac_fmt smac_vfs smac_core m)
+add_test(NAME malformed COMMAND test_malformed)
+set_tests_properties(malformed PROPERTIES TIMEOUT 180)
+
 # L1-PCX: bounded ZSoft v5 8-bpp RLE PCX decoder and opt-in 760-file corpus test.
 add_executable(test_pcx test_pcx.c)
 target_include_directories(test_pcx PRIVATE ${CMAKE_SOURCE_DIR}/src)
