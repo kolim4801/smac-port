@@ -101,6 +101,16 @@ static int load_world(smac_session *s, const smac_session_cfg *cfg)
     size_t len = 0;
     const char *scenario = cfg->scenario_rel;
 
+    if (cfg->use_worldgen) {
+        if ((cfg->scenario_rel && *cfg->scenario_rel) ||
+            (cfg->map_rel && *cfg->map_rel))
+            return -1;
+
+        uint8_t human_mask = cfg->human_mask ? cfg->human_mask : 0x02u;
+        return smac_world_init_generated(&s->world, &s->rules, &cfg->gen_opts,
+                                         seed, human_mask);
+    }
+
     if (scenario && *scenario) {
         int rc = *scenario == '/'
             ? read_external_file(scenario, SMAC_SAV_MAX_FILE_BYTES, &buf, &len)

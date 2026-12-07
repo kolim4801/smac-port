@@ -3,6 +3,7 @@
 #define SMAC_UI_SESSION_H
 
 #include "rules/rules.h"
+#include "sim/world.h"
 #include "ui/game_ui.h"
 #include "vfs/vfs.h"
 
@@ -19,6 +20,8 @@ typedef struct smac_session_cfg {
     uint64_t seed;              /* deterministic RNG seed */
     unsigned vw;
     unsigned vh;
+    uint8_t use_worldgen;
+    smac_world_gen_opts gen_opts;
 } smac_session_cfg;
 
 typedef struct smac_session {

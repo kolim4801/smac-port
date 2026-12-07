@@ -115,6 +115,15 @@ static void usage(FILE *out)
           "  --ruleset R        smac|smax (default: smac)\n"
           "  --map RELPATH      relative map path inside data-dir\n"
           "  --scenario PATH    scenario/save path (relative to data-dir or absolute)\n"
+          "  --generate         generate a world (requires --data-dir, excludes --map and --scenario)\n"
+          "  --world-size N     generated world size (0..4, default: 2)\n"
+          "  --ocean N          generated ocean level (0..2, default: 1)\n"
+          "  --erosion N        generated erosion level (0..2, default: 1)\n"
+          "  --clouds N         generated cloud cover (0..2, default: 1)\n"
+          "  --native-life N    generated native life level (0..2, default: 1)\n"
+          "  --difficulty N     generated game difficulty (0..5, default: 2)\n"
+          "  --no-landmarks     disable landmarks with --generate\n"
+          "  --random-events    enable random events with --generate\n"
           "  --save-path PATH   checkpoint save file (default: ./smacport-save.smac)\n"
           "  --humans MASK      hex/dec human faction bitmask (bits 1..7, default: 0x02)\n"
           "  --seed N           64-bit RNG seed (hex or dec, default: 0x534d4143)\n"
@@ -296,7 +305,30 @@ int main(int argc, char **argv)
   int have_seed = 0;
   const char *settings_path = "smacport.ini";
   const char *save_path = "smacport-save.smac";
-  smac_session_cfg scfg = {0};
+  smac_session_cfg scfg = {
+    .gen_opts = {
+      .world_size_idx = 2,
+      .ocean_level = 1,
+      .erosion_level = 1,
+      .cloud_cover = 1,
+      .native_life = 1,
+      .difficulty = 2,
+      .game_rules = SMAC_RULE_DEFAULT_VICTORY,
+    },
+  };
+  int has_gen_opt = 0;
+  const struct {
+    const char *name;
+    uint32_t max;
+    uint8_t *dest;
+  } gen_options[] = {
+    {"--world-size", 4, &scfg.gen_opts.world_size_idx},
+    {"--ocean", 2, &scfg.gen_opts.ocean_level},
+    {"--erosion", 2, &scfg.gen_opts.erosion_level},
+    {"--clouds", 2, &scfg.gen_opts.cloud_cover},
+    {"--native-life", 2, &scfg.gen_opts.native_life},
+    {"--difficulty", 5, &scfg.gen_opts.difficulty},
+  };
   const char *screenshot_path = NULL;
   smac_log_level lvl = SMAC_LOG_INFO;
   enum smac_render_path path = SMAC_RENDER_AUTO;
@@ -321,6 +353,20 @@ int main(int argc, char **argv)
     }
     if (strcmp(argv[i], "--headless") == 0) {
       headless = 1;
+      continue;
+    }
+    if (strcmp(argv[i], "--generate") == 0) {
+      scfg.use_worldgen = 1;
+      continue;
+    }
+    if (strcmp(argv[i], "--no-landmarks") == 0) {
+      scfg.gen_opts.no_landmarks = 1;
+      has_gen_opt = 1;
+      continue;
+    }
+    if (strcmp(argv[i], "--random-events") == 0) {
+      scfg.gen_opts.game_rules |= SMAC_RULE_RANDOM_EVENTS;
+      has_gen_opt = 1;
       continue;
     }
     if (i + 1 >= argc) {
@@ -424,11 +470,40 @@ int main(int argc, char **argv)
       screenshot_path = argv[++i];
       continue;
     }
+    size_t opt;
+    for (opt = 0; opt < sizeof gen_options / sizeof gen_options[0]; opt++) {
+      if (strcmp(argv[i], gen_options[opt].name) == 0)
+        break;
+    }
+    if (opt < sizeof gen_options / sizeof gen_options[0]) {
+      uint32_t v;
+
+      if (!parse_u32(argv[++i], &v) || v > gen_options[opt].max) {
+        fprintf(stderr, "smacport: invalid %s value: %s\n",
+                gen_options[opt].name, argv[i]);
+        return 2;
+      }
+      *gen_options[opt].dest = (uint8_t)v;
+      has_gen_opt = 1;
+      continue;
+    }
     fprintf(stderr, "smacport: unknown option: %s\n", argv[i]);
     usage(stderr);
     return 2;
   }
 
+  if (has_gen_opt && !scfg.use_worldgen) {
+    fprintf(stderr, "smacport: world generation options require --generate\n");
+    return 2;
+  }
+  if (scfg.use_worldgen && (scfg.map_rel || scfg.scenario_rel)) {
+    fprintf(stderr, "smacport: --generate cannot be combined with --map or --scenario\n");
+    return 2;
+  }
+  if (scfg.use_worldgen && !scfg.data_dir) {
+    fprintf(stderr, "smacport: --generate requires --data-dir\n");
+    return 2;
+  }
   if (screenshot_path != NULL && scfg.data_dir == NULL) {
     fprintf(stderr, "smacport: --screenshot requires --data-dir\n");
     return 2;
