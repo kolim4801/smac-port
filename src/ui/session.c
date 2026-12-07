@@ -423,6 +423,29 @@ static int apply_start_screen(smac_session *s, const smac_session_cfg *cfg)
     return 0;
 }
 
+static uint64_t built_projects_mask(const smac_world *w)
+{
+    if (!w || !w->rules || !w->rules->facilities) return 0u;
+    size_t first = w->rules->facility_count;
+    for (size_t i = 0; i < w->rules->facility_count && i < 128u; ++i) {
+        if (w->rules->facilities[i].is_project) {
+            first = i;
+            break;
+        }
+    }
+    if (first >= w->rules->facility_count) return 0u;
+    uint64_t mask = 0u;
+    for (size_t b = 0; b < w->base_count; ++b) {
+        const smac_sim_base *base = &w->bases[b];
+        if (!base->alive) continue;
+        for (size_t pid = first; pid < w->rules->facility_count && pid - first < 64u && pid < 128u; ++pid) {
+            if (base->facilities_mask[pid / 64u] & (UINT64_C(1) << (pid % 64u)))
+                mask |= UINT64_C(1) << (pid - first);
+        }
+    }
+    return mask;
+}
+
 int smac_session_open(smac_session *s, const smac_session_cfg *cfg, smac_seats *seats_opt)
 {
     if (!s || !cfg || !cfg->data_dir || !*cfg->data_dir || !cfg->vw || !cfg->vh)
@@ -493,6 +516,14 @@ int smac_session_open(smac_session *s, const smac_session_cfg *cfg, smac_seats *
                     (cfg->has_seed ? cfg->seed : UINT64_C(0x534d4143)) ^ UINT64_C(0xA0D10));
     (void)smac_audio_set_theme(&tmp.audio,
         tmp.world.ruleset_is_expansion ? SMAC_AUDIO_THEME_SET_A : SMAC_AUDIO_THEME_START);
+    smac_movie_index_init(&tmp.movie_index);
+    (void)smac_movie_index_load(&tmp.movie_index, tmp.vfs);
+    smac_movie_init(&tmp.movie);
+    if (tmp.world.victory_type != SMAC_VICTORY_NONE ||
+        tmp.ui.screen == SMAC_UI_SCREEN_ENDING)
+        tmp.ending_movie_shown = 1u;
+    tmp.world.rules = &tmp.rules;
+    tmp.project_movies_shown = built_projects_mask(&tmp.world);
 
     smac_session_close(s);
     *s = tmp;
@@ -507,6 +538,7 @@ fail:
 void smac_session_close(smac_session *s)
 {
     if (!s) return;
+    smac_movie_close(&s->movie);
     smac_audio_free(&s->audio);
     free(s->fb);
     smac_ui_free(&s->ui);
@@ -536,6 +568,8 @@ int smac_session_format_scenario_msg(const smac_session *s, smac_scenario_msg_ki
 int smac_session_render(smac_session *s)
 {
     if (!s || !s->loaded || !s->fb) return -1;
+    if (s->movie.active)
+        return smac_movie_render(&s->movie, s->fb, s->vw, s->vh, &s->assets);
     return smac_ui_render(&s->ui, &s->world, &s->assets, s->fb, s->vw, s->vh);
 }
 
@@ -580,4 +614,123 @@ size_t smac_session_mix_audio(smac_session *s, int16_t *out_stereo, size_t frame
 {
     if (!s || !s->loaded) return 0u;
     return smac_audio_mix(&s->audio, out_stereo, frames);
+}
+
+int smac_session_play_intro_movie(smac_session *s)
+{
+    if (!s || !s->loaded) return -1;
+    uint64_t hashes[3] = {
+        s->world.ruleset_is_expansion ? SMAC_MOVIE_HASH_OPENINGX : SMAC_MOVIE_HASH_OPENING,
+        SMAC_MOVIE_HASH_OPENING,
+        SMAC_MOVIE_HASH_OPEN
+    };
+    for (size_t i = 0u; i < 3u; ++i) {
+        if (smac_movie_open_vfs_hash(&s->movie, s->vfs, hashes[i], &s->audio) == 0)
+            return 0;
+    }
+    return -1;
+}
+
+int smac_session_play_project_movie(smac_session *s, int32_t project_index)
+{
+    if (!s || !s->loaded || project_index < 0) return -1;
+    uint64_t h = smac_movie_index_lookup(&s->movie_index, project_index);
+    if (!h) return -1;
+    return smac_movie_open_vfs_hash(&s->movie, s->vfs, h, &s->audio);
+}
+
+int smac_session_play_ending_movie(smac_session *s)
+{
+    if (!s || !s->loaded) return -1;
+    uint64_t h;
+    if (s->world.victory_type == SMAC_VICTORY_DEFEAT ||
+        s->world.victory_type == SMAC_VICTORY_TIME ||
+        s->world.victory_type == SMAC_VICTORY_RETIREMENT) {
+        uint8_t fac = s->ui.viewer_faction;
+        const smac_faction *fr = smac_world_faction_rules(&s->world, fac);
+        int is_alien = 0;
+        if (fr) {
+            for (size_t m = 0u; m < fr->mod_count && m < SMAC_RULES_MAX_MODS; ++m) {
+                if (smac_txt_ieq(fr->mods[m].kind, "ALIEN")) {
+                    is_alien = 1;
+                    break;
+                }
+            }
+        }
+        int is_female = fr && (fr->leader_gender[0] == 'F' || fr->leader_gender[0] == 'f');
+        if (is_alien) h = SMAC_MOVIE_HASH_DEFEAT_A;
+        else if (is_female) h = SMAC_MOVIE_HASH_DEFEAT_W;
+        else h = SMAC_MOVIE_HASH_DEFEAT_M;
+    } else if (s->world.victory_type == SMAC_VICTORY_CONQUEST) {
+        h = SMAC_MOVIE_HASH_VICTORY_A;
+    } else {
+        h = SMAC_MOVIE_HASH_VICTORY_B;
+    }
+    return smac_movie_open_vfs_hash(&s->movie, s->vfs, h, &s->audio);
+}
+
+static void check_world_movie_triggers(smac_session *s)
+{
+    if (!s || !s->loaded || s->movie.active) return;
+
+    uint64_t cur = built_projects_mask(&s->world);
+    uint64_t added = cur & ~s->project_movies_shown;
+    if (added) {
+        for (int32_t p = 0; p < 64; ++p) {
+            uint64_t bit = UINT64_C(1) << (unsigned)p;
+            if (!(added & bit)) continue;
+            s->project_movies_shown |= bit;
+            if (smac_session_play_project_movie(s, p) == 0) return;
+        }
+    }
+
+    if (!s->ending_movie_shown && s->ui.screen == SMAC_UI_SCREEN_ENDING) {
+        s->ending_movie_shown = 1u;
+        (void)smac_session_play_ending_movie(s);
+    }
+}
+
+int smac_session_tick(smac_session *s, uint32_t dt_ms)
+{
+    if (!s || !s->loaded) return 0;
+    if (s->movie.active) {
+        int was_paused = s->movie.paused;
+        uint32_t prev_frame = s->movie.frames_shown;
+        int still = smac_movie_step(&s->movie, dt_ms);
+        if (!still || (!was_paused && s->movie.frames_shown != prev_frame))
+            return 1;
+        return 0;
+    }
+    check_world_movie_triggers(s);
+    return s->movie.active ? 1 : 0;
+}
+
+int smac_session_handle_event(smac_session *s, smac_seats *seats,
+                              const smac_input_event *ev)
+{
+    if (!s || !s->loaded || !ev) return 0;
+    if (s->movie.active) {
+        if (seats && ev->device >= 0 && !smac_seats_authoritative(seats, ev->device))
+            return 0;
+        switch (ev->cmd) {
+        case SMAC_CMD_MENU:
+        case SMAC_CMD_CONTEXT:
+            smac_movie_toggle_pause(&s->movie);
+            return 1;
+        case SMAC_CMD_SELECT:
+        case SMAC_CMD_CANCEL:
+        case SMAC_CMD_NAV_BACK:
+            smac_movie_skip(&s->movie);
+            return 1;
+        default:
+            return 0;
+        }
+    }
+    int handled = smac_ui_handle_event(&s->ui, &s->world, seats, ev);
+    if (handled > 0) {
+        if (ev->cmd == SMAC_CMD_MENU || ev->cmd == SMAC_CMD_SELECT)
+            (void)smac_audio_play_cue(&s->audio, SMAC_AUDIO_CUE_MENU_CLICK);
+        check_world_movie_triggers(s);
+    }
+    return handled;
 }

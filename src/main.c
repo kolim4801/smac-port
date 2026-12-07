@@ -50,6 +50,9 @@ static void on_tick(void *user, uint32_t index)
   (void)index;
   if (a->has_session) {
     ++a->session.ui.anim_tick;
+    uint32_t dt_ms = (index % 3u) == 0u ? 16u : 17u;
+    if (smac_session_tick(&a->session, dt_ms) > 0)
+      a->dirty = 1;
     if (a->session.ui.screen == SMAC_UI_SCREEN_MAP &&
         (a->session.ui.anim_tick % 6u) == 0u)
       a->dirty = 1;
@@ -65,12 +68,8 @@ static void on_tick(void *user, uint32_t index)
              (unsigned)index, smac_command_name(ev.cmd), ev.device,
              ev.player);
     if (a->has_session) {
-      if (smac_ui_handle_event(&a->session.ui, &a->session.world,
-                               smac_input_seats(a->input), &ev) > 0) {
+      if (smac_session_handle_event(&a->session, smac_input_seats(a->input), &ev) > 0)
         a->dirty = 1;
-        if (ev.cmd == SMAC_CMD_MENU || ev.cmd == SMAC_CMD_SELECT)
-          (void)smac_session_play_cue(&a->session, SMAC_AUDIO_CUE_MENU_CLICK);
-      }
       if (a->session.ui.quit_requested) {
         SDL_Event q;
 
