@@ -367,3 +367,11 @@ add_executable(test_long_game test_long_game.c)
 target_include_directories(test_long_game PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(test_long_game PRIVATE smac_sim smac_rules smac_fmt smac_vfs smac_core m)
 add_test(NAME long_game COMMAND test_long_game)
+
+add_executable(test_parity_matrix test_parity_matrix.c)
+target_include_directories(test_parity_matrix PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(test_parity_matrix PRIVATE smac_ui smac_sim smac_render smac_audio smac_rules smac_fmt smac_vfs smac_input smac_core PkgConfig::SDL2 m)
+add_test(NAME parity_matrix COMMAND test_parity_matrix)
+set_tests_properties(parity_matrix PROPERTIES
+  TIMEOUT 180
+  ENVIRONMENT "SDL_VIDEODRIVER=offscreen;SDL_AUDIODRIVER=dummy;ASAN_OPTIONS=detect_leaks=0")
