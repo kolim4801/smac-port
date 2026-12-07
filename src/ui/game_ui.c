@@ -86,7 +86,7 @@ void smac_ui_scrub_drafts(smac_ui_state *ui) {
     ui->probe_unit_id = 0;
     ui->probe_target_x = ui->probe_target_y = 0;
     ui->probe_focus_zone = ui->probe_mission_cursor = ui->probe_opt_row = ui->probe_btn_idx = 0;
-    ui->probe_frame_faction = ui->probe_high_security = 0;
+    ui->probe_frame_faction = ui->probe_high_security = ui->probe_target_faction = 0;
     ui->probe_target_tech = ui->probe_target_facility = -1;
     ui->research_focus_zone = ui->research_cursor = ui->research_scroll = ui->research_btn_idx = 0;
     ui->dl_focus_zone = ui->dl_category = ui->dl_btn_idx = 0;

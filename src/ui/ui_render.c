@@ -442,6 +442,7 @@ static void draw_ending(canvas c, const smac_ui_layout *lay, const smac_ui_state
         [SMAC_VICTORY_TIME] = "MANDATORY RETIREMENT",
         [SMAC_VICTORY_RETIREMENT] = "FACTION RETIRED",
         [SMAC_VICTORY_DEFEAT] = "DEFEAT",
+        [SMAC_VICTORY_PROGENITOR] = "PROGENITOR VICTORY",
     };
     const char *title = w->victory_type < SMAC_VICTORY_COUNT ? titles[w->victory_type] : NULL;
     if (smac_world_is_cooperative_victory(w)) title = titles[SMAC_VICTORY_COOPERATIVE];

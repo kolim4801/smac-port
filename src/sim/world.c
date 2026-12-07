@@ -562,6 +562,7 @@ int smac_sim_add_base(smac_world *w, uint8_t faction_id, int32_t x, int32_t y,
     size_t i = w->base_count++;
     w->bases[i] = base;
     w->factions[faction_id].eliminated = 0;
+    w->factions[faction_id].captured_by = 0;
     ++w->next_base_id;
     t->items |= SMAC_ITEM_BASE;
     const smac_sim_tile *center = t;

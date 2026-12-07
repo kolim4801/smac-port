@@ -108,6 +108,12 @@ static unsigned mask_popcount(uint8_t mask)
     return count;
 }
 
+static int is_winning_victory(uint8_t type)
+{
+    return (type >= SMAC_VICTORY_CONQUEST && type <= SMAC_VICTORY_TIME) ||
+           type == SMAC_VICTORY_PROGENITOR;
+}
+
 static uint8_t coop_winners_mask(const smac_world *w, uint8_t primary)
 {
     uint8_t mask = (uint8_t)(1u << primary);
@@ -240,9 +246,33 @@ int32_t smac_world_corner_market_cost(const smac_world *w, uint8_t fac)
     return sum < 1000 ? 1000 : clamp_i32(sum);
 }
 
+int32_t smac_world_subspace_generator_count(const smac_world *w, uint8_t faction_id)
+{
+    if (!live_fac(w, faction_id) || !smac_sim_faction_is_alien(w, faction_id)) return 0;
+    int32_t min_pop = smac_sim_rule_i32(w->rules, 70, 0, 10);
+    if (min_pop < 1) min_pop = 1;
+    int32_t count = 0;
+    for (size_t i = 0; i < w->base_count; ++i) {
+        const smac_sim_base *b = &w->bases[i];
+        if (b->alive && b->faction_id == faction_id && (int32_t)b->pop_size >= min_pop &&
+            smac_sim_base_has_facility_named(w, b, "Subspace Generator"))
+            ++count;
+    }
+    return count;
+}
+
+uint8_t smac_world_leader_captor(const smac_world *w, uint8_t faction_id)
+{
+    if (!w || !faction_id || faction_id >= SMAC_SIM_MAX_FACTIONS ||
+        !w->factions[faction_id].active || !w->factions[faction_id].eliminated)
+        return 0;
+    return w->factions[faction_id].captured_by;
+}
+
 int smac_world_can_corner_market(const smac_world *w, uint8_t fac)
 {
     if (!live_fac(w, fac) || w->victory_type || w->game_continued ||
+        smac_sim_faction_is_alien(w, fac) ||
         !(w->game_rules & SMAC_RULE_VICTORY_ECONOMIC) ||
         w->corner_market_faction || !faction_has_hq(w, fac)) return 0;
     int32_t eco_tech = smac_sim_rule_tech_idx(w->rules, 58);
@@ -288,7 +318,7 @@ void smac_sim_repair_active_faction(smac_world *w)
     smac_sim_sync_active_seat(w);
 }
 
-void smac_sim_check_eliminations(smac_world *w)
+void smac_sim_check_eliminations_by(smac_world *w, uint8_t killer_faction)
 {
     if (!w || !w->turn) return;
     uint8_t dead_mask = 0;
@@ -299,16 +329,31 @@ void smac_sim_check_eliminations(smac_world *w)
     }
     for (uint8_t f = 1; f < SMAC_SIM_MAX_FACTIONS; ++f) {
         if (!(dead_mask & (1u << f))) continue;
+        if (killer_faction > 0 && killer_faction != f &&
+            killer_faction < SMAC_SIM_MAX_FACTIONS && live_fac(w, killer_faction) &&
+            !(dead_mask & (1u << killer_faction)))
+            w->factions[f].captured_by = killer_faction;
+        else
+            w->factions[f].captured_by = 0;
         for (size_t i = 0; i < w->unit_count; ++i)
             if (w->units[i].alive && w->units[i].faction_id == f)
                 smac_sim_kill_unit(w, &w->units[i]);
     }
+    for (uint8_t k = 1; k < SMAC_SIM_MAX_FACTIONS; ++k)
+        if (w->factions[k].eliminated && w->factions[k].captured_by &&
+            (dead_mask & (1u << w->factions[k].captured_by)))
+            w->factions[k].captured_by = 0;
     for (uint8_t f = 1; f < SMAC_SIM_MAX_FACTIONS; ++f)
         if (dead_mask & (1u << f)) cleanup_dead_council_and_corner(w, f);
     smac_sim_prune_stale_offers(w);
     smac_sim_check_corner_foil(w);
     (void)smac_world_check_victory(w);
     smac_sim_repair_active_faction(w);
+}
+
+void smac_sim_check_eliminations(smac_world *w)
+{
+    smac_sim_check_eliminations_by(w, 0);
 }
 
 void smac_sim_on_project_completed(smac_world *w, uint8_t fac, uint16_t fac_id)
@@ -369,6 +414,17 @@ int smac_world_check_victory(smac_world *w)
             if (!w->council_defied_mask) {
                 w->council_supreme_leader = 0;
                 record_victory(w, SMAC_VICTORY_DIPLOMATIC, leader, coop_winners_mask(w, leader));
+                return 1;
+            }
+        }
+    }
+    if (w->game_rules & SMAC_RULE_VICTORY_TRANSCENDENCE) {
+        int32_t need = smac_sim_rule_i32(w->rules, 71, 0, 6);
+        if (need < 1) need = 1;
+        for (uint8_t f = 1; f < SMAC_SIM_MAX_FACTIONS; ++f) {
+            if (live_fac(w, f) && smac_sim_faction_is_alien(w, f) &&
+                smac_world_subspace_generator_count(w, f) >= need) {
+                record_victory(w, SMAC_VICTORY_PROGENITOR, f, (uint8_t)(1u << f));
                 return 1;
             }
         }
@@ -457,8 +513,7 @@ int smac_world_is_cooperative_victory(const smac_world *w)
 
 int smac_world_can_continue(const smac_world *w)
 {
-    if (!w || w->victory_type < SMAC_VICTORY_CONQUEST ||
-        w->victory_type > SMAC_VICTORY_TIME || w->game_continued) return 0;
+    if (!w || !is_winning_victory(w->victory_type) || w->game_continued) return 0;
     for (uint8_t f = 1; f < SMAC_SIM_MAX_FACTIONS; ++f)
         if (live_fac(w, f)) return 1;
     return 0;
@@ -483,8 +538,7 @@ int smac_world_compute_score(const smac_world *w, uint8_t fac, smac_score_report
         .faction_id = fac,
         .difficulty = f->difficulty,
         .victory_type = w->victory_type,
-        .is_winner = (w->victory_type >= SMAC_VICTORY_CONQUEST &&
-                      w->victory_type <= SMAC_VICTORY_TIME) &&
+        .is_winner = is_winning_victory(w->victory_type) &&
                      (w->victory_faction == fac || (w->victory_winners_mask & (1u << fac)) != 0),
         .is_cooperative = smac_world_is_cooperative_victory(w),
         .iron_man = (w->game_rules & SMAC_RULE_IRON_MAN) != 0
@@ -532,6 +586,7 @@ int smac_world_compute_score(const smac_world *w, uint8_t fac, smac_score_report
     if (score.is_winner) {
         int64_t pool = 0;
         switch (w->victory_type) {
+        case SMAC_VICTORY_PROGENITOR:
         case SMAC_VICTORY_TRANSCENDENCE: pool = 2000; break;
         case SMAC_VICTORY_DIPLOMATIC:
         case SMAC_VICTORY_ECONOMIC: pool = 1200; break;

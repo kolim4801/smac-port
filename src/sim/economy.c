@@ -771,7 +771,7 @@ uint64_t smac_world_hash(const smac_world *w)
         }
         MIX(f->integrity); MIX(f->minor_atrocities); MIX(f->major_atrocities);
         MIX(f->sanctions_turns); MIX(f->council_expelled);
-        MIX(f->transcendent_thoughts); MIX(f->eliminated);
+        MIX(f->transcendent_thoughts); MIX(f->eliminated); MIX(f->captured_by);
     }
     WIDE(w->proto_count);
     for (size_t i = 0; i < w->proto_count; ++i) {

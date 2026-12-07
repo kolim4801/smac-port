@@ -106,6 +106,47 @@ static void set_stance(smac_world *w, uint8_t a, uint8_t b, uint16_t stance)
         stance == SMAC_DIPLO_TRUCE ? 15 : 0;
 }
 
+void smac_sim_on_faction_liberated(smac_world *w, uint8_t lf, uint8_t fac, uint8_t def)
+{
+    if (!w || !active(w, lf) || !active(w, fac) || !active(w, def) ||
+        lf == fac || lf == def || alien_rivals(w, lf, fac))
+        return;
+
+    smac_sim_prune_stale_offers(w);
+    w->factions[lf].council_expelled = 0;
+    w->factions[lf].sanctions_turns = 0;
+    if (smac_sim_faction_is_alien(w, lf) && w->council_supreme_leader) {
+        w->council_supreme_leader = 0;
+        w->council_defied_mask = 0;
+    }
+
+    for (uint8_t o = 1; o < SMAC_SIM_MAX_FACTIONS; ++o) {
+        if (o == lf || !active(w, o)) continue;
+        const unsigned clear = STANCE | SMAC_DIPLO_SURRENDERED | SMAC_DIPLO_DEMAND_WITHDRAW;
+        w->factions[lf].diplo_flags[o] &= (uint16_t)~clear;
+        w->factions[o].diplo_flags[lf] &= (uint16_t)~clear;
+        w->factions[lf].truce_turns[o] = w->factions[o].truce_turns[lf] = 0;
+        w->factions[lf].loan_turns[o] = w->factions[o].loan_turns[lf] = 0;
+        w->factions[lf].loan_payment[o] = w->factions[o].loan_payment[lf] = 0;
+        if (o != fac && o != def && alien_rivals(w, lf, o) &&
+            (w->factions[lf].diplo_flags[o] & SMAC_DIPLO_COMMLINK))
+            set_stance(w, lf, o, SMAC_DIPLO_VENDETTA);
+    }
+
+    w->factions[lf].diplo_flags[fac] &= (uint16_t)~SMAC_DIPLO_ATROCITY_VICTIM;
+    w->factions[fac].diplo_flags[lf] &= (uint16_t)~SMAC_DIPLO_ATROCITY_VICTIM;
+    set_stance(w, lf, fac, SMAC_DIPLO_PACT);
+    w->factions[lf].diplo_flags[fac] |= SMAC_DIPLO_SURRENDERED;
+    w->factions[lf].attitude[fac] = 100;
+    if (w->factions[fac].attitude[lf] < 50)
+        w->factions[fac].attitude[lf] = 50;
+
+    set_stance(w, lf, def, SMAC_DIPLO_VENDETTA);
+    w->factions[lf].attitude[def] = -100;
+    smac_sim_recalc_commerce_group(w, lf);
+    smac_sim_recalc_commerce_group(w, fac);
+}
+
 static int clamp_attitude(int v)
 {
     return v < -100 ? -100 : v > 100 ? 100 : v;

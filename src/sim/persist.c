@@ -9,7 +9,8 @@ enum {
     HEADER_BYTES = 105, CHECKSUM_BYTES = 8,
     FACTION_BYTES_V4 = 63 + SMAC_RULES_MAX_ID + 2 * SMAC_RULES_MAX_NAME,
     FACTION_BYTES_V5 = 140 + SMAC_RULES_MAX_ID + 2 * SMAC_RULES_MAX_NAME,
-    FACTION_BYTES = 143 + SMAC_RULES_MAX_ID + 2 * SMAC_RULES_MAX_NAME,
+    FACTION_BYTES_V6 = 143 + SMAC_RULES_MAX_ID + 2 * SMAC_RULES_MAX_NAME,
+    FACTION_BYTES = 144 + SMAC_RULES_MAX_ID + 2 * SMAC_RULES_MAX_NAME,
     BASE_BYTES_V4 = 78, BASE_BYTES_V5 = 79,
     PROTO_BYTES = 56, UNIT_BYTES = 32, DIPLO_TAIL_BYTES_V5 = 1345,
     DIPLO_TAIL_BYTES_V6 = 1362, DIPLO_TAIL_BYTES = 1364
@@ -109,6 +110,7 @@ static void records(codec *c, smac_world *w, uint32_t version)
             U(1, f->integrity); U(1, f->minor_atrocities); U(1, f->major_atrocities);
             U(1, f->sanctions_turns); U(1, f->council_expelled);
             if (version >= 6) { U(2, f->transcendent_thoughts); U(1, f->eliminated); }
+            if (version >= 8) U(1, f->captured_by);
         }
     }
     for (size_t i = 0; i < w->proto_count; ++i) {
@@ -185,7 +187,8 @@ static size_t native_size_for(const smac_world *w, uint32_t version)
         w->proto_count > SMAC_SIM_MAX_PROTOS || w->unit_count > SMAC_SIM_MAX_UNITS ||
         w->base_count > SMAC_SIM_MAX_BASES) return 0;
     const unsigned faction_bytes = version == 4 ? FACTION_BYTES_V4 :
-                                   version == 5 ? FACTION_BYTES_V5 : FACTION_BYTES;
+                                   version == 5 ? FACTION_BYTES_V5 :
+                                   version <= 7 ? FACTION_BYTES_V6 : FACTION_BYTES;
     const unsigned base_bytes = version == 4 ? BASE_BYTES_V4 : BASE_BYTES_V5;
     const unsigned tail_bytes = version == 4 ? 0 :
                                 version == 5 ? DIPLO_TAIL_BYTES_V5 :
@@ -390,6 +393,12 @@ static int valid_council(const smac_world *w)
     return 1;
 }
 
+static int is_winning_victory(uint8_t type)
+{
+    return (type >= SMAC_VICTORY_CONQUEST && type <= SMAC_VICTORY_TIME) ||
+           type == SMAC_VICTORY_PROGENITOR;
+}
+
 static int valid_records(const smac_world *w)
 {
     if (w->factions[0].is_human || w->factions[0].hotseat_seat != 0 ||
@@ -409,8 +418,11 @@ static int valid_records(const smac_world *w)
         if (w->victory_type == SMAC_VICTORY_RETIREMENT) {
             if (w->victory_winners_mask || w->game_continued) return 0;
         } else if (!(w->victory_winners_mask & primary) ||
-                   (w->victory_type == SMAC_VICTORY_TIME &&
-                    w->victory_winners_mask != primary)) return 0;
+                   ((w->victory_type == SMAC_VICTORY_TIME ||
+                     w->victory_type == SMAC_VICTORY_PROGENITOR) &&
+                    w->victory_winners_mask != primary) ||
+                   (w->victory_type == SMAC_VICTORY_PROGENITOR &&
+                    !smac_sim_faction_is_alien(w, w->victory_faction))) return 0;
     }
     if (w->corner_market_faction) {
         if (!active_faction(w, w->corner_market_faction) ||
@@ -421,6 +433,9 @@ static int valid_records(const smac_world *w)
         const smac_sim_faction *f = &w->factions[i];
         unsigned bit = 1u << i;
         if (f->eliminated > 1 || (!f->active && (f->eliminated || f->transcendent_thoughts)) ||
+            (f->captured_by && (!i || !f->active || !f->eliminated ||
+                                f->captured_by == i || !active_faction(w, f->captured_by) ||
+                                w->factions[f->captured_by].eliminated)) ||
             ((w->victory_winners_mask & bit) && (!i || !f->active)) ||
             ((w->council_defied_mask & bit) && (!i || !f->active || f->eliminated)) ||
             f->tech_count != popcount_u64(f->tech_mask[0]) +
@@ -609,7 +624,8 @@ int smac_world_load_native(const uint8_t *buf, size_t len, const smac_rules *rul
     const size_t end = len - CHECKSUM_BYTES;
     codec trailer = {.in = buf, .pos = end}, stream = {.in = buf, .pos = sizeof(magic)};
     uint64_t version = scalar(&stream, 4, 0);
-    if ((version != SMAC_SIM_NATIVE_VERSION && version != 6 && version != 5 && version != 4) ||
+    if ((version != SMAC_SIM_NATIVE_VERSION && version != 7 && version != 6 &&
+         version != 5 && version != 4) ||
         scalar(&trailer, CHECKSUM_BYTES, 0) != checksum(buf, end)) return -1;
     header(&stream, &tmp);
     uint64_t expected_fp = version == 4 ? smac_sim_rules_fingerprint_v4(rules)
@@ -639,8 +655,7 @@ int smac_world_load_native(const uint8_t *buf, size_t len, const smac_rules *rul
         if (tmp.victory_type != SMAC_VICTORY_NONE) {
             tmp.victory_turn = tmp.turn;
             if (tmp.victory_type == SMAC_VICTORY_DEFEAT) tmp.victory_faction = 0;
-            if (tmp.victory_type >= SMAC_VICTORY_CONQUEST &&
-                tmp.victory_type <= SMAC_VICTORY_TIME &&
+            if (is_winning_victory(tmp.victory_type) &&
                 active_faction(&tmp, tmp.victory_faction))
                 tmp.victory_winners_mask = (uint8_t)(1u << tmp.victory_faction);
         }

@@ -20,7 +20,7 @@ enum {
     SMAC_SIM_BASE_RADIUS_TILES = 21,
     SMAC_SIM_NAME_BYTES = 32,
     SMAC_SIM_NATIVE_MAGIC_LEN = 8,
-    SMAC_SIM_NATIVE_VERSION = 7,
+    SMAC_SIM_NATIVE_VERSION = 8,
     SMAC_SIM_MAX_OFFERS = 32,
     SMAC_SIM_MAX_NATIVE_BYTES = 16 * 1024 * 1024
 };
@@ -233,6 +233,7 @@ typedef enum smac_victory_type {
     SMAC_VICTORY_TIME,
     SMAC_VICTORY_RETIREMENT,
     SMAC_VICTORY_DEFEAT,
+    SMAC_VICTORY_PROGENITOR,
     SMAC_VICTORY_COUNT
 } smac_victory_type;
 
@@ -290,6 +291,7 @@ typedef struct smac_sim_faction {
     uint8_t council_expelled;
     uint16_t transcendent_thoughts;
     uint8_t eliminated;
+    uint8_t captured_by;
 } smac_sim_faction;
 
 typedef struct smac_sim_proto {
@@ -533,6 +535,7 @@ typedef enum smac_probe_mission {
     SMAC_PROBE_MIND_CONTROL,
     SMAC_PROBE_GENETIC_PLAGUE,
     SMAC_PROBE_SUBVERT_UNIT,
+    SMAC_PROBE_FREE_LEADER,
     SMAC_PROBE_MISSION_COUNT
 } smac_probe_mission;
 
@@ -544,6 +547,7 @@ typedef struct smac_probe_order {
     int16_t target_facility;
     uint8_t frame_faction;
     uint8_t high_security;
+    uint8_t target_faction;
 } smac_probe_order;
 
 typedef struct smac_probe_result {
@@ -562,6 +566,7 @@ typedef struct smac_probe_result {
     int16_t stolen_tech;
     int16_t destroyed_facility;
     uint32_t subverted_id;
+    uint8_t liberated_faction;
 } smac_probe_result;
 
 int32_t smac_world_probe_cost(const smac_world *w, uint32_t unit_id,
@@ -707,6 +712,7 @@ typedef struct smac_score_report {
 
 int smac_world_set_game_rules(smac_world *w, uint32_t game_rules);
 int smac_world_faction_alive(const smac_world *w, uint8_t faction_id);
+uint8_t smac_world_leader_captor(const smac_world *w, uint8_t faction_id);
 int smac_world_is_cooperative_victory(const smac_world *w);
 int smac_world_can_continue(const smac_world *w);
 int smac_world_continue_after_victory(smac_world *w);
@@ -718,6 +724,7 @@ int smac_world_corner_market(smac_world *w);
 /* Single-human retirement triggers SMAC_VICTORY_RETIREMENT. With multiple humans, AI takes over (is_human = 0, hotseat_seat = 0). */
 int smac_world_retire(smac_world *w, uint8_t faction_id);
 int smac_world_check_victory(smac_world *w);
+int32_t smac_world_subspace_generator_count(const smac_world *w, uint8_t faction_id);
 int smac_world_compute_score(const smac_world *w, uint8_t faction_id,
                              smac_score_report *out);
 

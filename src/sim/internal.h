@@ -143,6 +143,8 @@ int smac_sim_world_has_project(const smac_world *w, const char *name_substr);
 int smac_sim_is_transcendent_thought(const smac_world *w, int32_t tech_idx);
 void smac_sim_check_corner_foil(smac_world *w);
 void smac_sim_check_eliminations(smac_world *w);
+void smac_sim_check_eliminations_by(smac_world *w, uint8_t killer_faction);
+void smac_sim_on_faction_liberated(smac_world *w, uint8_t liberated, uint8_t liberator, uint8_t captor);
 void smac_sim_repair_active_faction(smac_world *w);
 void smac_sim_on_project_completed(smac_world *w, uint8_t fac, uint16_t fac_id);
 void smac_sim_on_diplomatic_victory(smac_world *w, uint8_t winner);

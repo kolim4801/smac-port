@@ -392,7 +392,7 @@ int smac_world_attack_unit(smac_world *w, uint32_t unit_id, smac_dir dir,
     }
     if (capture) {
         smac_sim_check_corner_foil(w);
-        smac_sim_check_eliminations(w);
+        smac_sim_check_eliminations_by(w, fac);
     }
     int landing = friendly_landing_site(w, nx, ny, fac);
     if (ap->triad == 2 && (landing || boarding)) u->air_turns_out = 0;
@@ -793,11 +793,16 @@ int smac_sim_base_can_build(const smac_world *w, const smac_sim_base *b,
     if (ascii_contains(w->rules->facilities[id].name, "Subspace Generator")) {
         int32_t min_pop = smac_sim_rule_i32(w->rules, 70, 0, 10);
         if (min_pop < 1) min_pop = 1;
-        if (!smac_sim_faction_is_alien(w, b->faction_id) ||
+        if (!(w->game_rules & SMAC_RULE_VICTORY_TRANSCENDENCE) ||
+            !smac_sim_faction_is_alien(w, b->faction_id) ||
             (int32_t)b->pop_size < min_pop)
             return 0;
     }
     if (w->rules->facilities[id].is_project) {
+        if (smac_sim_faction_is_alien(w, b->faction_id) &&
+            (ascii_contains(w->rules->facilities[id].name, "Voice of Planet") ||
+             ascii_contains(w->rules->facilities[id].name, "Ascent to Transcendence")))
+            return 0;
         if (ascii_contains(w->rules->facilities[id].name, "Ascent to Transcendence") &&
             (!(w->game_rules & SMAC_RULE_VICTORY_TRANSCENDENCE) ||
              !smac_sim_world_has_project(w, "Voice of Planet"))) return 0;
@@ -1617,8 +1622,11 @@ int smac_world_end_turn(smac_world *w)
                             minerals -= cost;
                             if (id == 0 || is_project)
                                 smac_sim_recalc_faction_bases(w, fac);
-                            else
+                            else {
                                 smac_sim_recalc_base(w, i);
+                                if (ascii_contains(w->rules->facilities[id].name, "Subspace Generator"))
+                                    (void)smac_world_check_victory(w);
+                            }
                         } else {
                             int is_colony = w->protos[id].plan == 8;
                             int is_proto = (id >= 64 && smac_sim_proto_needs_prototyping(w, fac, id));
@@ -1692,7 +1700,10 @@ int smac_world_end_turn(smac_world *w)
         if (delta > INT32_MAX) delta = INT32_MAX;
         w->factions[fac].energy_credits = sat_add_i32(credits, (int32_t)delta);
     }
-    if (pop_changed) smac_sim_recalc_commerce_group(w, fac);
+    if (pop_changed) {
+        smac_sim_recalc_commerce_group(w, fac);
+        (void)smac_world_check_victory(w);
+    }
     smac_sim_update_contacts(w);
     smac_sim_sync_tech_share(w, fac);
     if (w->rules && w->rules->tech_count > 0 && w->rules->techs) {

@@ -299,3 +299,9 @@ target_include_directories(test_expansion_facilities PRIVATE ${CMAKE_SOURCE_DIR}
 target_link_libraries(test_expansion_facilities PRIVATE smac_sim smac_rules smac_fmt smac_vfs smac_core)
 add_test(NAME expansion_facilities COMMAND test_expansion_facilities)
 set_tests_properties(expansion_facilities PROPERTIES TIMEOUT 180)
+
+add_executable(test_liberation_victory test_liberation_victory.c)
+target_include_directories(test_liberation_victory PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(test_liberation_victory PRIVATE smac_sim smac_rules smac_fmt smac_vfs smac_core)
+add_test(NAME liberation_victory COMMAND test_liberation_victory)
+set_tests_properties(liberation_victory PROPERTIES TIMEOUT 180)

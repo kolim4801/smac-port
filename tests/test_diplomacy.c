@@ -554,7 +554,7 @@ static void test_diplomacy_trades_atrocities_and_v6(void)
     check_round_trip(&w);
 
     setup(&w);
-    CHECK(SMAC_SIM_NATIVE_VERSION == 7);
+    CHECK(SMAC_SIM_NATIVE_VERSION == 8);
     stance(&w, 1, 2, SMAC_DIPLO_TRUCE);
     id = submit(&w, offer(SMAC_OFFER_TRADE, 2));
     w.council = (smac_council_state){
@@ -566,7 +566,7 @@ static void test_diplomacy_trades_atrocities_and_v6(void)
 
     enum {
         HEADER_BYTES = 105, CHECKSUM_BYTES = 8, DIPLO_TAIL_BYTES = 1364,
-        FACTION_BYTES = 143 + SMAC_RULES_MAX_ID + 2 * SMAC_RULES_MAX_NAME,
+        FACTION_BYTES = 144 + SMAC_RULES_MAX_ID + 2 * SMAC_RULES_MAX_NAME,
         TRUCE_OFFSET = 16, INTEGRITY_OFFSET = 72,
         OFFER_ID_BYTES = 4, OFFER_KIND_OFFSET = 5, COUNCIL_BYTES = 29,
         COUNCIL_VOTES_OFFSET = 17
@@ -575,7 +575,7 @@ static void test_diplomacy_trades_atrocities_and_v6(void)
     size_t len;
     CHECK(!smac_world_save_native(&w, &buf, &len));
     CHECK(w.landmark_count == 0);
-    size_t fac_tail = HEADER_BYTES + 13 * w.tile_count + 2 * FACTION_BYTES - 80;
+    size_t fac_tail = HEADER_BYTES + 13 * w.tile_count + 2 * FACTION_BYTES - 81;
     size_t diplo_tail = len - CHECKSUM_BYTES - DIPLO_TAIL_BYTES;
     size_t flags_12 = fac_tail + 2 * 2;
     size_t flags_21 = fac_tail + FACTION_BYTES + 2;
@@ -705,7 +705,7 @@ static void test_diplomacy_trades_atrocities_and_v6(void)
     found(&w, 4, 4);
     CHECK(!smac_world_save_native(&w, &buf, &len));
     CHECK(w.landmark_count == 0 && w.base_count == 1);
-    enum { FACTION_POST_V4_BYTES = 80 };
+    enum { FACTION_POST_V4_BYTES = 81 };
     size_t v4_len = len - SMAC_SIM_MAX_FACTIONS * FACTION_POST_V4_BYTES -
                    w.base_count - DIPLO_TAIL_BYTES;
     uint8_t *v4 = malloc(v4_len);

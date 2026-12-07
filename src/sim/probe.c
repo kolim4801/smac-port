@@ -193,6 +193,91 @@ static int can_sabotage(const smac_world *w, const smac_sim_base *b, int16_t fac
            smac_sim_base_has_facility(b, (uint16_t)facility);
 }
 
+static uint8_t find_captured_leader(const smac_world *w, uint8_t def, uint8_t fac, uint8_t wanted)
+{
+    unsigned end = wanted ? (unsigned)wanted + 1 : SMAC_SIM_MAX_FACTIONS;
+    for (unsigned f = wanted ? wanted : 1; f < end && f < SMAC_SIM_MAX_FACTIONS; ++f) {
+        if (f != def && f != fac && w->factions[f].active && w->factions[f].eliminated &&
+            w->factions[f].captured_by == def &&
+            !(smac_sim_faction_is_alien(w, fac) && smac_sim_faction_is_alien(w, (uint8_t)f)))
+            return (uint8_t)f;
+    }
+    return 0;
+}
+
+static int find_liberation_spawn_tile(const smac_world *w, uint8_t def, uint8_t fac,
+                                      uint8_t triad, int32_t px, int32_t py,
+                                      int32_t *out_x, int32_t *out_y)
+{
+    const smac_sim_base *anchor = NULL;
+    for (size_t i = 0; i < w->base_count; ++i) {
+        const smac_sim_base *b = &w->bases[i];
+        if (!b->alive || b->faction_id != fac) continue;
+        if (!anchor) anchor = b;
+        if (smac_sim_base_has_facility(b, 0)) {
+            anchor = b;
+            break;
+        }
+    }
+    int32_t ax = anchor ? anchor->x : px;
+    int32_t ay = anchor ? anchor->y : py;
+    int best_tier = 3;
+    int32_t best_dist = INT32_MAX;
+    for (uint32_t y = 0; y < w->axis_y; ++y) {
+        for (uint32_t hx = 0; hx < w->axis_x / 2; ++hx) {
+            int32_t x = (int32_t)(hx * 2 + (y & 1));
+            const smac_sim_tile *t = smac_world_tile_at_const(w, x, (int32_t)y);
+            if (!t || (t->items & (SMAC_ITEM_BASE | SMAC_ITEM_UNIT)) || t->owner == (int8_t)def)
+                continue;
+            if (triad == 0 && t->altitude_level <= SMAC_MAP_SEA_LEVEL_MAX) continue;
+            if (triad == 1 && t->altitude_level > SMAC_MAP_SEA_LEVEL_MAX) continue;
+            int tier = t->owner < 0 ? 0 : (t->owner == (int8_t)fac ? 1 : 2);
+            int32_t dist = smac_sim_distance(w, ax, ay, x, (int32_t)y);
+            if (tier < best_tier || (tier == best_tier && dist < best_dist)) {
+                best_tier = tier;
+                best_dist = dist;
+                *out_x = x;
+                *out_y = (int32_t)y;
+            }
+        }
+    }
+    return best_tier < 3;
+}
+
+static int proto_available_for_faction(const smac_world *w, uint8_t fac,
+                                       size_t id, int allow_obsolete)
+{
+    const smac_sim_proto *p = &w->protos[id];
+    return p->active && p->plan == 8 && (id < 64 || id / 64 == fac) &&
+           (allow_obsolete || !(p->obsolete_mask & (1u << fac))) &&
+           smac_sim_faction_has_tech(w, fac, p->preq_tech);
+}
+
+static int find_liberation_colony_and_tile(const smac_world *w, uint8_t lf,
+                                          uint8_t def, uint8_t fac, int32_t px,
+                                          int32_t py, uint16_t *out_proto,
+                                          int32_t *out_x, int32_t *out_y)
+{
+    uint8_t want = smac_sim_faction_is_aquatic(w, lf) ? 1u : 0u;
+    const uint8_t order[3] = {want, (uint8_t)(want ^ 1u), 2u};
+    for (int allow_obsolete = 0; allow_obsolete < 2; ++allow_obsolete) {
+        for (size_t k = 0; k < 3; ++k) {
+            for (size_t i = 0; i < w->proto_count; ++i) {
+                if (!proto_available_for_faction(w, lf, i, allow_obsolete) ||
+                    w->protos[i].triad != order[k])
+                    continue;
+                if (find_liberation_spawn_tile(w, def, fac, order[k], px, py,
+                                               out_x, out_y)) {
+                    *out_proto = (uint16_t)i;
+                    return 1;
+                }
+                break;
+            }
+        }
+    }
+    return 0;
+}
+
 static int validate_and_cost(const smac_world *w, uint32_t unit_id, const smac_probe_order *order,
                              size_t *out_ui, size_t *out_ti, uint8_t *out_target_fac,
                              int *out_is_base, int32_t *out_cost)
@@ -246,6 +331,17 @@ static int validate_and_cost(const smac_world *w, uint32_t unit_id, const smac_p
     case SMAC_PROBE_GENETIC_PLAGUE:
         if (b->pop_size <= 1 || !count_tech_flag(w, fac, 0x10u)) return -1;
         break;
+    case SMAC_PROBE_FREE_LEADER: {
+        if (!smac_sim_base_has_facility(b, 0)) return -1;
+        uint8_t lf = find_captured_leader(w, def, fac, order->target_faction);
+        if (!lf) return -1;
+        uint16_t cp;
+        int32_t sx, sy;
+        if (w->unit_count >= SMAC_SIM_MAX_UNITS ||
+            !find_liberation_colony_and_tile(w, lf, def, fac, u->x, u->y, &cp, &sx, &sy))
+            return -1;
+        break;
+    }
     case SMAC_PROBE_MIND_CONTROL:
     case SMAC_PROBE_SUBVERT_UNIT:
         if (has_faction_mod(w, def, "MINDCONTROL") ||
@@ -397,7 +493,7 @@ static void apply_probe_effect(smac_world *w, smac_sim_unit *u, const smac_probe
         smac_sim_recalc_commerce_group(w, def);
         smac_sim_update_contacts(w);
         smac_sim_check_corner_foil(w);
-        smac_sim_check_eliminations(w);
+        smac_sim_check_eliminations_by(w, fac);
         break;
     case SMAC_PROBE_GENETIC_PLAGUE:
         b->pop_size = (uint8_t)(b->pop_size / 2 > 1 ? b->pop_size / 2 : 1);
@@ -420,6 +516,31 @@ static void apply_probe_effect(smac_world *w, smac_sim_unit *u, const smac_probe
         int32_t radius = smac_sim_unit_sight_radius(w, tu);
         smac_sim_reveal_around(w, tu->x, tu->y, radius, fac);
         smac_sim_update_contacts_near(w, fac, tu->x, tu->y, radius);
+        break;
+    }
+    case SMAC_PROBE_FREE_LEADER: {
+        uint8_t lf = find_captured_leader(w, def, fac, order->target_faction);
+        if (!lf) break;
+        uint16_t cp;
+        int32_t sx, sy;
+        if (!find_liberation_colony_and_tile(w, lf, def, fac, u->x, u->y, &cp, &sx, &sy) ||
+            smac_sim_add_unit(w, lf, cp, sx, sy, -1, NULL) != 0) {
+            res->succeeded = 0;
+            break;
+        }
+        w->factions[lf].eliminated = 0;
+        w->factions[lf].captured_by = 0;
+        if (w->factions[lf].energy_credits < 50) w->factions[lf].energy_credits = 50;
+        smac_sim_reveal_around(w, sx, sy, 2, lf);
+        smac_sim_on_faction_liberated(w, lf, fac, def);
+        for (int32_t t = 0; t < 128 && (size_t)t < w->rules->tech_count; ++t) {
+            if (smac_sim_faction_has_tech(w, lf, (int16_t)t) &&
+                !smac_sim_faction_has_tech(w, fac, (int16_t)t))
+                smac_sim_grant_tech(w, fac, t);
+        }
+        smac_sim_update_contacts(w);
+        (void)smac_world_check_victory(w);
+        res->liberated_faction = lf;
         break;
     }
     }
@@ -478,7 +599,8 @@ int smac_world_probe_action(smac_world *w, uint32_t unit_id, const smac_probe_or
         [SMAC_PROBE_ASSASSINATE] = 60,
         [SMAC_PROBE_MIND_CONTROL] = 75,
         [SMAC_PROBE_GENETIC_PLAGUE] = 65,
-        [SMAC_PROBE_SUBVERT_UNIT] = 80
+        [SMAC_PROBE_SUBVERT_UNIT] = 80,
+        [SMAC_PROBE_FREE_LEADER] = 65
     };
     int alg = has_algorithmic(w, u);
     int32_t att_soc = smac_world_faction_social(w, fac, SMAC_SOCIO_PROBE);

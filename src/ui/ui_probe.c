@@ -7,7 +7,7 @@
 static const char *const mission_labels[SMAC_PROBE_MISSION_COUNT] = {
     "Infiltrate Datalinks", "Steal Technology", "Sabotage Facility",
     "Drain Energy", "Incite Drone Riots", "Assassinate Research",
-    "Mind Control Base", "Genetic Plague", "Subvert Unit"
+    "Mind Control Base", "Genetic Plague", "Subvert Unit", "Free Captured Leader"
 };
 
 static int probe_faction_valid(const smac_world *w, uint8_t fac)
@@ -66,6 +66,7 @@ static smac_probe_order build_probe_order(const smac_ui_state *ui, const smac_wo
         .mission = mission, .target_x = ui->probe_target_x, .target_y = ui->probe_target_y,
         .target_tech = mission == SMAC_PROBE_STEAL_TECH ? ui->probe_target_tech : -1,
         .target_facility = mission == SMAC_PROBE_SABOTAGE ? ui->probe_target_facility : -1,
+        .target_faction = mission == SMAC_PROBE_FREE_LEADER ? ui->probe_target_faction : 0,
         .high_security = supports_high_security(mission) ? ui->probe_high_security : 0
     };
     if (u->morale >= 2 && ui->probe_frame_faction) {
@@ -80,6 +81,7 @@ static void reset_probe_opts(smac_ui_state *ui)
 {
     ui->probe_target_tech = ui->probe_target_facility = -1;
     ui->probe_frame_faction = ui->probe_high_security = 0;
+    ui->probe_target_faction = 0;
 }
 
 int smac_ui_open_probe(smac_ui_state *ui, const smac_world *w, uint32_t unit_id,
@@ -106,6 +108,19 @@ static void cycle_opt(smac_ui_state *ui, const smac_world *w, const smac_sim_uni
                        uint8_t mission, uint8_t row, int dir)
 {
     if (row == 0) {
+        if (mission == SMAC_PROBE_FREE_LEADER) {
+            uint8_t val = ui->probe_target_faction;
+            smac_probe_order check = build_probe_order(ui, w, u, mission);
+            for (unsigned step = 0; step < SMAC_SIM_MAX_FACTIONS; ++step) {
+                val = (uint8_t)((val + SMAC_SIM_MAX_FACTIONS + dir) % SMAC_SIM_MAX_FACTIONS);
+                check.target_faction = val;
+                if (val == 0 || smac_world_probe_cost(w, u->id, &check) >= 0) {
+                    ui->probe_target_faction = val;
+                    return;
+                }
+            }
+            return;
+        }
         int steal = mission == SMAC_PROBE_STEAL_TECH;
         if ((!steal && mission != SMAC_PROBE_SABOTAGE) || !w->rules) return;
 
@@ -274,8 +289,13 @@ int smac_ui_handle_probe_event(smac_ui_state *ui, smac_world *w, smac_seats *sea
     }
 }
 
-static const char *probe_target_label(const smac_rules *r, const smac_probe_order *ord)
+static const char *probe_target_label(const smac_world *w, const smac_probe_order *ord)
 {
+    if (ord->mission == SMAC_PROBE_FREE_LEADER && ord->target_faction > 0 &&
+        ord->target_faction < SMAC_SIM_MAX_FACTIONS)
+        return w->factions[ord->target_faction].leader_name[0]
+               ? w->factions[ord->target_faction].leader_name : "Leader";
+    const smac_rules *r = w ? w->rules : NULL;
     if (r && r->techs && ord->target_tech >= 0 && (size_t)ord->target_tech < r->tech_count)
         return r->techs[ord->target_tech].name;
     if (r && r->facilities && ord->target_facility >= 0 &&
@@ -336,7 +356,7 @@ void smac_ui_render_probe(const smac_ui_state *ui, const smac_world *w,
     char frame_label[24] = "None";
     if (selected.frame_faction)
         snprintf(frame_label, sizeof frame_label, "Faction %u", (unsigned)selected.frame_faction);
-    const char *const values[] = {probe_target_label(w->rules, &selected), frame_label, security};
+    const char *const values[] = {probe_target_label(w, &selected), frame_label, security};
     for (uint8_t i = 0; i < SMAC_UI_PROBE_OPT_COUNT; ++i) {
         smac_ui_rect prev = lay->probe_opt_prev[i], next = lay->probe_opt_next[i];
         int focused = ui->probe_focus_zone == 1 && ui->probe_opt_row == i;

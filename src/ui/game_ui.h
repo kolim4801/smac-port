@@ -117,7 +117,7 @@ typedef struct smac_ui_state {
     uint32_t probe_unit_id;
     int32_t probe_target_x, probe_target_y;
     uint8_t probe_focus_zone, probe_mission_cursor, probe_opt_row, probe_btn_idx;
-    uint8_t probe_frame_faction, probe_high_security;
+    uint8_t probe_frame_faction, probe_high_security, probe_target_faction;
     int16_t probe_target_tech, probe_target_facility;
     uint8_t research_focus_zone, research_cursor, research_scroll, research_btn_idx;
     uint8_t dl_focus_zone, dl_category, dl_btn_idx;
