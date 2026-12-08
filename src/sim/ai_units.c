@@ -100,6 +100,18 @@ static int step_toward(smac_world *w, uint32_t unit_id, int32_t tx, int32_t ty,
     return 1;
 }
 
+static int ai_colony_score_coastal_bonus(const smac_world *w, int32_t x, int32_t y)
+{
+    for (smac_dir d = SMAC_DIR_N; d < SMAC_DIR_COUNT; ++d) {
+        int32_t sx, sy;
+        if (!smac_world_step(w, x, y, d, &sx, &sy) && (sx != x || sy != y)) {
+            const smac_sim_tile *st = smac_world_tile_at_const(w, sx, sy);
+            if (st && st->altitude_level <= SMAC_MAP_SEA_LEVEL_MAX) return 2;
+        }
+    }
+    return 0;
+}
+
 static int64_t colony_score(const smac_world *w, const smac_sim_unit *u, int32_t x, int32_t y)
 {
     const smac_sim_tile *t = smac_world_tile_at_const(w, x, y);
@@ -121,8 +133,11 @@ static int64_t colony_score(const smac_world *w, const smac_sim_unit *u, int32_t
            ((t->items & SMAC_ITEM_MINERAL_RES) ? 2 : 0) +
            ((t->items & SMAC_ITEM_ENERGY_RES) ? 2 : 0) + ((t->items & SMAC_ITEM_RIVER) ? 2 : 0) +
            (p->triad == 1 && t->altitude_level == SMAC_MAP_SEA_LEVEL_MAX ? 3 : 0) +
-           (nearest >= 3 ? 2 : 0) - 2 * smac_sim_distance(w, u->x, u->y, x, y);
+           (w->smart_ai && nearest >= 3 && nearest <= 6 ? 4 : nearest >= 3 ? 2 : 0) -
+           2 * smac_sim_distance(w, u->x, u->y, x, y) +
+           (w->smart_ai && p->triad == 0 ? ai_colony_score_coastal_bonus(w, x, y) : 0);
 }
+
 
 static inline void automate_colony(smac_world *w, uint32_t unit_id, smac_ai_turn_stats *stats)
 {
@@ -161,6 +176,7 @@ static inline void automate_colony(smac_world *w, uint32_t unit_id, smac_ai_turn
 static int terraform_site_value(const smac_world *w, uint8_t fac, int32_t x, int32_t y)
 {
     int value = 0;
+    const smac_sim_tile *t = smac_world_tile_at_const(w, x, y);
     for (size_t i = 0; i < w->base_count; ++i) {
         const smac_sim_base *b = &w->bases[i];
         if (!b->alive || b->faction_id != fac) continue;
@@ -171,9 +187,16 @@ static int terraform_site_value(const smac_world *w, uint8_t fac, int32_t x, int
             int32_t dx, dy;
             if ((b->worked_mask & (UINT32_C(1) << slot)) &&
                 !smac_sim_base_radius_offset(slot, &dx, &dy) &&
-                smac_world_wrap_x(w, b->x + dx) == x && b->y + dy == y) return 2;
+                smac_world_wrap_x(w, b->x + dx) == x && b->y + dy == y) {
+                value = 2;
+                goto found;
+            }
         }
     }
+found:
+    if (w->smart_ai && value > 0 && t && (t->items & SMAC_ITEM_BASE_RADIUS) &&
+        (t->items & (SMAC_ITEM_NUTRIENT_RES | SMAC_ITEM_MINERAL_RES | SMAC_ITEM_ENERGY_RES)))
+        ++value;
     return value;
 }
 
@@ -186,10 +209,16 @@ static int pick_tile_terraform(const smac_world *w, const smac_sim_unit *u, int3
 
     uint32_t items = t->items;
     int sea = t->altitude_level <= SMAC_MAP_SEA_LEVEL_MAX;
+    int total_y = yield.nutrients + yield.minerals + yield.energy;
     const struct { const char *land, *sea; int wanted; } priorities[] = {
-        {"road", "road", !(items & SMAC_ITEM_ROAD) && terraform_site_value(w, u->faction_id, x, y)},
+        {"road", "road", !(items & SMAC_ITEM_ROAD) &&
+         (!w->smart_ai || terraform_site_value(w, u->faction_id, x, y))},
         {"remove fungus", "remove fungus", (items & SMAC_ITEM_FUNGUS) &&
          smac_world_faction_social(w, u->faction_id, SMAC_SOCIO_PLANET) < 2},
+        {"borehole", "kelp", w->smart_ai && !sea && !(items & SMAC_ITEM_BOREHOLE) &&
+         t->rockiness <= 1 && !t->altitude_level}, /* flat */
+        {"condenser", "kelp", w->smart_ai && !sea && !(items & SMAC_ITEM_CONDENSER) &&
+         !(items & SMAC_ITEM_FOREST) && yield.nutrients < 2},
         {"farm", "kelp", !(items & SMAC_ITEM_FARM) && yield.nutrients < 2},
         {"mine", "platform", !(items & SMAC_ITEM_MINE) &&
          (t->rockiness >= 2 || (items & SMAC_ITEM_MINERAL_RES))},
@@ -202,6 +231,7 @@ static int pick_tile_terraform(const smac_world *w, const smac_sim_unit *u, int3
     candidate.y = (int16_t)y;
     for (size_t j = 0; j < sizeof priorities / sizeof priorities[0]; ++j) {
         if (!priorities[j].wanted) continue;
+        if (w->smart_ai && total_y >= 5 && j != 0 && j != 8) continue;
         for (size_t i = 0; i < w->rules->terrain_count && i <= UINT8_MAX; ++i) {
             const smac_terrain_order *order = &w->rules->terrain[i];
             if (!ci_contains(sea ? order->sea_name : order->name,
@@ -239,7 +269,7 @@ static inline void automate_former(smac_world *w, uint32_t unit_id, smac_ai_turn
                     v->x == x && v->y == y && v->order >= SMAC_ORDER_TERRAFORM_BASE) busy = 1;
             }
             const smac_sim_tile *t = smac_world_tile_at_const(w, x, y);
-            int score = 4 * terraform_site_value(w, u->faction_id, x, y) +
+            int score = (w->smart_ai ? 4 : 1) * terraform_site_value(w, u->faction_id, x, y) +
                         ((t->items & SMAC_ITEM_BASE_RADIUS) ? 4 : 0) - dist;
             if (!busy && score > best && pick_tile_terraform(w, u, x, y) >= 0) {
                 best = score;
@@ -528,6 +558,7 @@ static smac_dir ai_attack_direction(const smac_world *w, const smac_sim_unit *u)
     uint8_t fac = u->faction_id;
     const smac_faction *f = smac_sim_faction_rules(w, fac);
     int threshold = 100 - (f ? f->ai[0] : 0) * 15 - w->factions[fac].difficulty * 3;
+    if (w->smart_ai && u->hp * 3 < u->max_hp * 2) threshold += 35;
     if (threshold < 70) threshold = 70;
     if (threshold > 120) threshold = 120;
 
@@ -621,7 +652,9 @@ static void automate_combat(smac_world *w, uint32_t unit_id, smac_ai_turn_stats 
         }
 
         ai_destination best = {0, 0, INT32_MAX};
-        if (u->hp * 2 < u->max_hp && !smac_sim_proto_is_ogre(w, u->proto_id) &&
+        if (((!w->smart_ai && u->hp * 2 < u->max_hp) ||
+             (w->smart_ai && u->hp * 3 < u->max_hp * 2)) &&
+            !smac_sim_proto_is_ogre(w, u->proto_id) &&
             (!b || b->faction_id != fac)) {
             best = ai_refuge(w, u, 0);
         } else {

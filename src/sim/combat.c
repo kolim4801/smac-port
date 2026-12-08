@@ -376,6 +376,7 @@ void smac_sim_compute_combat_strengths(const smac_world *w, const smac_sim_unit 
     }
 
     if ((psi || !air_to_air) && land && dp->triad == 0 &&
+        (!w->bugfix_rules || !(dst->items & SMAC_ITEM_BASE)) &&
         smac_sim_tile_has_friendly_sensor(w, def->x, def->y, def->faction_id))
         dfs = apply_bonus(dfs, rule_percent(w, 40, 25));
 
@@ -875,8 +876,21 @@ static void bombard_stack(smac_world *w, const smac_sim_unit *att, int32_t x, in
 
         int16_t old_hp = t->hp;
         for (int64_t r = 0; r < rolls; ++r) {
-            if (smac_rng_below(&w->rng, (uint32_t)(atk + dfs)) < (uint32_t)atk &&
-                t->hp > floor_hp) --t->hp;
+        int hit = 0;
+        if (w->bugfix_rules) {
+            int64_t a = atk > 0 ? atk : 1;
+            int64_t d = dfs > 0 ? dfs : 1;
+            while (a + d > (int64_t)UINT32_MAX / 2) {
+                a >>= 1;
+                d >>= 1;
+                if (a < 1) a = 1;
+                if (d < 1) d = 1;
+            }
+            hit = smac_rng_below(&w->rng, (uint32_t)(a + d)) < (uint32_t)a;
+        } else {
+            hit = smac_rng_below(&w->rng, (uint32_t)(atk + dfs)) < (uint32_t)atk;
+        }
+        if (hit && t->hp > floor_hp) --t->hp;
         }
         if (t->hp < old_hp && result->collateral_hits < UINT8_MAX)
             ++result->collateral_hits;

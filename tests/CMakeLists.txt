@@ -401,3 +401,22 @@ target_link_libraries(test_qol_mods PRIVATE
   smac_ui smac_sim smac_render smac_audio smac_rules smac_fmt smac_vfs smac_input smac_core m)
 add_test(NAME qol_mods COMMAND test_qol_mods)
 set_tests_properties(qol_mods PROPERTIES TIMEOUT 180)
+
+add_executable(test_smart_ai test_smart_ai.c)
+target_include_directories(test_smart_ai PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(test_smart_ai PRIVATE smac_sim smac_rules smac_fmt smac_vfs smac_core m)
+add_test(NAME smart_ai COMMAND test_smart_ai)
+
+add_executable(test_pbem test_pbem.c)
+target_include_directories(test_pbem PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_compile_definitions(test_pbem PRIVATE
+  SMAC_TEST_SCRATCH_DIR="${CMAKE_CURRENT_BINARY_DIR}")
+target_link_libraries(test_pbem PRIVATE smac_net smac_sim smac_rules smac_fmt smac_vfs smac_core m)
+add_test(NAME pbem COMMAND test_pbem)
+
+add_executable(test_net_mp test_net_mp.c)
+target_include_directories(test_net_mp PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(test_net_mp PRIVATE smac_net smac_sim smac_rules smac_fmt smac_vfs smac_core m)
+add_test(NAME net_mp COMMAND test_net_mp)
+set_tests_properties(net_mp PROPERTIES TIMEOUT 30)
+

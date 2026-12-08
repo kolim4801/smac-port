@@ -15,7 +15,7 @@ enum {
     BASE_BYTES_V4 = 78, BASE_BYTES_V5 = 79,
     PROTO_BYTES = 56, UNIT_BYTES = 32, DIPLO_TAIL_BYTES_V5 = 1345,
     DIPLO_TAIL_BYTES_V6 = 1362, DIPLO_TAIL_BYTES_V7 = 1364,
-    DIPLO_TAIL_BYTES_V9 = 1365, DIPLO_TAIL_BYTES = 1366, SCENARIO_PAYLOAD_BYTES = 28,
+    DIPLO_TAIL_BYTES_V9 = 1365, DIPLO_TAIL_BYTES_V10 = 1366, DIPLO_TAIL_BYTES = 1368, SCENARIO_PAYLOAD_BYTES = 28,
     CUSTOM_FACTION_HEADER_BYTES = SMAC_RULES_MAX_ID + SMAC_RULES_MAX_ID + 4
 };
 static const uint8_t magic[SMAC_SIM_NATIVE_MAGIC_LEN] = "SMACSIM";
@@ -197,7 +197,7 @@ static size_t native_size_for(const smac_world *w, uint32_t version)
                                 version == 5 ? DIPLO_TAIL_BYTES_V5 :
                                 version == 6 ? DIPLO_TAIL_BYTES_V6 :
                                 version <= 8 ? DIPLO_TAIL_BYTES_V7 :
-                                version == 9 ? DIPLO_TAIL_BYTES_V9 : DIPLO_TAIL_BYTES;
+                                version == 9 ? DIPLO_TAIL_BYTES_V9 : version == 10 ? DIPLO_TAIL_BYTES_V10 : DIPLO_TAIL_BYTES;
     uint64_t size = HEADER_BYTES + CHECKSUM_BYTES + SMAC_SIM_MAX_FACTIONS * faction_bytes
         + w->landmark_count * 40u + w->tile_count * UINT64_C(13) + w->proto_count * PROTO_BYTES
         + w->unit_count * UNIT_BYTES
@@ -310,6 +310,8 @@ int smac_world_save_native(const smac_world *w, uint8_t **out_buf, size_t *out_l
         scalar(&stream, 4, (uint32_t)w->scenario.param_a);
         scalar(&stream, 4, (uint32_t)w->scenario.param_b);
     }
+    scalar(&stream, 1, w->smart_ai);
+    scalar(&stream, 1, w->bugfix_rules);
     scalar(&stream, CHECKSUM_BYTES, checksum(buf, stream.pos));
     *out_buf = buf;
     *out_len = len;
@@ -699,7 +701,7 @@ int smac_world_load_native(const uint8_t *buf, size_t len, const smac_rules *rul
     const size_t end = len - CHECKSUM_BYTES;
     codec trailer = {.in = buf, .pos = end}, stream = {.in = buf, .pos = sizeof(magic)};
     uint64_t version = scalar(&stream, 4, 0);
-    if ((version != SMAC_SIM_NATIVE_VERSION && version != 9 && version != 8 &&
+    if ((version != SMAC_SIM_NATIVE_VERSION && version != 10 && version != 9 && version != 8 &&
          version != 7 && version != 6 && version != 5 && version != 4) ||
         scalar(&trailer, CHECKSUM_BYTES, 0) != checksum(buf, end)) return -1;
     header(&stream, &tmp);
@@ -765,6 +767,12 @@ int smac_world_load_native(const uint8_t *buf, size_t len, const smac_rules *rul
             tmp.scenario.param_b = (int32_t)signed_value(scalar(&stream, 4, 0), 4);
         }
     }
+    if (version >= 11) {
+        if (end - stream.pos < 2u) goto fail;
+        tmp.smart_ai = (uint8_t)scalar(&stream, 1, 0);
+        tmp.bugfix_rules = (uint8_t)scalar(&stream, 1, 0);
+        if (tmp.smart_ai > 1u || tmp.bugfix_rules > 1u) goto fail;
+    }
     if (stream.pos != end) goto fail;
     if (version < 6) {
         tmp.game_rules = SMAC_RULE_DEFAULT_VICTORY;
@@ -784,6 +792,7 @@ int smac_world_load_native(const uint8_t *buf, size_t len, const smac_rules *rul
             if (tmp.factions[i].active) tmp.factions[i].integrity = 4;
         }
     }
+    if (tmp.smart_ai > 1u || tmp.bugfix_rules > 1u) goto fail;
     if (!valid_records(&tmp)) goto fail;
     if (version == 4) smac_sim_update_contacts(&tmp);
     if (!live_base_yields_match(&tmp)) goto fail;

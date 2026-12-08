@@ -20,7 +20,7 @@ enum {
     SMAC_SIM_BASE_RADIUS_TILES = 21,
     SMAC_SIM_NAME_BYTES = 32,
     SMAC_SIM_NATIVE_MAGIC_LEN = 8,
-    SMAC_SIM_NATIVE_VERSION = 10,
+    SMAC_SIM_NATIVE_VERSION = 11,
     SMAC_SIM_MAX_OFFERS = 32,
     SMAC_SIM_MAX_NATIVE_BYTES = 16 * 1024 * 1024
 };
@@ -455,6 +455,8 @@ typedef struct smac_world {
     uint8_t sunspot_turns;
     int8_t native_life_bias; /* -1 = rare, 0 = average/default, +1 = abundant */
     smac_scenario_state scenario;
+    uint8_t smart_ai;
+    uint8_t bugfix_rules;
 } smac_world;
 
 /*

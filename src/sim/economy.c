@@ -874,6 +874,10 @@ uint64_t smac_world_hash(const smac_world *w)
         MIX(w->scenario.objective_victory_count); MIX(w->scenario.objective_instant_count);
         MIX(w->scenario.param_a); MIX(w->scenario.param_b);
     }
+    if (w->smart_ai || w->bugfix_rules) {
+        MIX(w->smart_ai);
+        MIX(w->bugfix_rules);
+    }
 #undef TEXT
 #undef WIDE
 #undef MIX

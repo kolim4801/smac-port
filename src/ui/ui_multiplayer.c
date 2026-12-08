@@ -1,6 +1,44 @@
 #include "ui/internal.h"
+#include "net/net_mp.h"
+#include "net/pbem.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+
+typedef struct mp_ui_ctx {
+    smac_net_host host;
+    smac_net_client client;
+    smac_net_discover disc;
+    uint8_t is_host, is_client, is_discovering;
+} mp_ui_ctx;
+
+static mp_ui_ctx *get_or_create_mp_ctx(smac_ui_state *ui)
+{
+    if (!ui) return NULL;
+    if (!ui->mp_ctx) {
+        mp_ui_ctx *ctx = (mp_ui_ctx *)calloc(1, sizeof(mp_ui_ctx));
+        if (!ctx) return NULL;
+        ui->mp_ctx = ctx;
+    }
+    return (mp_ui_ctx *)ui->mp_ctx;
+}
+
+void smac_ui_multiplayer_free(smac_ui_state *ui)
+{
+    if (!ui || !ui->mp_ctx) return;
+    mp_ui_ctx *ctx = (mp_ui_ctx *)ui->mp_ctx;
+    if (ctx->is_host) {
+        smac_net_host_stop(&ctx->host);
+    }
+    if (ctx->is_client) {
+        smac_net_client_disconnect(&ctx->client);
+    }
+    if (ctx->is_discovering) {
+        smac_net_discover_stop(&ctx->disc);
+    }
+    free(ui->mp_ctx);
+    ui->mp_ctx = NULL;
+}
 
 void smac_ui_open_multiplayer(smac_ui_state *ui)
 {
@@ -10,7 +48,7 @@ void smac_ui_open_multiplayer(smac_ui_state *ui)
     ui->mp_btn_idx = 0;
 
     if (ui->mp_port == 0) {
-        ui->mp_port = 7744;
+        ui->mp_port = SMAC_NET_DEFAULT_PORT;
     }
 
     if (!ui->mp_player_name[0]) {
@@ -24,9 +62,25 @@ void smac_ui_open_multiplayer(smac_ui_state *ui)
     snprintf(ui->mp_status, sizeof(ui->mp_status), "LAN TCP (%u) / PBEM Ready", (unsigned)ui->mp_port);
 }
 
+static void stop_all_net(mp_ui_ctx *ctx)
+{
+    if (!ctx) return;
+    if (ctx->is_host) {
+        smac_net_host_stop(&ctx->host);
+        ctx->is_host = 0;
+    }
+    if (ctx->is_client) {
+        smac_net_client_disconnect(&ctx->client);
+        ctx->is_client = 0;
+    }
+    if (ctx->is_discovering) {
+        smac_net_discover_stop(&ctx->disc);
+        ctx->is_discovering = 0;
+    }
+}
+
 int smac_ui_handle_multiplayer_event(smac_ui_state *ui, smac_world *w, smac_seats *seats_opt, const smac_ui_layout *lay, const smac_input_event *ev)
 {
-    (void)w;
     (void)seats_opt;
 
     if (ev->cmd == SMAC_CMD_CANCEL || ev->cmd == SMAC_CMD_NAV_BACK || ev->cmd == SMAC_CMD_MENU) {
@@ -58,18 +112,214 @@ int smac_ui_handle_multiplayer_event(smac_ui_state *ui, smac_world *w, smac_seat
         }
 
         if (clicked_idx >= 0 && clicked_idx < SMAC_UI_MP_BTN_COUNT) {
-            if (clicked_idx == SMAC_UI_MP_BTN_COUNT - 1) {
-                ui->screen = SMAC_UI_SCREEN_MAP;
+            mp_ui_ctx *ctx = get_or_create_mp_ctx(ui);
+
+            if (clicked_idx == 0) {
+                /* Host LAN */
+                if (ctx) {
+                    stop_all_net(ctx);
+                    uint16_t port = ui->mp_port ? ui->mp_port : (uint16_t)SMAC_NET_DEFAULT_PORT;
+                    if (smac_net_host_start(&ctx->host, port, ui->mp_player_name, 1) == 0) {
+                        ui->mp_port = smac_net_host_port(&ctx->host);
+                        ctx->is_host = 1;
+                        ui->mp_connected = 1;
+                        snprintf(ui->mp_status, sizeof(ui->mp_status), "Hosting on port %u", (unsigned)ui->mp_port);
+                    } else {
+                        snprintf(ui->mp_status, sizeof(ui->mp_status), "Failed to host on port %u", (unsigned)port);
+                    }
+                }
                 return 1;
-            } else {
-                const char *btn_labels[] = {"Host LAN", "Discover", "Join LAN", "PBEM Save", "PBEM Load", "Close"};
-                snprintf(ui->mp_status, sizeof(ui->mp_status), "Action: %s (Not implemented)", btn_labels[clicked_idx]);
+            } else if (clicked_idx == 1) {
+                /* Discover */
+                if (ctx) {
+                    stop_all_net(ctx);
+                    if (smac_net_discover_start(&ctx->disc) == 0) {
+                        ctx->is_discovering = 1;
+                        smac_net_discover_poll(&ctx->disc, 10);
+                        
+                        memset(ui->mp_peers, 0, sizeof(ui->mp_peers));
+                        ui->mp_peer_count = 0;
+                        for (size_t i = 0; i < ctx->disc.count && i < 7; ++i) {
+                            if (ctx->disc.entries[i].valid && ui->mp_peer_count < 7) {
+                                snprintf(ui->mp_peers[ui->mp_peer_count], sizeof(ui->mp_peers[0]),
+                                         "%.20s (%.15s:%u)", ctx->disc.entries[i].session_name,
+                                         ctx->disc.entries[i].host, (unsigned)ctx->disc.entries[i].port);
+                                if (ui->mp_peer_count == 0) {
+                                    snprintf(ui->mp_host, sizeof(ui->mp_host), "%s", ctx->disc.entries[i].host);
+                                    ui->mp_port = ctx->disc.entries[i].port;
+                                }
+                                ui->mp_peer_count++;
+                            }
+                        }
+                        snprintf(ui->mp_status, sizeof(ui->mp_status), "Discovered %u hosts", (unsigned)ui->mp_peer_count);
+                    } else {
+                        snprintf(ui->mp_status, sizeof(ui->mp_status), "Discovery failed");
+                    }
+                }
+                return 1;
+            } else if (clicked_idx == 2) {
+                /* Join LAN */
+                if (ctx) {
+                    stop_all_net(ctx);
+                    const char *target_host = ui->mp_host[0] ? ui->mp_host : "127.0.0.1";
+                    uint16_t port = ui->mp_port ? ui->mp_port : (uint16_t)SMAC_NET_DEFAULT_PORT;
+                    uint8_t fac = w ? w->active_faction : 1u;
+                    if (smac_net_client_connect(&ctx->client, target_host, port, ui->mp_player_name, fac) == 0) {
+                        ctx->is_client = 1;
+                        smac_net_client_poll(&ctx->client, w ? w->rules : NULL, w, 0);
+                        ui->mp_connected = ctx->client.connected;
+                        snprintf(ui->mp_status, sizeof(ui->mp_status), "Connecting to %s:%u", target_host, (unsigned)port);
+                    } else {
+                        snprintf(ui->mp_status, sizeof(ui->mp_status), "Failed to connect to %s:%u", target_host, (unsigned)port);
+                    }
+                }
+                return 1;
+            } else if (clicked_idx == 3) {
+                /* PBEM Save */
+                if (w) {
+                    char path[640];
+                    int r;
+                    if (ui->save_dir[0] != '\0') {
+                        r = snprintf(path, sizeof(path), "%s/turn.smacpbem", ui->save_dir);
+                    } else {
+                        r = snprintf(path, sizeof(path), "turn.smacpbem");
+                    }
+                    if (r >= 0 && (size_t)r < sizeof(path)) {
+                        uint8_t next_fac = (uint8_t)((w->active_faction % 7u) + 1u);
+                        uint8_t *buf = NULL;
+                        size_t len = 0;
+                        if (smac_pbem_export(w, next_fac, NULL, NULL, &buf, &len) == 0 && buf) {
+                            if (smac_pbem_save_file(path, buf, len) == 0) {
+                                snprintf(ui->mp_status, sizeof(ui->mp_status), "PBEM saved to %.78s", path);
+                            } else {
+                                snprintf(ui->mp_status, sizeof(ui->mp_status), "PBEM save failed");
+                            }
+                            free(buf);
+                        } else {
+                            snprintf(ui->mp_status, sizeof(ui->mp_status), "PBEM export failed");
+                        }
+                    } else {
+                        snprintf(ui->mp_status, sizeof(ui->mp_status), "PBEM path truncated");
+                    }
+                } else {
+                    snprintf(ui->mp_status, sizeof(ui->mp_status), "No world to save");
+                }
+                return 1;
+            } else if (clicked_idx == 4) {
+                /* PBEM Load */
+                if (w) {
+                    char path[640];
+                    int r;
+                    if (ui->save_dir[0] != '\0') {
+                        r = snprintf(path, sizeof(path), "%s/turn.smacpbem", ui->save_dir);
+                    } else {
+                        r = snprintf(path, sizeof(path), "turn.smacpbem");
+                    }
+                    if (r >= 0 && (size_t)r < sizeof(path)) {
+                        uint8_t *buf = NULL;
+                        size_t len = 0;
+                        if (smac_pbem_load_file(path, &buf, &len) == 0 && buf) {
+                            smac_pbem_header hdr;
+                            if (smac_pbem_import(buf, len, NULL, w->rules, w, &hdr) == 0) {
+                                ui->viewer_faction = w->active_faction;
+                                snprintf(ui->mp_status, sizeof(ui->mp_status), "PBEM loaded turn %u", (unsigned)hdr.turn);
+                            } else {
+                                snprintf(ui->mp_status, sizeof(ui->mp_status), "PBEM import failed");
+                            }
+                            free(buf);
+                        } else {
+                            snprintf(ui->mp_status, sizeof(ui->mp_status), "PBEM file read failed");
+                        }
+                    } else {
+                        snprintf(ui->mp_status, sizeof(ui->mp_status), "PBEM path truncated");
+                    }
+                } else {
+                    snprintf(ui->mp_status, sizeof(ui->mp_status), "No world target");
+                }
+                return 1;
+            } else if (clicked_idx == 5) {
+                /* Close */
+                ui->screen = SMAC_UI_SCREEN_MAP;
                 return 1;
             }
         }
     }
 
     return 0;
+}
+
+void smac_ui_multiplayer_tick(smac_ui_state *ui, smac_world *w)
+{
+    if (!ui) return;
+
+    if ((ui->mp_mode == 1 || ui->mp_mode == 2) && !ui->mp_ctx) {
+        mp_ui_ctx *ctx = get_or_create_mp_ctx(ui);
+        if (ctx) {
+            if (ui->mp_mode == 1) {
+                /* Host */
+                stop_all_net(ctx);
+                uint16_t port = ui->mp_port ? ui->mp_port : (uint16_t)SMAC_NET_DEFAULT_PORT;
+                if (smac_net_host_start(&ctx->host, port, ui->mp_player_name, 1) == 0) {
+                    ui->mp_port = smac_net_host_port(&ctx->host);
+                    ctx->is_host = 1;
+                    ui->mp_connected = 1;
+                    snprintf(ui->mp_status, sizeof(ui->mp_status), "Hosting on port %u", (unsigned)ui->mp_port);
+                }
+            } else if (ui->mp_mode == 2) {
+                /* Join */
+                stop_all_net(ctx);
+                const char *target_host = ui->mp_host[0] ? ui->mp_host : "127.0.0.1";
+                uint16_t port = ui->mp_port ? ui->mp_port : (uint16_t)SMAC_NET_DEFAULT_PORT;
+                uint8_t fac = w ? w->active_faction : 1u;
+                if (smac_net_client_connect(&ctx->client, target_host, port, ui->mp_player_name, fac) == 0) {
+                    ctx->is_client = 1;
+                    snprintf(ui->mp_status, sizeof(ui->mp_status), "Connecting to %s:%u", target_host, (unsigned)port);
+                }
+            }
+        }
+        ui->mp_mode = 0;
+    }
+
+    if (!ui->mp_ctx) return;
+    mp_ui_ctx *ctx = (mp_ui_ctx *)ui->mp_ctx;
+
+    if (ctx->is_host) {
+        smac_net_host_poll(&ctx->host, 0);
+        memset(ui->mp_peers, 0, sizeof(ui->mp_peers));
+        ui->mp_peer_count = 0;
+        for (int i = 0; i < SMAC_NET_MAX_PEERS; ++i) {
+            if (ctx->host.peers[i].info.active && ui->mp_peer_count < 7) {
+                snprintf(ui->mp_peers[ui->mp_peer_count], sizeof(ui->mp_peers[0]),
+                         "Slot %u: %.20s (Fac %u)", (unsigned)(ctx->host.peers[i].info.slot & 0xff),
+                         (const char *)ctx->host.peers[i].info.name, (unsigned)(ctx->host.peers[i].info.faction_id & 0xff));
+                ui->mp_peer_count++;
+            }
+        }
+        ui->mp_connected = ctx->host.running;
+        snprintf(ui->mp_status, sizeof(ui->mp_status), "Hosting: %u peers", (unsigned)ui->mp_peer_count);
+    } else if (ctx->is_client) {
+        smac_net_client_poll(&ctx->client, w ? w->rules : NULL, w, 0);
+        ui->mp_connected = ctx->client.connected;
+        if (ctx->client.connected) {
+            snprintf(ui->mp_status, sizeof(ui->mp_status), "Connected to host (Slot %u)", (unsigned)ctx->client.slot);
+        } else if (ctx->client.connecting) {
+            snprintf(ui->mp_status, sizeof(ui->mp_status), "Connecting...");
+        } else {
+            snprintf(ui->mp_status, sizeof(ui->mp_status), "Disconnected");
+        }
+    } else if (ctx->is_discovering) {
+        smac_net_discover_poll(&ctx->disc, 0);
+        memset(ui->mp_peers, 0, sizeof(ui->mp_peers));
+        ui->mp_peer_count = 0;
+        for (size_t i = 0; i < ctx->disc.count && i < 7; ++i) {
+            if (ctx->disc.entries[i].valid && ui->mp_peer_count < 7) {
+                snprintf(ui->mp_peers[ui->mp_peer_count], sizeof(ui->mp_peers[0]),
+                         "%.20s (%.15s:%u)", ctx->disc.entries[i].session_name,
+                         ctx->disc.entries[i].host, (unsigned)ctx->disc.entries[i].port);
+                ui->mp_peer_count++;
+            }
+        }
+    }
 }
 
 void smac_ui_render_multiplayer(const smac_ui_state *ui, const smac_ui_layout *lay, smac_iso_assets *assets, uint32_t *fb, unsigned vw, unsigned vh)
@@ -102,6 +352,12 @@ void smac_ui_render_multiplayer(const smac_ui_state *ui, const smac_ui_layout *l
 
     snprintf(buf, sizeof(buf), "Peers: %d", ui->mp_peer_count);
     smac_ui_draw_label(assets, fb, vw, vh, lay->mp_rows[3], buf, 0);
+
+    for (int i = 4; i < SMAC_UI_MP_VISIBLE_ROWS; ++i) {
+        if (ui->mp_peers[i - 4][0] != '\0') {
+            smac_ui_draw_label(assets, fb, vw, vh, lay->mp_rows[i], ui->mp_peers[i - 4], 0);
+        }
+    }
 
     for (int i = 0; i < SMAC_UI_MP_BTN_COUNT; ++i) {
         smac_ui_draw_button(assets, fb, vw, vh, lay->mp_btns[i], btn_labels[i], (i == ui->mp_btn_idx));

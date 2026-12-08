@@ -189,6 +189,11 @@ static inline void ai_manage_alloc(smac_world *w, uint8_t fac)
     if (econ > cap) econ = cap;
     if (rest - econ > cap) econ = rest - cap;
     int32_t labs = rest - econ;
+    if (w->smart_ai) {
+        if (f->energy_credits < 25) econ += 30;
+        else if (f->energy_credits >= 100 && psych == 0 && econ >= 20) econ -= 10;
+        labs = rest - econ;
+    }
     if (econ != f->alloc_econ || psych != f->alloc_psych || labs != f->alloc_labs)
         smac_world_set_alloc(w, fac, (uint8_t)econ, (uint8_t)psych, (uint8_t)labs);
 }
@@ -246,6 +251,37 @@ static inline void ai_maybe_design_proto(smac_world *w, uint8_t fac, smac_ai_tur
         if (stats) ++stats->designs_created;
     } else if (!exists[1 - pick] && !smac_world_design_proto(w, fac, &specs[1 - pick], NULL)) {
         if (stats) ++stats->designs_created;
+    }
+    if (w->smart_ai && best_w >= 0 && cheap_a >= 0 && best_r >= 0) {
+        int sea_base = 0;
+        for (size_t i = 0; i < w->base_count && !sea_base; ++i)
+            if (w->bases[i].alive && w->bases[i].faction_id == fac) {
+                const smac_sim_tile *t = smac_world_tile_at_const(w, w->bases[i].x, w->bases[i].y);
+                if (t && t->altitude_level <= SMAC_MAP_SEA_LEVEL_MAX) sea_base = 1;
+            }
+        int created = 0;
+        for (size_t i = 0; i < r->chassis_count && created < 1; ++i) {
+            const smac_chassis *c = &r->chassis[i];
+            if (c->missile || !smac_sim_faction_has_tech(w, fac, (int16_t)c->preq_idx)) continue;
+            if (!((c->triad == 1 && sea_base) || c->triad == 2)) continue;
+            smac_proto_spec spec = {.chassis_id = (uint8_t)i, .weapon_id = (uint8_t)best_w, .armor_id = (uint8_t)cheap_a, .reactor_id = (uint8_t)best_r};
+            if (smac_world_proto_legal(w, fac, &spec)) {
+                int exists_nav = 0;
+                for (size_t j = (size_t)fac * 64; j < w->proto_count && j / 64 == fac; ++j) {
+                    const smac_sim_proto *p = &w->protos[j];
+                    if (p->active && p->triad == c->triad && !(p->obsolete_mask & (1u << fac)) &&
+                        p->chassis_id == spec.chassis_id && p->weapon_id == spec.weapon_id &&
+                        p->armor_id == spec.armor_id && p->reactor_id == spec.reactor_id) {
+                        exists_nav = 1;
+                        break;
+                    }
+                }
+                if (!exists_nav && !smac_world_design_proto(w, fac, &spec, NULL)) {
+                    if (stats) ++stats->designs_created;
+                    created++;
+                }
+            }
+        }
     }
 }
 
@@ -380,16 +416,22 @@ static int32_t ai_prod_score(const smac_world *w, const smac_sim_base *b,
         }
         case 9: {
             int build = (gov_flags & SMAC_GOV_BUILD) != 0;
-            return ai_count_faction_plan(w, fac, 9) < ai_base_count(w, fac) + 1 + build
-                   ? 90 + 15 * build : 0;
+            int score = ai_count_faction_plan(w, fac, 9) < ai_base_count(w, fac) + 1 + build
+                        ? 90 + 15 * build : 0;
+            if (w->smart_ai && score > 0 && ai_count_faction_plan(w, fac, 9) < ai_base_count(w, fac) + 2)
+                score += 25;
+            return score;
         }
+        case 10: return w->smart_ai ? (ai_count_faction_plan(w, fac, 10) < ai_base_count(w, fac) ? 85 : 0) : 0;
         case 11: return ai_count_faction_plan(w, fac, 11) < 1 + ai_base_count(w, fac) / 2 ? 55 : 0;
         case 7: return p->triad == 1 && ai_count_faction_plan(w, fac, 7) == 0 ? 35 : 0;
         default:
             if (p->plan > 2 && p->plan != 6) return 0;
-            return 25 + (p->offense > 40 ? 40 : p->offense) +
-                   (p->defense > 40 ? 40 : p->defense) + (emergency ? 500 : 0) +
-                   wt[1] * 10 + (wt[0] > 0 ? 10 : 0) + (gov_flags & SMAC_GOV_CONQUER ? 15 : 0);
+            int32_t score = 25 + (p->offense > 40 ? 40 : p->offense) +
+                             (p->defense > 40 ? 40 : p->defense) + (emergency ? 500 : 0) +
+                             wt[1] * 10 + (wt[0] > 0 ? 10 : 0) + (gov_flags & SMAC_GOV_CONQUER ? 15 : 0);
+            if (w->smart_ai) score += (defended ? 0 : 120) + (p->speed > 1 ? 15 : 0);
+            return score;
         }
     }
     const smac_facility *f = &w->rules->facilities[id];
@@ -410,8 +452,11 @@ static int32_t ai_prod_score(const smac_world *w, const smac_sim_base *b,
     int build = gov_flags & SMAC_GOV_BUILD ? 15 : 0;
     int discover = gov_flags & SMAC_GOV_DISCOVER ? 15 : 0;
     int conquer = gov_flags & SMAC_GOV_CONQUER ? 15 : 0;
-    if (ai_riot_facility(f) || ai_facility_matches(f, "recreation commons"))
-        return (emergency ? 350 : 85) + build;
+    if (ai_riot_facility(f) || ai_facility_matches(f, "recreation commons")) {
+        int32_t score = (emergency ? 350 : 85) + build;
+        if (w->smart_ai && (b->drones >= b->talents || b->pop_size >= 3)) score += 40;
+        return score;
+    }
     int32_t pop_limit = 7, pop_limit_mid = 14;
     smac_sim_base_pop_limits(w, fac, &pop_limit, &pop_limit_mid);
     if (ai_facility_matches(f, "hab complex"))
@@ -421,13 +466,22 @@ static int32_t ai_prod_score(const smac_world *w, const smac_sim_base *b,
         return (b->pop_size >= pop_limit_mid ? 130 : b->pop_size + 1 >= pop_limit_mid ? 95 : 45) + build;
     }
     if (ai_facility_matches(f, "children's creche") || ai_facility_matches(f, "recycling tanks") ||
-        ai_facility_matches(f, "tree farm") || ai_facility_matches(f, "hybrid forest"))
-        return 80 + build;
+        ai_facility_matches(f, "tree farm") || ai_facility_matches(f, "hybrid forest")) {
+        int32_t score = 80 + build;
+        if (w->smart_ai && (ai_facility_matches(f, "children's creche") || ai_facility_matches(f, "recycling tanks")))
+            score += 35;
+        return score;
+    }
     if (ai_facility_matches(f, "tachyon field") || ai_facility_matches(f, "command center") ||
         ai_facility_matches(f, "naval yard") || ai_facility_matches(f, "defense") ||
         ai_facility_matches(f, "defence")) return 75 + conquer;
     if (ai_facility_matches(f, "network node") || ai_facility_matches(f, "labs") ||
-        ai_facility_matches(f, "research")) return 70 + discover;
+        ai_facility_matches(f, "research")) {
+        int32_t score = 70 + discover;
+        if (w->smart_ai && ai_facility_matches(f, "network node") && b->labs_out >= 4)
+            score += 25;
+        return score;
+    }
     if (ai_facility_matches(f, "energy bank") || ai_facility_matches(f, "economy") ||
         ai_facility_matches(f, "energy")) return 68 + build;
     if (ai_facility_matches(f, "centauri preserve") || ai_facility_matches(f, "temple of planet") ||

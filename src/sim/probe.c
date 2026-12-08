@@ -304,6 +304,7 @@ static int validate_and_cost(const smac_world *w, uint32_t unit_id, const smac_p
     if (!active_fac(w, def) ||
         (frame && (!active_fac(w, frame) || frame == fac || frame == def || u->morale < 2 ||
                    !(smac_world_diplo_flags(w, fac, frame) & SMAC_DIPLO_COMMLINK)))) return -1;
+    if (w->bugfix_rules && order->mission == SMAC_PROBE_SUBVERT_UNIT && smac_sim_is_pact(w, fac, def)) return -1;
     if (smac_sim_faction_has_project(w, def, "Hunter-Seeker Algorithm") && !has_algorithmic(w, u))
         return -1;
 
@@ -329,7 +330,8 @@ static int validate_and_cost(const smac_world *w, uint32_t unit_id, const smac_p
         if (u->morale < 2 || w->factions[def].research_accum <= 0) return -1;
         break;
     case SMAC_PROBE_GENETIC_PLAGUE:
-        if (b->pop_size <= 1 || !count_tech_flag(w, fac, 0x10u)) return -1;
+        if (b->pop_size <= 1 || !count_tech_flag(w, fac, 0x10u) ||
+            (w->bugfix_rules && smac_sim_faction_has_project(w, def, "Telepathic Matrix"))) return -1;
         break;
     case SMAC_PROBE_FREE_LEADER: {
         if (!smac_sim_base_has_facility(b, 0)) return -1;

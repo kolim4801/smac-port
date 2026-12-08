@@ -618,8 +618,14 @@ static int32_t upgrade_cost(const smac_world *w, uint8_t faction_id, uint16_t ol
     int64_t rows = (new->cost > 0 ? new->cost : 1) +
         upgrade_component_delta(old_w->cost, new_w->cost) +
         upgrade_component_delta(r->defenses[old->armor_id].cost, r->defenses[new->armor_id].cost);
+    if (w->bugfix_rules && r->reactors) {
+        rows += upgrade_component_delta(reactor_power(r, old->reactor_id),
+                                        reactor_power(r, new->reactor_id));
+    }
     if (smac_sim_faction_has_project(w, faction_id, "Nano Factory"))
         rows = rows > 1 ? rows / 2 : 1;
+    if (w->bugfix_rules && rows < 1)
+        rows = 1;
     return rows > INT32_MAX / 10 ? -1 : (int32_t)(rows * 10);
 }
 

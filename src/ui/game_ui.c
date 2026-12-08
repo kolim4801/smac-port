@@ -272,6 +272,7 @@ void smac_ui_free(smac_ui_state *ui) {
     if (!ui) return;
     free(ui->checkpoint_buf);
     smac_ui_editor_free_buffers(ui);
+    smac_ui_multiplayer_free(ui);
     *ui = (smac_ui_state){0};
 }
 void smac_ui_resize(smac_ui_state *ui, unsigned vw, unsigned vh) {
@@ -526,6 +527,8 @@ static int launch_setup(smac_ui_state *ui, smac_world *w, smac_seats *seats)
     uint8_t humans = (uint8_t)(1u << (ui->setup_faction_idx + 1));
     if (smac_world_init_generated(w, w->rules, &opts, w->rng.s[0], humans) != 0)
         return status(ui, "World generation failed");
+    w->smart_ai = ui->prefs.smart_ai ? 1u : 0u;
+    w->bugfix_rules = ui->prefs.bugfix_rules ? 1u : 0u;
     free(ui->checkpoint_buf);
     ui->checkpoint_buf = NULL;
     ui->checkpoint_len = 0;
@@ -752,8 +755,15 @@ static int handle_active_screen_event(smac_ui_state *ui, smac_world *w, smac_sea
         return smac_ui_handle_datalinks_event(ui, w, &lay, ev);
     if (ui->screen == SMAC_UI_SCREEN_REPORTS)
         return smac_ui_handle_reports_event(ui, w, &lay, ev);
-    if (ui->screen == SMAC_UI_SCREEN_PREFS)
-        return smac_ui_handle_prefs_event(ui, &lay, ev);
+    if (ui->screen == SMAC_UI_SCREEN_PREFS) {
+        uint8_t prev_sa = ui->prefs.smart_ai, prev_bf = ui->prefs.bugfix_rules;
+        int rc = smac_ui_handle_prefs_event(ui, &lay, ev);
+        if (w && (ui->prefs.smart_ai != prev_sa || ui->prefs.bugfix_rules != prev_bf)) {
+            w->smart_ai = ui->prefs.smart_ai ? 1u : 0u;
+            w->bugfix_rules = ui->prefs.bugfix_rules ? 1u : 0u;
+        }
+        return rc;
+    }
     if (ui->screen == SMAC_UI_SCREEN_TEXT_ENTRY)
         return smac_ui_handle_text_entry_event(ui, w, seats, &lay, ev);
     if (ui->screen == SMAC_UI_SCREEN_FILES)

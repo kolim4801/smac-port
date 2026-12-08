@@ -216,6 +216,7 @@ typedef struct smac_ui_state {
     uint8_t mp_focus_zone, mp_cursor, mp_btn_idx, mp_mode, mp_connected, mp_ready, mp_peer_count;
     uint16_t mp_port;
     char mp_host[64], mp_player_name[32], mp_status[96], mp_peers[7][48];
+    void *mp_ctx;
 } smac_ui_state;
 
 void smac_ui_init(smac_ui_state *ui, const smac_world *w, smac_seats *seats_opt,

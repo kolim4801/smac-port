@@ -31,6 +31,8 @@ typedef struct smac_session_cfg {
     uint8_t has_start_screen;
     uint8_t reveal_map;
     uint8_t start_screen;      /* smac_ui_screen; ignored unless has_start_screen */
+    uint8_t smart_ai;
+    uint8_t bugfix_rules;
 } smac_session_cfg;
 
 typedef struct smac_session {

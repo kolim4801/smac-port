@@ -320,7 +320,7 @@ static void test_l3_rare_sunspots_eco_and_mods(void) {
     CHECK(smac_world_propose_diplomacy(&w, &offer, NULL, NULL) < 0);
     CHECK(!smac_world_can_convene_council(&w, 1, SMAC_PROPOSAL_ELECT_GOVERNOR));
     uint8_t *buf = NULL; size_t len = 0;
-    CHECK(!smac_world_save_native(&w, &buf, &len) && len > SMAC_SIM_NATIVE_MAGIC_LEN && buf[SMAC_SIM_NATIVE_MAGIC_LEN] == 10);
+    CHECK(!smac_world_save_native(&w, &buf, &len) && len > SMAC_SIM_NATIVE_MAGIC_LEN && buf[SMAC_SIM_NATIVE_MAGIC_LEN] == 11);
     CHECK(!smac_world_load_native(buf, len, &rules, &loaded) && smac_world_hash(&w) == smac_world_hash(&loaded));
     advance_rounds(&loaded, 2);
     CHECK(!loaded.sunspot_turns && smac_world_can_convene_council(&loaded, 1, SMAC_PROPOSAL_ELECT_GOVERNOR));
@@ -478,8 +478,8 @@ static void test_l3_rare_coop_and_probe_framing(void) {
     CHECK(res.exposed == 1 && res.framed_faction == 2);
     CHECK((smac_world_diplo_flags(&w, 2, 4) & SMAC_DIPLO_VENDETTA) != 0);
     uint8_t *buf = NULL; size_t len = 0;
-    CHECK(SMAC_SIM_NATIVE_VERSION == 10 && !smac_world_save_native(&w, &buf, &len) &&
-          len > SMAC_SIM_NATIVE_MAGIC_LEN && buf[SMAC_SIM_NATIVE_MAGIC_LEN] == 10);
+    CHECK(SMAC_SIM_NATIVE_VERSION == 11 && !smac_world_save_native(&w, &buf, &len) &&
+          len > SMAC_SIM_NATIVE_MAGIC_LEN && buf[SMAC_SIM_NATIVE_MAGIC_LEN] == 11);
     CHECK(!smac_world_load_native(buf, len, &rules, &loaded) && smac_world_hash(&w) == smac_world_hash(&loaded));
     mix_hash(8, smac_world_hash(&loaded)); free(buf); smac_world_free(&loaded); smac_world_free(&w);
 }

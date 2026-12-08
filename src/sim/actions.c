@@ -842,6 +842,8 @@ int smac_world_set_base_prod(smac_world *w, uint32_t base_id,
         return -1;
     if (changing && (b->state_flags & SMAC_BASE_FLAG_HURRIED)) return -1;
     if (changing) {
+        if (w->bugfix_rules && b->prod_is_facility && is_stockpile_energy(w->rules, b->prod_id))
+            b->minerals_stored = 0;
         int32_t pct = smac_sim_rule_i32(w->rules, 42, 0, 50);
         int32_t strict = smac_sim_rule_i32(w->rules, 43, 0, 2);
         int32_t exempt = smac_sim_rule_i32(w->rules, 44, 0, 10);
@@ -1620,6 +1622,7 @@ int smac_world_end_turn(smac_world *w)
                             }
                             smac_sim_set_default_production(w, b);
                             minerals -= cost;
+                            if (w->bugfix_rules && minerals > 10) minerals = 10;
                             if (id == 0 || is_project)
                                 smac_sim_recalc_faction_bases(w, fac);
                             else {
@@ -1651,6 +1654,7 @@ int smac_world_end_turn(smac_world *w)
                                 }
                                 b = &w->bases[i];
                                 minerals -= cost;
+                                if (w->bugfix_rules && minerals > 10) minerals = 10;
                                 if (is_colony) {
                                     --b->pop_size;
                                     smac_sim_adjust_workers(w, i);

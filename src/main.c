@@ -12,6 +12,8 @@
 #include "core/replay.h"
 #include "core/rng.h"
 #include "input/input.h"
+#include "net/pbem.h"
+#include "net/net_mp.h"
 #include "platform/platform.h"
 #include "render/render.h"
 #include "ui/session.h"
@@ -198,6 +200,12 @@ static void usage(FILE *out)
           "usage: smacport [options]\n"
           "  -v, --version      print version and exit\n"
           "  -h, --help         this help\n"
+  "  --host [PORT]      host LAN multiplayer server (default port: 7744)\n"
+  "  --join HOST[:PORT] join LAN multiplayer host\n"
+  "  --player-name NAME multiplayer commander name\n"
+  "  --pbem-export FILE export current turn to .smacpbem file\n"
+  "  --pbem-import FILE import .smacpbem turn file\n"
+  "  --pbem-pass PASS   optional passphrase for PBEM export/import\n"
           "  --ticks N          run N fixed ticks, then exit (0 = until window quit)\n"
           "  --replay N         run N headless replay passes; same scripted inputs\n"
           "                     must yield the identical digest, then exit\n"
@@ -223,6 +231,8 @@ static void usage(FILE *out)
           "  --random-events    enable random events with --generate\n"
           "  --save-path PATH   checkpoint save file (default: ./smacport-save.smac)\n"
           "  --humans MASK      hex/dec human faction bitmask (bits 1..7, default: 0x02)\n"
+          "  --smart-ai         enable opt-in PlusAI enhancements (default: 0)\n"
+          "  --bugfix-rules     enable opt-in Scient community bugfix rules (default: 0)\n"
           "  --seed N           64-bit RNG seed (hex or dec, default: 0x534d4143)\n"
           "  --screenshot PATH  write final frame as binary P6 PPM (requires --data-dir)\n");
 }
@@ -400,6 +410,16 @@ int main(int argc, char **argv)
   uint32_t replay_passes = 0;
   uint64_t seed = 0x534d4143ULL;
   int have_seed = 0;
+  int smart_ai = 0;
+  int bugfix_rules = 0;
+  int mp_host_mode = 0;
+  int mp_join_mode = 0;
+  uint16_t mp_port = 0;
+  char mp_host_addr[64] = {0};
+  const char *pbem_export_path = NULL;
+  const char *pbem_import_path = NULL;
+  const char *pbem_pass = NULL;
+  const char *mp_player_name = "";
   const char *settings_path = "smacport.ini";
   const char *save_path = "smacport-save.smac";
   smac_session_cfg scfg = {
@@ -450,6 +470,66 @@ int main(int argc, char **argv)
     if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
       usage(stdout);
       return 0;
+    }
+    if (strcmp(argv[i], "--host") == 0) {
+      uint64_t p;
+      if (i + 1 < argc && argv[i+1][0] != '-' && argv[i+1][0] >= '0' && argv[i+1][0] <= '9') {
+        if (!parse_u64(argv[++i], &p) || p < 1 || p > 65535) {
+          fprintf(stderr, "smacport: invalid host port: %s\n", argv[i]);
+          return 2;
+        }
+        mp_port = (uint16_t)p;
+      } else {
+        mp_port = SMAC_NET_DEFAULT_PORT;
+      }
+      mp_host_mode = 1;
+      scfg.has_start_screen = 1;
+      scfg.start_screen = SMAC_UI_SCREEN_MULTIPLAYER;
+      continue;
+    }
+    if (strcmp(argv[i], "--join") == 0) {
+      if (++i >= argc) {
+          fprintf(stderr, "smacport: --join needs host[:port]\n");
+          return 2;
+      }
+      const char *addr = argv[i];
+      const char *colon = strchr(addr, ':');
+      if (colon) {
+          snprintf(mp_host_addr, sizeof mp_host_addr, "%.*s", (int)(colon - addr), addr);
+          uint64_t p;
+          if (!parse_u64(colon + 1, &p) || p < 1 || p > 65535) {
+              fprintf(stderr, "smacport: invalid join port: %s\n", colon + 1);
+              return 2;
+          }
+          mp_port = (uint16_t)p;
+      } else {
+          snprintf(mp_host_addr, sizeof mp_host_addr, "%s", addr);
+          mp_port = SMAC_NET_DEFAULT_PORT;
+      }
+      mp_join_mode = 1;
+      scfg.has_start_screen = 1;
+      scfg.start_screen = SMAC_UI_SCREEN_MULTIPLAYER;
+      continue;
+    }
+    if (strcmp(argv[i], "--player-name") == 0) {
+        if (++i >= argc) return 2;
+        mp_player_name = argv[i];
+        continue;
+    }
+    if (strcmp(argv[i], "--pbem-export") == 0) {
+        if (++i >= argc) return 2;
+        pbem_export_path = argv[i];
+        continue;
+    }
+    if (strcmp(argv[i], "--pbem-import") == 0) {
+        if (++i >= argc) return 2;
+        pbem_import_path = argv[i];
+        continue;
+    }
+    if (strcmp(argv[i], "--pbem-pass") == 0) {
+        if (++i >= argc) return 2;
+        pbem_pass = argv[i];
+        continue;
     }
     if (strcmp(argv[i], "--headless") == 0) {
       headless = 1;
@@ -547,6 +627,14 @@ int main(int argc, char **argv)
       scfg.use_expansion = strcmp(v, "smax") == 0;
       continue;
     }
+    if (strcmp(argv[i], "--smart-ai") == 0) {
+      smart_ai = 1;
+      continue;
+    }
+    if (strcmp(argv[i], "--bugfix-rules") == 0) {
+      bugfix_rules = 1;
+      continue;
+    }
     if (strcmp(argv[i], "--screen") == 0) {
       static const struct {
         const char *name;
@@ -631,6 +719,17 @@ int main(int argc, char **argv)
     return 2;
   }
 
+  if (mp_host_mode && mp_join_mode) {
+    fprintf(stderr, "smacport: --host and --join are mutually exclusive\n");
+    return 2;
+  }
+  if ((pbem_export_path || pbem_import_path) && scfg.data_dir == NULL) {
+    fprintf(stderr, "smacport: --pbem-import/export requires --data-dir\n");
+    return 2;
+  }
+  if (headless && ticks == 0 && (pbem_export_path || pbem_import_path))
+    ticks = 1;
+
   if (has_gen_opt && !scfg.use_worldgen) {
     fprintf(stderr, "smacport: world generation options require --generate\n");
     return 2;
@@ -713,6 +812,10 @@ int main(int argc, char **argv)
     scfg.save_path = save_path;
     scfg.overlay_dirs = overlays;
     scfg.overlay_dir_count = overlay_count;
+    if (smart_ai) s.smart_ai = 1;
+    if (bugfix_rules) s.bugfix_rules = 1;
+    scfg.smart_ai = s.smart_ai ? 1u : 0u;
+    scfg.bugfix_rules = s.bugfix_rules ? 1u : 0u;
     if (smac_session_open(&a.session, &scfg, smac_input_seats(a.input)) != 0) {
       smac_log(SMAC_LOG_ERROR, "session", "failed to open session from %s",
                scfg.data_dir);
@@ -720,10 +823,44 @@ int main(int argc, char **argv)
       goto cleanup;
     }
     a.has_session = 1;
+
+    if (pbem_import_path) {
+      uint8_t *buf;
+      size_t len;
+      smac_pbem_header hdr;
+      if (smac_pbem_load_file(pbem_import_path, &buf, &len) == 0 &&
+          smac_pbem_import(buf, len, pbem_pass, &a.session.rules, &a.session.world, &hdr) == 0) {
+        free(buf);
+        a.session.ui.viewer_faction = a.session.world.active_faction;
+        smac_log(SMAC_LOG_INFO, "main", "pbem: imported turn %u", (unsigned)a.session.world.turn);
+      } else {
+        rc = 1;
+        goto cleanup;
+      }
+    }
+    if (pbem_export_path) {
+      uint8_t *buf;
+      size_t len;
+      uint8_t next_fac = (uint8_t)((a.session.world.active_faction % 7u) + 1u);
+      if (smac_pbem_export(&a.session.world, next_fac, mp_player_name[0] ? mp_player_name : NULL, pbem_pass, &buf, &len) == 0 &&
+          smac_pbem_save_file(pbem_export_path, buf, len) == 0) {
+        free(buf);
+        smac_log(SMAC_LOG_INFO, "main", "pbem: exported turn %u", (unsigned)a.session.world.turn);
+      } else {
+        rc = 1;
+        goto cleanup;
+      }
+    }
+
+    snprintf(a.session.ui.mp_player_name, sizeof a.session.ui.mp_player_name, "%.31s", mp_player_name);
+    if (mp_join_mode) snprintf(a.session.ui.mp_host, sizeof a.session.ui.mp_host, "%.63s", mp_host_addr);
+    if (mp_host_mode || mp_join_mode) a.session.ui.mp_port = mp_port;
+    a.session.ui.mp_mode = (uint8_t)(mp_host_mode ? 1u : (mp_join_mode ? 2u : 0u));
+
     a.session.ui.prefs.shader_mode = (uint8_t)s.shader_mode;
     a.session.ui.prefs.ui_scale_pct = (uint8_t)s.ui_scale_pct;
-    a.session.ui.prefs.smart_ai = s.smart_ai ? 1u : 0u;
-    a.session.ui.prefs.bugfix_rules = s.bugfix_rules ? 1u : 0u;
+    a.session.ui.prefs.smart_ai = a.session.world.smart_ai;
+    a.session.ui.prefs.bugfix_rules = a.session.world.bugfix_rules;
     a.session.ui.pending_smart_ai = a.session.ui.prefs.smart_ai;
     a.session.ui.pending_bugfix_rules = a.session.ui.prefs.bugfix_rules;
     a.session.ui.cam.anim_enabled = (!headless && ticks == 0) ? 1u : 0u;

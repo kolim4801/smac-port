@@ -295,5 +295,7 @@ void smac_ui_render_mods(const smac_ui_state *ui, const smac_ui_layout *lay, sma
 void smac_ui_open_multiplayer(smac_ui_state *ui);
 int smac_ui_handle_multiplayer_event(smac_ui_state *ui, smac_world *w, smac_seats *seats_opt, const smac_ui_layout *lay, const smac_input_event *ev);
 void smac_ui_render_multiplayer(const smac_ui_state *ui, const smac_ui_layout *lay, smac_iso_assets *assets, uint32_t *fb, unsigned vw, unsigned vh);
+void smac_ui_multiplayer_tick(smac_ui_state *ui, smac_world *w);
+void smac_ui_multiplayer_free(smac_ui_state *ui);
 
 #endif

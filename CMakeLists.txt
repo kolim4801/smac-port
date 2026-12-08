@@ -388,15 +388,22 @@ if(SMAC_USE_LIBAV_FORMAT)
 endif()
 target_link_libraries(smac_rules PUBLIC smac_fmt smac_vfs m)
 target_link_libraries(smac_sim PUBLIC smac_rules smac_fmt smac_vfs smac_input smac_core m)
-target_link_libraries(smac_ui PUBLIC smac_sim smac_render smac_audio m)
+target_link_libraries(smac_ui PUBLIC smac_sim smac_render smac_audio smac_net m)
 target_link_libraries(smac_input PRIVATE PkgConfig::SDL2 smac_core m)
 target_link_libraries(smac_vfs PUBLIC smac_core)
 target_sources(smac_audio PRIVATE src/audio/amb_sched.c)
 target_link_libraries(smac_audio PUBLIC smac_fmt smac_vfs smac_core m)
 
+add_library(smac_net STATIC src/net/pbem.c src/net/net_mp.c src/net/net_client.c src/net/net_host.c)
+target_include_directories(smac_net PUBLIC src)
+target_link_libraries(smac_net PUBLIC smac_sim smac_core)
+if(WIN32)
+  target_link_libraries(smac_net PUBLIC ws2_32)
+endif()
+
 add_executable(smacport src/main.c)
 target_link_libraries(smacport PRIVATE
-  smac_ui smac_sim smac_rules smac_audio smac_platform smac_core
+  smac_ui smac_net smac_sim smac_rules smac_audio smac_platform smac_core
   smac_render smac_fmt smac_vfs smac_input m)
 
 add_executable(smac_inspect tools/smac_inspect.c)

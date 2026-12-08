@@ -87,7 +87,7 @@ static void native_roundtrip(smac_world *w)
     uint8_t *data = NULL;
     size_t len = 0;
     uint64_t before = smac_world_hash(w);
-    _Static_assert(SMAC_SIM_NATIVE_VERSION == 10, "expected native save version 10");
+    _Static_assert(SMAC_SIM_NATIVE_VERSION == 11, "expected native save version 11");
     CHECK(!smac_world_save_native(w, &data, &len));
     CHECK(!smac_world_load_native(data, len, w->rules, w));
     CHECK(smac_world_hash(w) == before);
@@ -562,9 +562,9 @@ static void check_native_v8(smac_world *w)
     uint64_t hash = smac_world_hash(w);
     CHECK(!smac_world_save_native(w, &data, &len));
     CHECK(len > SMAC_SIM_NATIVE_MAGIC_LEN + 4u + NATIVE_CHECKSUM_BYTES);
-    CHECK(data[SMAC_SIM_NATIVE_MAGIC_LEN] == 10 && data[len - NATIVE_CHECKSUM_BYTES - 2] == 0 && data[len - NATIVE_CHECKSUM_BYTES - 1] == 0);
-    /* Without custom factions or a scenario, v10 adds two bytes before the checksum. */
-    len -= 2;
+    CHECK(data[SMAC_SIM_NATIVE_MAGIC_LEN] == 11 && data[len - NATIVE_CHECKSUM_BYTES - 4] == 0 && data[len - NATIVE_CHECKSUM_BYTES - 3] == 0 && data[len - NATIVE_CHECKSUM_BYTES - 2] == 0 && data[len - NATIVE_CHECKSUM_BYTES - 1] == 0);
+    /* Without custom factions or a scenario, v11 adds four bytes before the checksum. */
+    len -= 4;
     data[SMAC_SIM_NATIVE_MAGIC_LEN] = 8;
     rewrite_native_checksum(data, len);
     CHECK(!smac_world_load_native(data, len, w->rules, w));
@@ -584,9 +584,9 @@ static void check_malformed_native_factions(smac_world *w)
     CHECK(!smac_faction_serialize(w->custom_factions[1], &blob, &blob_len));
     const size_t header = 2u * SMAC_RULES_MAX_ID + 4u;
     CHECK(len > NATIVE_CHECKSUM_BYTES + blob_len + header);
-    const size_t text = len - NATIVE_CHECKSUM_BYTES - 1 - blob_len;
+    const size_t text = len - NATIVE_CHECKSUM_BYTES - 3 - blob_len;
     const size_t mask = text - header - 1;
-    CHECK(data[mask] == 0x02 && data[len - NATIVE_CHECKSUM_BYTES - 1] == 0 && !memcmp(data + text, blob, blob_len));
+    CHECK(data[mask] == 0x02 && data[len - NATIVE_CHECKSUM_BYTES - 3] == 0 && data[len - NATIVE_CHECKSUM_BYTES - 2] == 0 && data[len - NATIVE_CHECKSUM_BYTES - 1] == 0 && !memcmp(data + text, blob, blob_len));
     const char *section_end = strchr(blob, '\n');
     CHECK(section_end && section_end[1] == w->factions[1].formal_name[0]);
     const size_t formal = text + (size_t)(section_end + 1 - blob);

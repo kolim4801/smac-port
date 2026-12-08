@@ -554,7 +554,7 @@ static void test_diplomacy_trades_atrocities_and_v6(void)
     check_round_trip(&w);
 
     setup(&w);
-    CHECK(SMAC_SIM_NATIVE_VERSION == 10);
+    CHECK(SMAC_SIM_NATIVE_VERSION == 11);
     stance(&w, 1, 2, SMAC_DIPLO_TRUCE);
     id = submit(&w, offer(SMAC_OFFER_TRADE, 2));
     w.council = (smac_council_state){
@@ -565,7 +565,7 @@ static void test_diplomacy_trades_atrocities_and_v6(void)
     check_round_trip(&w);
 
     enum {
-        HEADER_BYTES = 105, CHECKSUM_BYTES = 8, DIPLO_TAIL_BYTES = 1366,
+        HEADER_BYTES = 105, CHECKSUM_BYTES = 8, DIPLO_TAIL_BYTES = 1368,
         FACTION_BYTES = 144 + SMAC_RULES_MAX_ID + 2 * SMAC_RULES_MAX_NAME,
         TRUCE_OFFSET = 16, INTEGRITY_OFFSET = 72,
         OFFER_ID_BYTES = 4, OFFER_KIND_OFFSET = 5, COUNCIL_BYTES = 29,
@@ -582,7 +582,7 @@ static void test_diplomacy_trades_atrocities_and_v6(void)
     size_t truce_12 = fac_tail + TRUCE_OFFSET + 2;
     size_t truce_21 = fac_tail + FACTION_BYTES + TRUCE_OFFSET + 1;
     size_t first_offer = diplo_tail + OFFER_ID_BYTES;
-    size_t vote_1 = len - CHECKSUM_BYTES - 21 - COUNCIL_BYTES + COUNCIL_VOTES_OFFSET + 1;
+    size_t vote_1 = len - CHECKSUM_BYTES - 23 - COUNCIL_BYTES + COUNCIL_VOTES_OFFSET + 1;
     const struct {
         size_t first, second;
         uint8_t value;

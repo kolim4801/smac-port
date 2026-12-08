@@ -521,9 +521,9 @@ static void native_cases(corpus *c)
     put32(b + 105 + 9, c->world.tiles[0].items ^ SMAC_ITEM_BASE);
     seal_native(b, c->world_len);
     reject(c, NATIVE, "native inconsistent tile/base records", b, c->world_len);
-    memcpy(b, c->world_bytes, c->world_len); b[c->world_len - 10] = 1; seal_native(b, c->world_len);
+    memcpy(b, c->world_bytes, c->world_len); b[c->world_len - 12] = 1; seal_native(b, c->world_len);
     reject(c, NATIVE, "native custom payload mask", b, c->world_len);
-    memcpy(b, c->world_bytes, c->world_len); b[c->world_len - 9] = 2; seal_native(b, c->world_len);
+    memcpy(b, c->world_bytes, c->world_len); b[c->world_len - 11] = 2; seal_native(b, c->world_len);
     reject(c, NATIVE, "native invalid scenario flag", b, c->world_len);
     memcpy(b, c->world_bytes, c->world_len); seal_native(b, c->world_len - 1);
     reject(c, NATIVE, "native incomplete body with valid checksum", b, c->world_len - 1);

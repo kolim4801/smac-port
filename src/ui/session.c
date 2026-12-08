@@ -474,6 +474,8 @@ int smac_session_open(smac_session *s, const smac_session_cfg *cfg, smac_seats *
     (void)smac_rules_load_faction_roster(&tmp.rules, tmp.vfs);
     if (load_world(&tmp, cfg) != 0)
         goto fail;
+    tmp.world.smart_ai = cfg->smart_ai ? 1u : 0u;
+    tmp.world.bugfix_rules = cfg->bugfix_rules ? 1u : 0u;
 
     load_assets(&tmp, cfg);
     if (load_optional_script(tmp.vfs, SCENARIO_TXT_HASH, &tmp.scenario_script) != 0 ||
@@ -485,6 +487,8 @@ int smac_session_open(smac_session *s, const smac_session_cfg *cfg, smac_seats *
     tmp.vh = cfg->vh;
     tmp.loaded = 1;
     smac_ui_init(&tmp.ui, &tmp.world, seats_opt, tmp.vw, tmp.vh);
+    tmp.ui.prefs.smart_ai = tmp.world.smart_ai;
+    tmp.ui.prefs.bugfix_rules = tmp.world.bugfix_rules;
     snprintf(tmp.ui.data_dir, sizeof tmp.ui.data_dir, "%.255s", cfg->data_dir);
     tmp.ui.reveal_map = cfg->reveal_map;
     if (seats_opt && smac_ui_count_humans(&tmp.world) >= 2) {
@@ -728,6 +732,10 @@ int smac_session_tick(smac_session *s, uint32_t dt_ms)
         dirty = 1;
     }
     check_world_movie_triggers(s);
+    smac_ui_multiplayer_tick(&s->ui, &s->world);
+    if (s->ui.mp_ctx != NULL && s->ui.screen == SMAC_UI_SCREEN_MULTIPLAYER) {
+        dirty = 1;
+    }
     return (s->movie.active || dirty) ? 1 : 0;
 }
 

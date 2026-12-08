@@ -268,7 +268,7 @@ static void roundtrip(smac_world *w)
     size_t len = 0;
     uint64_t before = smac_world_hash(w);
     CHECK(!smac_world_save_native(w, &data, &len));
-    CHECK(data[8] == 10);
+    CHECK(data[8] == 11);
     CHECK(!smac_world_load_native(data, len, w->rules, w));
     CHECK(smac_world_hash(w) == before);
     free(data);
@@ -285,7 +285,7 @@ static void reject_native(uint8_t *data, size_t len, smac_world *w)
 
 static void test_native_v10_and_v9_compat(void)
 {
-    _Static_assert(SMAC_SIM_NATIVE_VERSION == 10, "scenario save version");
+    _Static_assert(SMAC_SIM_NATIVE_VERSION == 11, "scenario save version");
     smac_world w = {0};
     smac_faction custom = {0};
     synthetic_world(&w);
@@ -296,7 +296,7 @@ static void test_native_v10_and_v9_compat(void)
     uint8_t *data = NULL;
     size_t len = 0;
     CHECK(!smac_world_save_native(&w, &data, &len));
-    const size_t active = len - 8 - 29;
+    const size_t active = len - 8 - 31;
     CHECK(data[active] == 1);
     uint8_t *bad = malloc(len + 1);
     CHECK(bad);
@@ -322,8 +322,8 @@ static void test_native_v10_and_v9_compat(void)
     bad = malloc(len);
     CHECK(bad);
     memcpy(bad, data, active);
-    bad[active] = 0;
-    reject_native(bad, active + 1 + 8, &w);
+    bad[active] = 0; bad[active + 1] = 0; bad[active + 2] = 0;
+    reject_native(bad, active + 3 + 8, &w);
     free(bad); free(data);
     synthetic_world(&w);
     CHECK(!smac_editor_set_faction_rules(&w, 1, &custom));
@@ -331,8 +331,7 @@ static void test_native_v10_and_v9_compat(void)
     CHECK(!smac_editor_set_scenario_rules(&w, &off));
     uint64_t before = smac_world_hash(&w);
     CHECK(!smac_world_save_native(&w, &data, &len));
-    CHECK(data[len - 9] == 0);
-    --len;
+    CHECK(data[len - 11] == 0 && data[len - 10] == 0 && data[len - 9] == 0); len -= 3;
     data[8] = 9;
     rewrite_checksum(data, len);
     CHECK(!smac_world_load_native(data, len, &rules, &w));
