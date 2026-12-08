@@ -65,10 +65,10 @@ static uint8_t step_index(uint8_t index, int count, int dir)
 static void draw_dialog_header(smac_iso_assets *assets, uint32_t *fb, unsigned vw,
                                unsigned vh, smac_ui_rect panel, const char *title)
 {
-    smac_ui_draw_panel(fb, vw, vh, panel, 0x101822FFu, 0x3A5872FFu);
-    smac_ui_rect header = {panel.x + 12, panel.y + 2, panel.w - 24,
+    smac_ui_draw_popup_chrome(assets, fb, vw, vh, panel);
+    smac_ui_rect header = {panel.x + 20, panel.y + 6, panel.w - 40,
         smac_ui_text_height(assets, SMAC_ISO_FONT_UI, vw, vh, 16)};
-    smac_ui_draw_label(assets, fb, vw, vh, header, title, 0);
+    smac_ui_draw_label_color(assets, fb, vw, vh, header, title, 0, 0x8EAAD8FFu);
 }
 
 static const char *const prefs_labels[SMAC_UI_PREFS_ROW_COUNT] = {
@@ -194,7 +194,7 @@ void smac_ui_render_prefs(const smac_ui_state *ui, const smac_ui_layout *lay,
     };
     for (unsigned row = 0; row < SMAC_UI_PREFS_ROW_COUNT; ++row) {
         smac_ui_rect prev = lay->prefs_prev[row], next = lay->prefs_next[row];
-        smac_ui_rect label = {panel.x + 12, prev.y, prev.x - panel.x - 16, prev.h};
+        smac_ui_rect label = {panel.x + 20, prev.y, prev.x - panel.x - 24, prev.h};
         smac_ui_rect value = {prev.x + prev.w, prev.y, next.x - prev.x - prev.w, prev.h};
         int focused = ui->prefs_focus_zone == 0 && ui->prefs_row == row;
         const char *display = values[row] ? "On" : "Off";
@@ -397,7 +397,7 @@ void smac_ui_render_text_entry(const smac_ui_state *ui, const smac_ui_layout *la
 
     char input[sizeof ui->text_buf + 1];
     snprintf(input, sizeof input, "%s_", ui->text_buf);
-    smac_ui_draw_panel(fb, vw, vh, lay->text_input_box, 0x182634FFu, 0x3A5872FFu);
+    smac_ui_draw_panel(fb, vw, vh, lay->text_input_box, 0x09131EFFu, 0x314E2CFFu);
     smac_ui_draw_label(assets, fb, vw, vh, lay->text_input_box, input, 0);
 
     for (unsigned row = 0; row < SMAC_UI_TEXT_KEY_ROWS; ++row) {

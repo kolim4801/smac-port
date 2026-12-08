@@ -183,6 +183,14 @@ void smac_ui_draw_sprite_fit(uint32_t *fb, unsigned vw, unsigned vh,
                              const smac_iso_sprite *sprite, smac_ui_rect dest);
 void smac_ui_draw_button(smac_iso_assets *assets, uint32_t *fb, unsigned vw, unsigned vh,
                          smac_ui_rect r, const char *text, int focused);
+void smac_ui_draw_tower_chrome(smac_iso_assets *assets, uint32_t *fb,
+                               unsigned vw, unsigned vh, smac_ui_rect r);
+void smac_ui_draw_popup_chrome(smac_iso_assets *assets, uint32_t *fb,
+                               unsigned vw, unsigned vh, smac_ui_rect r);
+void smac_ui_draw_lavender_btn_ex(smac_iso_assets *assets, uint32_t *fb,
+                                  unsigned vw, unsigned vh, smac_ui_rect r,
+                                  const char *text, int active,
+                                  uint32_t text_rgba);
 void smac_ui_open_socio(smac_ui_state *ui, const smac_world *w);
 int smac_ui_handle_socio_event(smac_ui_state *ui, smac_world *w,
                                const smac_ui_layout *lay, const smac_input_event *ev);

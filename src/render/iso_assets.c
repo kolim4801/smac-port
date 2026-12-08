@@ -237,6 +237,10 @@ int smac_iso_assets_load_console_extras_pcx(smac_iso_assets *a, const uint8_t *p
     smac_pcx_mask_set(mask, 255);
     extract_sprite(&img, 1, 28, 189, 25, 0, 0, mask, &a->btn_turn_dim);
     extract_sprite(&img, 192, 109, 189, 25, 0, 0, mask, &a->btn_turn_lit);
+    if (img.width >= 763 && img.height >= 530) {
+        extract_sprite(&img, 713, 1, 15, 528, 0, 0, mask, &a->pillar_left);
+        extract_sprite(&img, 747, 1, 15, 528, 0, 0, mask, &a->pillar_right);
+    }
     smac_pcx_free(&img);
     return 0;
 }
@@ -303,6 +307,8 @@ void smac_iso_assets_free_extra(smac_iso_assets *a)
     sprite_free(&a->console_bezel);
     sprite_free(&a->btn_turn_dim);
     sprite_free(&a->btn_turn_lit);
+    sprite_free(&a->pillar_left);
+    sprite_free(&a->pillar_right);
     for (unsigned s = 0; s < 3; ++s) {
         sprite_free(&a->btn_globe[s]);
         sprite_free(&a->btn_grid[s]);

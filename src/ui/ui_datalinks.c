@@ -245,10 +245,10 @@ void smac_ui_render_research(const smac_ui_state *ui, const smac_world *w,
     char label[96];
     snprintf(label, sizeof label, "Research: %.36s  Labs:%" PRId32 " (+%" PRId32 "/t)",
              tech_name(w->rules, f->research_target), f->research_accum, labs_per_turn(w, fac));
-    smac_ui_draw_panel(fb, vw, vh, panel, 0x101822FFu, 0x3A5872FFu);
-    smac_ui_rect header = {panel.x + 12, panel.y + 2, panel.w - 24,
+    smac_ui_draw_tower_chrome(assets, fb, vw, vh, panel);
+    smac_ui_rect header = {panel.x + 20, panel.y + 6, panel.w - 40,
         smac_ui_text_height(assets, SMAC_ISO_FONT_UI, vw, vh, 16)};
-    smac_ui_draw_label(assets, fb, vw, vh, header, label, 0);
+    smac_ui_draw_label_color(assets, fb, vw, vh, header, label, 0, 0x8EAAD8FFu);
 
     if (count == 0)
         smac_ui_draw_label(assets, fb, vw, vh, lay->research_rows[0], "No techs available", 0);
@@ -259,9 +259,11 @@ void smac_ui_render_research(const smac_ui_state *ui, const smac_world *w,
         int selected = index == cursor;
         snprintf(label, sizeof label, "%s%.63s", tech == f->research_target ? "> " : "",
                  tech_name(w->rules, tech));
-        smac_ui_draw_panel(fb, vw, vh, rect, selected ? 0x263F56FFu : 0x182634FFu,
-                           selected && ui->research_focus_zone == 0 ? 0x80BDDFFFu : 0x3A5872FFu);
-        smac_ui_draw_label(assets, fb, vw, vh, rect, label, 0);
+        smac_ui_draw_panel(fb, vw, vh, rect, selected ? 0x7694CEFFu : 0x09131EFFu,
+                           selected && ui->research_focus_zone == 0 ? 0xC6DCFCFFu : selected ? 0x344272FFu : 0x314E2CFFu);
+        smac_ui_rect text_rect = {rect.x + 4, rect.y, rect.w - 8, rect.h};
+        smac_ui_draw_label_color(assets, fb, vw, vh, text_rect, label, 0,
+                                 selected ? 0x050910FFu : 0xB6D8E8FFu);
     }
     for (int btn = 0; btn < SMAC_UI_RESEARCH_BTN_COUNT; ++btn)
         smac_ui_draw_button(assets, fb, vw, vh, lay->research_btns[btn], buttons[btn],
@@ -550,31 +552,34 @@ void smac_ui_render_datalinks(const smac_ui_state *ui, const smac_world *w,
     char label[96];
     snprintf(label, sizeof label, "Datalinks: %s (%d/%d)", category_names[cat],
              count ? cursor + 1 : 0, count);
-    smac_ui_draw_panel(fb, vw, vh, panel, 0x101822FFu, 0x3A5872FFu);
-    if (assets && assets->holobook_bg.rgba && panel.w > 8 && panel.h > 8) {
+    smac_ui_draw_tower_chrome(assets, fb, vw, vh, panel);
+    if (assets && assets->holobook_bg.rgba && panel.w >= 40 && panel.h > 8) {
         smac_iso_blit_sprite(fb, vw, vh, &assets->holobook_bg,
-                             panel.x + 4, panel.y + 4, (uint32_t)(panel.w - 8),
+                             panel.x + 16, panel.y + 5, (uint32_t)(panel.w - 32),
                              (uint32_t)(panel.h - 8));
-        smac_iso_draw_rect(fb, vw, vh, panel.x + 4, panel.y + 4,
-                           panel.w - 8, panel.h - 8, 0x07111DD0u);
+        smac_iso_draw_rect(fb, vw, vh, panel.x + 16, panel.y + 5,
+                           panel.w - 32, panel.h - 8, 0x07111DD0u);
     }
-    smac_ui_rect header = {panel.x + 12, panel.y + 2, panel.w - 24,
+    smac_ui_rect header = {panel.x + 20, panel.y + 6, panel.w - 40,
         smac_ui_text_height(assets, SMAC_ISO_FONT_UI, vw, vh, 16)};
-    smac_ui_draw_label(assets, fb, vw, vh, header, label, 0);
+    smac_ui_draw_label_color(assets, fb, vw, vh, header, label, 0, 0x8EAAD8FFu);
 
     for (int row = 0; row < SMAC_UI_DL_VISIBLE_ROWS && scroll + row < count; ++row) {
         int index = scroll + row;
         int selected = index == cursor;
         smac_ui_rect rect = lay->dl_rows[row];
-        smac_ui_draw_panel(fb, vw, vh, rect, selected ? 0x263F56FFu : 0x182634FFu,
-                           selected && ui->dl_focus_zone == 0 ? 0x80BDDFFFu : 0x3A5872FFu);
-        smac_ui_draw_label(assets, fb, vw, vh, rect, datalinks_entry_name(w->rules, cat, index), 0);
+        smac_ui_draw_panel(fb, vw, vh, rect, selected ? 0x7694CEFFu : 0x09131EFFu,
+                           selected && ui->dl_focus_zone == 0 ? 0xC6DCFCFFu : selected ? 0x344272FFu : 0x314E2CFFu);
+        smac_ui_rect text_rect = {rect.x + 4, rect.y, rect.w - 8, rect.h};
+        smac_ui_draw_label_color(assets, fb, vw, vh, text_rect,
+                                 datalinks_entry_name(w->rules, cat, index), 0,
+                                 selected ? 0x050910FFu : 0xB6D8E8FFu);
     }
 
     smac_ui_rect box = lay->dl_detail_box;
     /* Leave the book visible as a narrow frame within the detail contract. */
     smac_ui_rect detail = {box.x + 3, box.y + 3, box.w - 6, box.h - 6};
-    smac_ui_draw_panel(fb, vw, vh, detail, 0x141F2CFFu, 0x3A5872FFu);
+    smac_ui_draw_panel(fb, vw, vh, detail, 0x09131EFFu, 0x314E2CFFu);
     int32_t art_w = 0;
     if (cat == DL_FACTIONS && count && assets) {
         const char *stem = w->rules->factions[cursor].file_stem;

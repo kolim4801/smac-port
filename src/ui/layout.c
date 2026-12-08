@@ -29,28 +29,39 @@ int32_t smac_ui_scale_px(int32_t reference, unsigned vw, unsigned vh)
     return scale_px(reference, layout_scale(W, H));
 }
 
+static int32_t panel_pad(smac_ui_rect panel, int32_t s_pm)
+{
+    return panel.w >= 40 ? max_i32(scale_px(20, s_pm), 20) : scale_px(12, s_pm);
+}
+
 static void layout_socio(smac_ui_layout *out, int32_t W, int32_t H)
 {
     int32_t s_pm = layout_scale(W, H);
     int32_t w = min_i32(W - scale_px(16, s_pm), scale_px(600, s_pm)), h = min_i32(H - scale_px(16, s_pm), scale_px(420, s_pm));
-    int32_t bottom = H;
-    if ((W > 1024 || H > 768) && out->has_console) {
-        bottom = out->console_panel.y;
-        h = min_i32(h, bottom - 16);
+    int32_t bottom = H, y;
+    if (out->has_console) {
+        bottom = out->console_panel.y + 2;
+        w = min_i32(W - scale_px(44, s_pm), scale_px(720, s_pm));
+        h = min_i32(bottom - 14, scale_px(486, s_pm));
+        if (w < 100 || h < 120) return;
+        y = bottom - h;
+    } else {
+        if (w < 100 || h < 120) return;
+        y = (bottom - h) / 2;
     }
-    if (w < 100 || h < 120) return;
-    int32_t x = (W - w) / 2, y = (bottom - h) / 2;
+    int32_t x = (W - w) / 2;
     out->socio_panel = (smac_ui_rect){x, y, w, h};
+    int32_t pad = panel_pad(out->socio_panel, s_pm);
 
     int32_t gap = 4;
     int32_t label_w = min_i32(scale_px(104, s_pm), w / 5);
-    int32_t cell_w = (w - scale_px(24, s_pm) - label_w - 3 * gap) / 4;
+    int32_t cell_w = (w - 2 * pad - label_w - 3 * gap) / 4;
     int32_t row_h = min_i32(scale_px(38, s_pm), (h - scale_px(72, s_pm)) / (SMAC_RULES_SOCIO_CATEGORIES + 3));
     int32_t row_y = y + scale_px(32, s_pm);
     for (int32_t cat = 0; cat < SMAC_RULES_SOCIO_CATEGORIES; ++cat) {
         for (int32_t slot = 0; slot < 4; ++slot) {
             out->socio_cells[cat][slot] = (smac_ui_rect){
-                x + scale_px(12, s_pm) + label_w + slot * (cell_w + gap), row_y, cell_w, row_h - gap
+                x + pad + label_w + slot * (cell_w + gap), row_y, cell_w, row_h - gap
             };
         }
         row_y += row_h;
@@ -59,62 +70,68 @@ static void layout_socio(smac_ui_layout *out, int32_t W, int32_t H)
     int32_t arrow_w = min_i32(scale_px(32, s_pm), w / 8);
     for (int32_t row = 0; row < 3; ++row) {
         out->socio_alloc_dec[row] = (smac_ui_rect){
-            x + scale_px(12, s_pm) + label_w, row_y, arrow_w, row_h - gap
+            x + pad + label_w, row_y, arrow_w, row_h - gap
         };
         out->socio_alloc_inc[row] = (smac_ui_rect){
-            x + w - scale_px(12, s_pm) - arrow_w, row_y, arrow_w, row_h - gap
+            x + w - pad - arrow_w, row_y, arrow_w, row_h - gap
         };
         row_y += row_h;
     }
-    int32_t btn_w = min_i32(scale_px(104, s_pm), (w - scale_px(24, s_pm) - gap) / 2);
+    int32_t btn_w = min_i32(scale_px(104, s_pm), (w - 2 * pad - gap) / 2);
     int32_t btn_y = y + h - scale_px(36, s_pm);
-    out->socio_apply_btn = (smac_ui_rect){x + w - scale_px(12, s_pm) - 2 * btn_w - gap, btn_y, btn_w, scale_px(28, s_pm)};
-    out->socio_close_btn = (smac_ui_rect){x + w - scale_px(12, s_pm) - btn_w, btn_y, btn_w, scale_px(28, s_pm)};
+    out->socio_apply_btn = (smac_ui_rect){x + w - pad - 2 * btn_w - gap, btn_y, btn_w, scale_px(28, s_pm)};
+    out->socio_close_btn = (smac_ui_rect){x + w - pad - btn_w, btn_y, btn_w, scale_px(28, s_pm)};
 }
 
 static void layout_workshop(smac_ui_layout *out, int32_t W, int32_t H)
 {
     int32_t s_pm = layout_scale(W, H);
     if (W >= 760 && H >= 520) {
-        int32_t bottom = out->has_console ? out->console_panel.y : H - scale_px(16, s_pm);
-        int32_t w = min_i32(W - scale_px(40, s_pm), scale_px(740, s_pm)), h = min_i32(bottom - scale_px(16, s_pm), scale_px(500, s_pm));
-        int32_t x = (W - w) / 2, y = (bottom - h) / 2;
+        int32_t bottom = out->has_console ? out->console_panel.y + 2 : H - scale_px(16, s_pm);
+        int32_t w = min_i32(W - (out->has_console ? scale_px(44, s_pm) : scale_px(40, s_pm)),
+                            scale_px(out->has_console ? 720 : 740, s_pm));
+        int32_t h = min_i32(bottom - (out->has_console ? 14 : scale_px(16, s_pm)),
+                            scale_px(out->has_console ? 486 : 500, s_pm));
+        int32_t x = (W - w) / 2;
+        int32_t y = out->has_console ? bottom - h : (bottom - h) / 2;
         out->ws_panel = (smac_ui_rect){x, y, w, h};
+        int32_t pad = panel_pad(out->ws_panel, s_pm);
         int32_t list_h = min_i32(scale_px(104, s_pm), h / 4);
         int32_t list_y = y + h - scale_px(44, s_pm) - list_h;
-        int32_t card_w = (w - scale_px(40, s_pm)) / 4;
+        int32_t card_w = (w - 2 * pad - scale_px(16, s_pm)) / 4;
         int32_t card_h = (list_y - y - scale_px(42, s_pm)) / 3;
         for (int32_t i = 0; i < SMAC_UI_WS_COMP_COUNT; ++i) {
-            int32_t cx = i < 3 ? x + scale_px(12, s_pm) : x + w - scale_px(12, s_pm) - card_w;
+            int32_t cx = i < 3 ? x + pad : x + w - pad - card_w;
             int32_t cy = y + scale_px(34, s_pm) + (i % 3) * card_h;
             out->ws_comp_prev[i] = (smac_ui_rect){cx + 4, cy + scale_px(18, s_pm), scale_px(22, s_pm), card_h - scale_px(24, s_pm)};
             out->ws_comp_next[i] = (smac_ui_rect){cx + card_w - scale_px(26, s_pm), cy + scale_px(18, s_pm), scale_px(22, s_pm), card_h - scale_px(24, s_pm)};
         }
         /* Two columns keep all eight prototypes visible below the radar tower. */
         int32_t rows = (SMAC_UI_WS_VISIBLE_ROWS + 1) / 2;
-        int32_t pitch = list_h / rows, list_w = (w - scale_px(28, s_pm)) / 2;
+        int32_t pitch = list_h / rows, list_w = (w - 2 * pad - 4) / 2;
         for (int32_t i = 0; i < SMAC_UI_WS_VISIBLE_ROWS; ++i)
             out->ws_proto_rows[i] = (smac_ui_rect){
-                x + scale_px(12, s_pm) + (i / rows) * (list_w + 4), list_y + (i % rows) * pitch,
+                x + pad + (i / rows) * (list_w + 4), list_y + (i % rows) * pitch,
                 list_w, pitch - 2
             };
-        int32_t btn_w = (w - scale_px(24, s_pm) - (SMAC_UI_WS_BTN_COUNT - 1) * 4) / SMAC_UI_WS_BTN_COUNT;
+        int32_t btn_w = (w - 2 * pad - (SMAC_UI_WS_BTN_COUNT - 1) * 4) / SMAC_UI_WS_BTN_COUNT;
         for (int32_t i = 0; i < SMAC_UI_WS_BTN_COUNT; ++i)
-            out->ws_btns[i] = (smac_ui_rect){x + scale_px(12, s_pm) + i * (btn_w + 4), y + h - scale_px(36, s_pm), btn_w, scale_px(28, s_pm)};
+            out->ws_btns[i] = (smac_ui_rect){x + pad + i * (btn_w + 4), y + h - scale_px(36, s_pm), btn_w, scale_px(28, s_pm)};
         return;
     }
     int32_t w = min_i32(W - scale_px(16, s_pm), scale_px(620, s_pm)), h = min_i32(H - scale_px(16, s_pm), scale_px(420, s_pm));
     if (w < 100 || h < 120) return;
     int32_t x = (W - w) / 2, y = (H - h) / 2;
     out->ws_panel = (smac_ui_rect){x, y, w, h};
+    int32_t pad = panel_pad(out->ws_panel, s_pm);
 
     int32_t body_y = y + scale_px(36, s_pm);
     int32_t body_h = h - scale_px(80, s_pm);
-    int32_t list_w = (w - scale_px(32, s_pm)) / 2;
+    int32_t list_w = (w - 2 * pad - 8) / 2;
     int32_t row_h = min_i32(scale_px(32, s_pm), body_h / SMAC_UI_WS_VISIBLE_ROWS);
     for (int32_t row = 0; row < SMAC_UI_WS_VISIBLE_ROWS; ++row) {
         out->ws_proto_rows[row] = (smac_ui_rect){
-            x + scale_px(12, s_pm), body_y + row * row_h, list_w, row_h - 2
+            x + pad, body_y + row * row_h, list_w, row_h - 2
         };
     }
 
@@ -123,18 +140,18 @@ static void layout_workshop(smac_ui_layout *out, int32_t W, int32_t H)
     for (int32_t row = 0; row < SMAC_UI_WS_COMP_COUNT; ++row) {
         int32_t row_y = body_y + row * row_h;
         out->ws_comp_prev[row] = (smac_ui_rect){
-            x + scale_px(20, s_pm) + list_w, row_y, arrow_w, row_h - 2
+            x + pad + list_w + 8, row_y, arrow_w, row_h - 2
         };
         out->ws_comp_next[row] = (smac_ui_rect){
-            x + w - scale_px(12, s_pm) - arrow_w, row_y, arrow_w, row_h - 2
+            x + w - pad - arrow_w, row_y, arrow_w, row_h - 2
         };
     }
 
     int32_t gap = 4;
-    int32_t btn_w = (w - scale_px(24, s_pm) - (SMAC_UI_WS_BTN_COUNT - 1) * gap) / SMAC_UI_WS_BTN_COUNT;
+    int32_t btn_w = (w - 2 * pad - (SMAC_UI_WS_BTN_COUNT - 1) * gap) / SMAC_UI_WS_BTN_COUNT;
     for (int32_t i = 0; i < SMAC_UI_WS_BTN_COUNT; ++i) {
         out->ws_btns[i] = (smac_ui_rect){
-            x + scale_px(12, s_pm) + i * (btn_w + gap), y + h - scale_px(36, s_pm), btn_w, scale_px(28, s_pm)
+            x + pad + i * (btn_w + gap), y + h - scale_px(36, s_pm), btn_w, scale_px(28, s_pm)
         };
     }
 }
@@ -142,12 +159,14 @@ static void layout_workshop(smac_ui_layout *out, int32_t W, int32_t H)
 static smac_ui_rect layout_screen_panel(const smac_ui_layout *out, int32_t W, int32_t H)
 {
     int32_t s_pm = layout_scale(W, H);
+    if (out->has_console) {
+        int32_t bottom = out->console_panel.y + 2;
+        int32_t w = min_i32(W - scale_px(44, s_pm), scale_px(720, s_pm));
+        int32_t h = min_i32(bottom - 14, scale_px(486, s_pm));
+        return (smac_ui_rect){(W - w) / 2, bottom - h, w, h};
+    }
     int32_t w = min_i32(W - scale_px(16, s_pm), scale_px(620, s_pm)), h = min_i32(H - scale_px(16, s_pm), scale_px(420, s_pm));
     int32_t bottom = H;
-    if ((W > 1024 || H > 768) && out->has_console) {
-        bottom = out->console_panel.y;
-        h = min_i32(h, bottom - 16);
-    }
     return (smac_ui_rect){(W - w) / 2, (bottom - h) / 2, w, h};
 }
 
@@ -164,19 +183,21 @@ static void layout_rows(smac_ui_rect area, smac_ui_rect *rows, int32_t count, in
 static void layout_screen_rows(smac_ui_rect panel, int32_t width,
                                smac_ui_rect *rows, int32_t count, int32_t s_pm)
 {
-    layout_rows((smac_ui_rect){panel.x + scale_px(12, s_pm), panel.y + scale_px(36, s_pm), width, panel.h - scale_px(80, s_pm)},
+    int32_t pad = panel_pad(panel, s_pm);
+    layout_rows((smac_ui_rect){panel.x + pad, panel.y + scale_px(36, s_pm), width, panel.h - scale_px(80, s_pm)},
                 rows, count, s_pm);
 }
 
 static void layout_screen_arrows(smac_ui_rect panel, int32_t list_w,
                                  smac_ui_rect *prev, smac_ui_rect *next, int32_t count, int32_t s_pm)
 {
+    int32_t pad = panel_pad(panel, s_pm);
     int32_t arrow_w = scale_px(28, s_pm);
     layout_screen_rows(panel, arrow_w, prev, count, s_pm);
     for (int32_t i = 0; i < count; ++i) {
         prev[i].x += list_w + 8;
         next[i] = prev[i];
-        next[i].x = panel.x + panel.w - scale_px(12, s_pm) - arrow_w;
+        next[i].x = panel.x + panel.w - pad - arrow_w;
     }
 }
 
@@ -193,37 +214,41 @@ static void layout_columns(smac_ui_rect area, smac_ui_rect *items, int32_t count
 
 static void layout_screen_buttons(smac_ui_rect panel, smac_ui_rect *buttons, int32_t count, int32_t s_pm)
 {
-    layout_columns((smac_ui_rect){panel.x + scale_px(12, s_pm), panel.y + panel.h - scale_px(36, s_pm),
-                                  panel.w - scale_px(24, s_pm), scale_px(28, s_pm)}, buttons, count);
+    int32_t pad = panel_pad(panel, s_pm);
+    layout_columns((smac_ui_rect){panel.x + pad, panel.y + panel.h - scale_px(36, s_pm),
+                                  panel.w - 2 * pad, scale_px(28, s_pm)}, buttons, count);
 }
 
 static void layout_title_setup(smac_ui_layout *out, int32_t W, int32_t H)
 {
     int32_t s_pm = layout_scale(W, H);
-    int32_t x = W * 65 / 100, y = H * 34 / 100;
-    int32_t w = W - x, title_h = H * 94 / 100 - y;
-    int32_t gap = scale_px(10, s_pm);
-    if (w < 100 || title_h < SMAC_UI_TITLE_BTN_COUNT * scale_px(12, s_pm) +
+    int32_t w = min_i32(W * 33 / 100, scale_px(336, s_pm));
+    if (w < 100) w = W * 35 / 100;
+    int32_t x = W - w;
+    int32_t gap = scale_px(14, s_pm);
+    int32_t max_th = H * 54 / 100;
+    if (w < 100 || max_th < SMAC_UI_TITLE_BTN_COUNT * scale_px(12, s_pm) +
                                (SMAC_UI_TITLE_BTN_COUNT - 1) * gap) return;
-    int32_t tabs_h = title_h - (SMAC_UI_TITLE_BTN_COUNT - 1) * gap;
+    int32_t btn_h = min_i32(scale_px(48, s_pm),
+                            (max_th - (SMAC_UI_TITLE_BTN_COUNT - 1) * gap) / SMAC_UI_TITLE_BTN_COUNT);
+    int32_t title_h = SMAC_UI_TITLE_BTN_COUNT * btn_h + (SMAC_UI_TITLE_BTN_COUNT - 1) * gap;
+    int32_t y = H * 92 / 100 - title_h;
     out->title_panel = (smac_ui_rect){x, y, w, title_h};
-    for (int32_t i = 0; i < SMAC_UI_TITLE_BTN_COUNT; ++i) {
-        int32_t top = tabs_h * i / SMAC_UI_TITLE_BTN_COUNT;
-        int32_t bottom = tabs_h * (i + 1) / SMAC_UI_TITLE_BTN_COUNT;
-        out->title_buttons[i] = (smac_ui_rect){x, y + top + i * gap, w, bottom - top};
-    }
+    for (int32_t i = 0; i < SMAC_UI_TITLE_BTN_COUNT; ++i)
+        out->title_buttons[i] = (smac_ui_rect){x, y + i * (btn_h + gap), w, btn_h};
 
     w = min_i32(W - scale_px(24, s_pm), scale_px(960, s_pm));
     int32_t h = min_i32(H - scale_px(24, s_pm), scale_px(680, s_pm));
     if (w < 240 || h < 260) return;
     smac_ui_rect p = {(W - w) / 2, (H - h) / 2, w, h};
     out->setup_panel = p;
-    int32_t list_w = (w - scale_px(36, s_pm)) / 3, body_h = h - scale_px(168, s_pm);
+    int32_t spad = panel_pad(p, s_pm);
+    int32_t list_w = (w - 2 * spad - scale_px(12, s_pm)) / 3, body_h = h - scale_px(168, s_pm);
     int32_t pitch = body_h / SMAC_UI_SETUP_FACTION_COUNT;
     for (int32_t i = 0; i < SMAC_UI_SETUP_FACTION_COUNT; ++i)
-        out->setup_faction_cards[i] = (smac_ui_rect){p.x + scale_px(12, s_pm),
+        out->setup_faction_cards[i] = (smac_ui_rect){p.x + spad,
             p.y + scale_px(40, s_pm) + i * pitch, list_w, pitch - 3};
-    int32_t detail_x = p.x + list_w + scale_px(24, s_pm), detail_w = w - list_w - scale_px(36, s_pm);
+    int32_t detail_x = p.x + list_w + spad + scale_px(12, s_pm), detail_w = w - list_w - 2 * spad - scale_px(12, s_pm);
     int32_t portrait_h = min_i32(scale_px(157, s_pm), body_h / 2);
     int32_t portrait_w = min_i32(portrait_h * 131 / 157, detail_w / 3);
     portrait_h = portrait_w * 157 / 131;
@@ -234,12 +259,12 @@ static void layout_title_setup(smac_ui_layout *out, int32_t W, int32_t H)
         detail_w - portrait_w - logo_w - scale_px(16, s_pm), portrait_h};
     out->setup_mods = (smac_ui_rect){detail_x, p.y + scale_px(48, s_pm) + portrait_h,
         detail_w, body_h - portrait_h - 8};
-    int32_t arrow_w = min_i32(scale_px(32, s_pm), (w - scale_px(24, s_pm)) / 8);
-    out->setup_world_prev = (smac_ui_rect){p.x + scale_px(12, s_pm), p.y + h - scale_px(116, s_pm), arrow_w, scale_px(28, s_pm)};
+    int32_t arrow_w = min_i32(scale_px(32, s_pm), (w - 2 * spad) / 8);
+    out->setup_world_prev = (smac_ui_rect){p.x + spad, p.y + h - scale_px(116, s_pm), arrow_w, scale_px(28, s_pm)};
     out->setup_world_next = out->setup_world_prev;
-    out->setup_world_next.x = p.x + w - scale_px(12, s_pm) - arrow_w;
-    out->setup_world_label = (smac_ui_rect){p.x + scale_px(16, s_pm) + arrow_w,
-        p.y + h - scale_px(116, s_pm), w - scale_px(32, s_pm) - 2 * arrow_w, scale_px(28, s_pm)};
+    out->setup_world_next.x = p.x + w - spad - arrow_w;
+    out->setup_world_label = (smac_ui_rect){p.x + spad + arrow_w + 4,
+        p.y + h - scale_px(116, s_pm), w - 2 * spad - 2 * arrow_w - 8, scale_px(28, s_pm)};
     out->setup_difficulty_prev = out->setup_world_prev;
     out->setup_difficulty_next = out->setup_world_next;
     out->setup_difficulty_label = out->setup_world_label;
@@ -255,7 +280,8 @@ static void layout_diplo(smac_ui_layout *out, int32_t W, int32_t H)
     smac_ui_rect panel = layout_screen_panel(out, W, H);
     if (panel.w < 160 || panel.h < 120) return;
     out->diplo_panel = panel;
-    int32_t list_w = (panel.w - scale_px(32, s_pm)) / 2;
+    int32_t pad = panel_pad(panel, s_pm);
+    int32_t list_w = (panel.w - 2 * pad - 8) / 2;
     layout_screen_rows(panel, list_w, out->diplo_fac_rows, SMAC_UI_DIPLO_VISIBLE_FACS, s_pm);
     layout_screen_arrows(panel, list_w, out->diplo_param_prev, out->diplo_param_next,
                          SMAC_UI_DIPLO_PARAM_COUNT, s_pm);
@@ -268,7 +294,8 @@ static void layout_council(smac_ui_layout *out, int32_t W, int32_t H)
     smac_ui_rect panel = layout_screen_panel(out, W, H);
     if (panel.w < 160 || panel.h < 120) return;
     out->council_panel = panel;
-    layout_screen_rows(panel, panel.w - scale_px(24, s_pm), out->council_rows, SMAC_UI_COUNCIL_VISIBLE_ROWS, s_pm);
+    int32_t pad = panel_pad(panel, s_pm);
+    layout_screen_rows(panel, panel.w - 2 * pad, out->council_rows, SMAC_UI_COUNCIL_VISIBLE_ROWS, s_pm);
     layout_screen_buttons(panel, out->council_btns, SMAC_UI_COUNCIL_BTN_COUNT, s_pm);
 }
 
@@ -278,7 +305,8 @@ static void layout_orders(smac_ui_layout *out, int32_t W, int32_t H)
     smac_ui_rect panel = layout_screen_panel(out, W, H);
     if (panel.w < 160 || panel.h < 120) return;
     out->orders_panel = panel;
-    layout_screen_rows(panel, panel.w - scale_px(24, s_pm), out->orders_rows, SMAC_UI_ORDERS_VISIBLE_ROWS, s_pm);
+    int32_t pad = panel_pad(panel, s_pm);
+    layout_screen_rows(panel, panel.w - 2 * pad, out->orders_rows, SMAC_UI_ORDERS_VISIBLE_ROWS, s_pm);
     layout_screen_buttons(panel, out->orders_btns, SMAC_UI_ORDERS_BTN_COUNT, s_pm);
 }
 
@@ -288,7 +316,8 @@ static void layout_probe(smac_ui_layout *out, int32_t W, int32_t H)
     smac_ui_rect panel = layout_screen_panel(out, W, H);
     if (panel.w < 160 || panel.h < 120) return;
     out->probe_panel = panel;
-    int32_t list_w = (panel.w - scale_px(32, s_pm)) / 2;
+    int32_t pad = panel_pad(panel, s_pm);
+    int32_t list_w = (panel.w - 2 * pad - 8) / 2;
     layout_screen_rows(panel, list_w, out->probe_mission_rows, SMAC_UI_PROBE_VISIBLE_MISSIONS, s_pm);
     layout_screen_arrows(panel, list_w, out->probe_opt_prev, out->probe_opt_next,
                          SMAC_UI_PROBE_OPT_COUNT, s_pm);
@@ -301,7 +330,8 @@ static void layout_research(smac_ui_layout *out, int32_t W, int32_t H)
     smac_ui_rect panel = layout_screen_panel(out, W, H);
     if (panel.w < 160 || panel.h < 120) return;
     out->research_panel = panel;
-    layout_screen_rows(panel, panel.w - scale_px(24, s_pm), out->research_rows, SMAC_UI_RESEARCH_VISIBLE_ROWS, s_pm);
+    int32_t pad = panel_pad(panel, s_pm);
+    layout_screen_rows(panel, panel.w - 2 * pad, out->research_rows, SMAC_UI_RESEARCH_VISIBLE_ROWS, s_pm);
     layout_screen_buttons(panel, out->research_btns, SMAC_UI_RESEARCH_BTN_COUNT, s_pm);
 }
 
@@ -311,12 +341,14 @@ static void layout_datalinks(smac_ui_layout *out, int32_t W, int32_t H)
     smac_ui_rect panel = layout_screen_panel(out, W, H);
     if (panel.w < 160 || panel.h < 120) return;
     out->dl_panel = panel;
-    int32_t list_w = (panel.w - scale_px(32, s_pm)) / 2;
+    int32_t pad = panel_pad(panel, s_pm);
+    int32_t list_w = (panel.w - (2 * pad + 8)) / 2;
     layout_screen_rows(panel, list_w, out->dl_rows, SMAC_UI_DL_VISIBLE_ROWS, s_pm);
-    out->dl_detail_box = (smac_ui_rect){
-        panel.x + scale_px(12, s_pm) + list_w + 8, panel.y + scale_px(36, s_pm), panel.w - scale_px(32, s_pm) - list_w, panel.h - 76
-    };
     layout_screen_buttons(panel, out->dl_btns, SMAC_UI_DL_BTN_COUNT, s_pm);
+    int32_t detail_h = out->dl_btns[0].y - 4 - (panel.y + scale_px(36, s_pm));
+    out->dl_detail_box = (smac_ui_rect){
+        panel.x + pad + list_w + 8, panel.y + scale_px(36, s_pm), panel.w - (2 * pad) - list_w - 8, detail_h
+    };
 }
 
 static void layout_reports(smac_ui_layout *out, int32_t W, int32_t H)
@@ -327,13 +359,14 @@ static void layout_reports(smac_ui_layout *out, int32_t W, int32_t H)
     out->rep_panel = panel;
     layout_screen_buttons(panel, out->rep_btns, SMAC_UI_REP_BTN_COUNT, s_pm);
 
+    int32_t pad = panel_pad(panel, s_pm);
     int32_t tab_y = panel.y + scale_px(32, s_pm);
     int32_t tab_h = H < 300 ? scale_px(20, s_pm) : scale_px(26, s_pm);
     int32_t rows_y = tab_y + tab_h + 4;
     int32_t rows_h = out->rep_btns[0].y - 4 - rows_y;
-    layout_columns((smac_ui_rect){panel.x + scale_px(12, s_pm), tab_y, panel.w - scale_px(24, s_pm), tab_h},
+    layout_columns((smac_ui_rect){panel.x + pad, tab_y, panel.w - 2 * pad, tab_h},
                    out->rep_tabs, SMAC_UI_REP_TAB_COUNT);
-    layout_rows((smac_ui_rect){panel.x + scale_px(12, s_pm), rows_y, panel.w - scale_px(24, s_pm), rows_h},
+    layout_rows((smac_ui_rect){panel.x + pad, rows_y, panel.w - 2 * pad, rows_h},
                 out->rep_rows, SMAC_UI_REP_VISIBLE_ROWS, s_pm);
 }
 
@@ -343,7 +376,8 @@ static void layout_prefs(smac_ui_layout *out, int32_t W, int32_t H)
     smac_ui_rect panel = layout_screen_panel(out, W, H);
     if (panel.w < 160 || panel.h < 120) return;
     out->prefs_panel = panel;
-    layout_screen_arrows(panel, (panel.w - scale_px(32, s_pm)) / 2, out->prefs_prev, out->prefs_next,
+    int32_t pad = panel_pad(panel, s_pm);
+    layout_screen_arrows(panel, (panel.w - 2 * pad - 8) / 2, out->prefs_prev, out->prefs_next,
                          SMAC_UI_PREFS_ROW_COUNT, s_pm);
     layout_screen_buttons(panel, out->prefs_btns, SMAC_UI_PREFS_BTN_COUNT, s_pm);
 }
@@ -354,7 +388,8 @@ static void layout_files(smac_ui_layout *out, int32_t W, int32_t H)
     smac_ui_rect panel = layout_screen_panel(out, W, H);
     if (panel.w < 160 || panel.h < 120) return;
     out->files_panel = panel;
-    layout_screen_rows(panel, panel.w - scale_px(24, s_pm), out->files_rows, SMAC_UI_FILES_VISIBLE_ROWS, s_pm);
+    int32_t pad = panel_pad(panel, s_pm);
+    layout_screen_rows(panel, panel.w - 2 * pad, out->files_rows, SMAC_UI_FILES_VISIBLE_ROWS, s_pm);
     layout_screen_buttons(panel, out->files_btns, SMAC_UI_FILES_BTN_COUNT, s_pm);
 }
 
@@ -364,7 +399,8 @@ static void layout_hotseat(smac_ui_layout *out, int32_t W, int32_t H)
     smac_ui_rect panel = layout_screen_panel(out, W, H);
     if (panel.w < 160 || panel.h < 120) return;
     out->hotseat_panel = panel;
-    layout_screen_rows(panel, panel.w - scale_px(24, s_pm), out->hotseat_rows, SMAC_UI_HOTSEAT_VISIBLE_ROWS, s_pm);
+    int32_t pad = panel_pad(panel, s_pm);
+    layout_screen_rows(panel, panel.w - 2 * pad, out->hotseat_rows, SMAC_UI_HOTSEAT_VISIBLE_ROWS, s_pm);
     layout_screen_buttons(panel, out->hotseat_btns, SMAC_UI_HOTSEAT_BTN_COUNT, s_pm);
 }
 
@@ -376,19 +412,20 @@ static void layout_editor(smac_ui_layout *out, int32_t W, int32_t H)
     out->editor_panel = panel;
     layout_screen_buttons(panel, out->editor_btns, SMAC_UI_EDITOR_BTN_COUNT, s_pm);
 
+    int32_t pad = panel_pad(panel, s_pm);
     int32_t tab_y = panel.y + scale_px(32, s_pm);
     int32_t tab_h = H < 300 ? scale_px(20, s_pm) : scale_px(26, s_pm);
     int32_t rows_y = tab_y + tab_h + 4;
     int32_t rows_h = out->editor_btns[0].y - 4 - rows_y;
-    int32_t list_w = (panel.w - scale_px(32, s_pm)) / 2;
+    int32_t list_w = (panel.w - (2 * pad + 8)) / 2;
     int32_t arrow_w = scale_px(28, s_pm);
-    layout_columns((smac_ui_rect){panel.x + scale_px(12, s_pm), tab_y, panel.w - scale_px(24, s_pm), tab_h},
+    layout_columns((smac_ui_rect){panel.x + pad, tab_y, panel.w - 2 * pad, tab_h},
                    out->editor_tabs, SMAC_UI_EDITOR_TAB_COUNT);
-    layout_rows((smac_ui_rect){panel.x + scale_px(12, s_pm) + list_w + 8, rows_y, arrow_w, rows_h},
+    layout_rows((smac_ui_rect){panel.x + pad + list_w + 8, rows_y, arrow_w, rows_h},
                 out->editor_prev, SMAC_UI_EDITOR_ROW_COUNT, s_pm);
     for (int32_t i = 0; i < SMAC_UI_EDITOR_ROW_COUNT; ++i) {
         out->editor_next[i] = out->editor_prev[i];
-        out->editor_next[i].x = panel.x + panel.w - scale_px(12, s_pm) - arrow_w;
+        out->editor_next[i].x = panel.x + panel.w - pad - arrow_w;
     }
 }
 
@@ -400,7 +437,8 @@ static void layout_text_entry(smac_ui_layout *out, int32_t W, int32_t H)
     out->text_panel = panel;
     layout_screen_buttons(panel, out->text_btns, SMAC_UI_TEXT_BTN_COUNT, s_pm);
 
-    int32_t x = panel.x + scale_px(12, s_pm), width = panel.w - scale_px(24, s_pm);
+    int32_t pad = panel_pad(panel, s_pm);
+    int32_t x = panel.x + pad, width = panel.w - 2 * pad;
     int32_t input_y = panel.y + 30;
     int32_t input_h = H < 300 ? scale_px(22, s_pm) : scale_px(28, s_pm);
     int32_t keys_y = input_y + input_h + 4;
@@ -430,18 +468,20 @@ static void layout_base_tower(smac_ui_layout *out, int32_t W, int32_t H)
 {
     int32_t s_pm = layout_scale(W, H);
     int32_t x = W * 16 / 100, y = H * 7 / 100, width = W * 68 / 100;
-    int32_t bottom = out->has_console ? out->console_panel.y + 4 : H - scale_px(16, s_pm);
+    int32_t bottom = out->has_console ? out->console_panel.y + 2 : H - scale_px(16, s_pm);
     out->base_panel = (smac_ui_rect){x, y, width, bottom - y};
-    out->base_gov_bar = (smac_ui_rect){x + 8, y + 6, width - scale_px(16, s_pm), scale_px(24, s_pm)};
+    int32_t pad = panel_pad(out->base_panel, s_pm);
+    int32_t left_x = x + pad, inner_w = width - 2 * pad;
+    out->base_gov_bar = (smac_ui_rect){left_x, y + 6, inner_w, scale_px(24, s_pm)};
 
-    layout_columns((smac_ui_rect){x + 8, bottom - scale_px(34, s_pm), width - scale_px(16, s_pm), scale_px(26, s_pm)},
+    layout_columns((smac_ui_rect){left_x, bottom - scale_px(34, s_pm), inner_w, scale_px(26, s_pm)},
                    out->base_actions, SMAC_UI_BASE_ACT_COUNT);
     out->base_close_btn = out->base_actions[SMAC_UI_BASE_ACT_CLOSE];
     int32_t top = y + scale_px(34, s_pm), body_bottom = bottom - scale_px(38, s_pm);
     int32_t body_h = body_bottom - top;
-    int32_t side_w = (width - scale_px(24, s_pm)) / 5;
-    int32_t center_x = x + scale_px(12, s_pm) + side_w;
-    int32_t center_w = width - scale_px(32, s_pm) - 2 * side_w;
+    int32_t side_w = (inner_w - 8) / 5;
+    int32_t center_x = left_x + side_w + 4;
+    int32_t center_w = inner_w - 2 * side_w - 8;
     out->base_map_box = (smac_ui_rect){center_x, top, center_w, body_h / 2};
     smac_iso_camera cam = smac_ui_base_map_camera(out, NULL);
     out->base_map_box.h = max_i32(out->base_map_box.h, 2 * cam.tile_w + 4);
@@ -464,12 +504,11 @@ static void layout_base_tower(smac_ui_layout *out, int32_t W, int32_t H)
     out->base_res_box = (smac_ui_rect){center_x, res_y, center_w, res_h};
     out->base_energy_box = (smac_ui_rect){center_x, res_y + res_h + 4,
                                         center_w, remaining - res_h - 4};
-    out->base_nutrient_box = (smac_ui_rect){x + 8, top, side_w, out->base_map_box.h};
-    int32_t info_h = (W > 1024 || H > 768) ? smac_ui_scale_px(56, W, H) : 48;
-    out->base_info_box = (smac_ui_rect){x + 8, body_bottom - info_h, side_w, info_h};
-    int32_t commerce_h = out->base_info_box.y - tabs_y - 4;
-    if (W > 1024 || H > 768) commerce_h = max_i32(0, commerce_h);
-    out->base_commerce_box = (smac_ui_rect){x + 8, tabs_y, side_w,
+    out->base_nutrient_box = (smac_ui_rect){left_x, top, side_w, out->base_map_box.h};
+    int32_t info_h = (W >= 1024 && H >= 768) ? smac_ui_scale_px(56, W, H) : 48;
+    out->base_info_box = (smac_ui_rect){left_x, body_bottom - info_h, side_w, info_h};
+    int32_t commerce_h = max_i32(0, out->base_info_box.y - tabs_y - 4);
+    out->base_commerce_box = (smac_ui_rect){left_x, tabs_y, side_w,
                                           commerce_h};
 
     int32_t right_x = center_x + center_w + 4;
@@ -578,23 +617,6 @@ void smac_ui_compute_layout_for_ui(const smac_ui_state *ui, unsigned vw, unsigne
         out->base_prod_rows[i] = (smac_ui_rect){rx, row_y, rw, row_h};
     }
 
-    int32_t cols = 2;
-    int32_t rows = (SMAC_UI_MENU_COUNT + cols - 1) / cols;
-    mw = min_i32(W - 16, scale_px(W >= 520 ? 460 : 304, s_pm));
-    mh = min_i32(H - 16, scale_px(420, s_pm));
-    int32_t mx = (W - mw) / 2, my = (H - mh) / 2;
-    out->menu_panel = (smac_ui_rect){mx, my, mw, mh};
-    int32_t mgap = H < 360 ? 2 : gap;
-    int32_t item_h = max_i32(16, min_i32(scale_px(34, s_pm),
-        (mh - scale_px(32, s_pm) - (rows - 1) * mgap) / rows));
-    int32_t col_w = (mw - 24 - (cols - 1) * mgap) / cols;
-    int32_t menu_y = my + scale_px(24, s_pm);
-    for (int32_t i = 0; i < SMAC_UI_MENU_COUNT; ++i) {
-        int32_t col = i / rows, row = i % rows;
-        out->menu_items[i] = (smac_ui_rect){
-            mx + 12 + col * (col_w + mgap), menu_y + row * (item_h + mgap), col_w, item_h
-        };
-    }
     if (ui && ui->console_bezel_w && ui->console_bezel_h && W >= 640 && H >= 480) {
         uint32_t bh = (uint32_t)((uint64_t)ui->console_bezel_h * (uint32_t)W / ui->console_bezel_w);
         if (bh > (uint32_t)H / 2u) bh = (uint32_t)H / 2u;
@@ -673,6 +695,25 @@ void smac_ui_compute_layout_for_ui(const smac_ui_state *ui, unsigned vw, unsigne
             by + (int32_t)((int64_t)212 * (int32_t)bh / SMAC_UI_CONSOLE_REF_H),
             (int32_t)((int64_t)54 * W / SMAC_UI_CONSOLE_REF_W),
             (int32_t)((int64_t)32 * (int32_t)bh / SMAC_UI_CONSOLE_REF_H)
+        };
+    }
+
+    int32_t cols = 2;
+    int32_t rows = (SMAC_UI_MENU_COUNT + cols - 1) / cols;
+    int32_t menu_w = min_i32(W - 16, scale_px(W >= 520 ? 460 : 304, s_pm));
+    int32_t menu_bottom = out->has_console ? out->console_panel.y : H;
+    int32_t menu_h = min_i32(menu_bottom - 16, scale_px(420, s_pm));
+    int32_t mx = (W - menu_w) / 2, my = (menu_bottom - menu_h) / 2;
+    out->menu_panel = (smac_ui_rect){mx, my, menu_w, menu_h};
+    int32_t mgap = H < 360 ? 2 : gap;
+    int32_t item_h = max_i32(16, min_i32(scale_px(34, s_pm),
+        (menu_h - scale_px(32, s_pm) - (rows - 1) * mgap) / rows));
+    int32_t col_w = (menu_w - 24 - (cols - 1) * mgap) / cols;
+    int32_t menu_y = my + scale_px(24, s_pm);
+    for (int32_t i = 0; i < SMAC_UI_MENU_COUNT; ++i) {
+        int32_t col = i / rows, row = i % rows;
+        out->menu_items[i] = (smac_ui_rect){
+            mx + 12 + col * (col_w + mgap), menu_y + row * (item_h + mgap), col_w, item_h
         };
     }
     layout_socio(out, W, H);

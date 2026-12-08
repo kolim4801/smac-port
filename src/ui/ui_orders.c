@@ -412,20 +412,22 @@ void smac_ui_render_orders(const smac_ui_state *ui, const smac_world *w,
     char label[64];
     snprintf(label, sizeof label, "%.32s  (%d,%d)  M:%d/3",
              p && p->name[0] ? p->name : "Unit", (int)u->x, (int)u->y, (int)u->moves_thirds);
-    smac_ui_draw_panel(fb, vw, vh, panel, 0x101822FFu, 0x3A5872FFu);
-    smac_ui_rect header = {panel.x + 12, panel.y + 2, panel.w - 24,
+    smac_ui_draw_popup_chrome(assets, fb, vw, vh, panel);
+    smac_ui_rect header = {panel.x + 20, panel.y + 6, panel.w - 40,
         smac_ui_text_height(assets, SMAC_ISO_FONT_UI, vw, vh, 16)};
-    smac_ui_draw_label(assets, fb, vw, vh, header, label, 0);
+    smac_ui_draw_label_color(assets, fb, vw, vh, header, label, 0, 0x8EAAD8FFu);
 
     for (int row = 0; row < SMAC_UI_ORDERS_VISIBLE_ROWS && scroll + row < count; ++row) {
         int index = scroll + row;
         int selected = index == cursor;
         smac_ui_rect rect = lay->orders_rows[row];
-        smac_ui_draw_panel(fb, vw, vh, rect, selected ? 0x263F56FFu : 0x182634FFu,
-                           selected && ui->orders_focus_zone == 0 ? 0x80BDDFFFu : 0x3A5872FFu);
+        smac_ui_draw_panel(fb, vw, vh, rect, selected ? 0x7694CEFFu : 0x09131EFFu,
+                           selected && ui->orders_focus_zone == 0 ? 0xC6DCFCFFu : selected ? 0x344272FFu : 0x314E2CFFu);
         const char *row_label = items[index].kind == ORDER_DISBAND && ui->orders_confirm_disband
             ? "Confirm Disband?" : items[index].label;
-        smac_ui_draw_label(assets, fb, vw, vh, rect, row_label, 0);
+        rect.x += 4;
+        rect.w -= 8;
+        smac_ui_draw_label_color(assets, fb, vw, vh, rect, row_label, 0, selected ? 0x050910FFu : 0xB6D8E8FFu);
     }
     for (int btn = 0; btn < SMAC_UI_ORDERS_BTN_COUNT; ++btn) {
         smac_ui_draw_button(assets, fb, vw, vh, lay->orders_btns[btn], buttons[btn],

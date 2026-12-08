@@ -407,18 +407,18 @@ void smac_ui_render_diplo(const smac_ui_state *ui, const smac_world *w,
     const smac_diplo_offer *incoming = target ? find_offer(w, target, fac) : NULL;
     int32_t credits = w->factions[fac].energy_credits;
     char label[128];
-    smac_ui_draw_panel(fb, vw, vh, panel, 0x050F12FFu, 0x78908AFFu);
+    smac_ui_draw_tower_chrome(assets, fb, vw, vh, panel);
     /* The comms banner ends before either fixed control column begins. */
     int32_t banner_bottom = lay->diplo_fac_rows[0].y;
     if (lay->diplo_param_prev[0].y < banner_bottom)
         banner_bottom = lay->diplo_param_prev[0].y;
-    smac_ui_rect header = {panel.x + 12, panel.y + 4, panel.w - 24,
-                           banner_bottom - panel.y - 8};
+    smac_ui_rect header = {panel.x + 20, panel.y + 6, panel.w - 40,
+                           banner_bottom - panel.y - 10};
     if (target && assets && header.h > 0) {
         const smac_iso_faction_art *art = &assets->faction_art[target];
         int32_t art_w = header.w / 3;
         smac_ui_rect banner = {header.x + header.w - art_w, header.y, art_w, header.h};
-        smac_ui_draw_panel(fb, vw, vh, banner, 0x071513FFu, 0xA2ADA0FFu);
+        smac_ui_draw_panel(fb, vw, vh, banner, 0x09131EFFu, 0x314E2CFFu);
         smac_ui_rect image = {banner.x + 3, banner.y + 3, banner.w / 4 - 3, banner.h - 6};
         smac_ui_draw_sprite_fit(fb, vw, vh, &art->portrait_diplo, image);
         image.x = banner.x + banner.w / 4;
@@ -461,9 +461,11 @@ void smac_ui_render_diplo(const smac_ui_state *ui, const smac_world *w,
                  find_offer(w, fac, other) ? " [OUT]" : "");
         smac_ui_rect rect = lay->diplo_fac_rows[row];
         int selected = row == cursor;
-        smac_ui_draw_panel(fb, vw, vh, rect, selected ? 0x263F56FFu : 0x182634FFu,
-                           selected && ui->diplo_focus_zone == 0 ? 0x80BDDFFFu : 0x3A5872FFu);
-        smac_ui_draw_label(assets, fb, vw, vh, rect, label, 0);
+        smac_ui_draw_panel(fb, vw, vh, rect, selected ? 0x7694CEFFu : 0x09131EFFu,
+                           selected && ui->diplo_focus_zone == 0 ? 0xC6DCFCFFu : selected ? 0x344272FFu : 0x314E2CFFu);
+        rect.x += 4; rect.w -= 8;
+        smac_ui_draw_label_color(assets, fb, vw, vh, rect, label, 0,
+                                 selected ? 0x050910FFu : 0xB6D8E8FFu);
     }
 
     char give_ec[16], want_ec[16];
@@ -481,7 +483,7 @@ void smac_ui_render_diplo(const smac_ui_state *ui, const smac_world *w,
         if (incoming) {
             smac_ui_rect full = {prev.x, prev.y, next.x + next.w - prev.x, prev.h};
             format_incoming_offer_row(w, incoming, row, label, sizeof label);
-            smac_ui_draw_panel(fb, vw, vh, full, 0x182634FFu, 0x80BDDFFFu);
+            smac_ui_draw_panel(fb, vw, vh, full, 0x09131EFFu, 0x314E2CFFu);
             smac_ui_draw_label(assets, fb, vw, vh, full, label, 0);
             continue;
         }

@@ -826,14 +826,14 @@ void smac_ui_render_editor(const smac_ui_state *ui, const smac_world *w, const s
 {
     smac_ui_rect panel = lay->editor_panel;
     if (panel.w <= 0 || panel.h <= 0) return;
-    smac_ui_draw_panel(fb, vw, vh, panel, 0x101822FFu, 0x3A5872FFu);
-    smac_ui_draw_label(assets, fb, vw, vh, (smac_ui_rect){panel.x + 12, panel.y, panel.w - 24,
-        smac_ui_text_height(assets, SMAC_ISO_FONT_UI, vw, vh, 32)}, "Scenario Editor", 0);
+    smac_ui_draw_popup_chrome(assets, fb, vw, vh, panel);
+    smac_ui_draw_label_color(assets, fb, vw, vh, (smac_ui_rect){panel.x + 20, panel.y + 6, panel.w - 40,
+        smac_ui_text_height(assets, SMAC_ISO_FONT_UI, vw, vh, 32)}, "Scenario Editor", 0, 0x8EAAD8FFu);
     for (unsigned i = 0; i < 4; ++i)
         smac_ui_draw_button(assets, fb, vw, vh, lay->editor_tabs[i], tabs[i], ui->editor_tab == i);
     for (unsigned r = 0; r < 6; ++r) {
         smac_ui_rect prev = lay->editor_prev[r], next = lay->editor_next[r];
-        smac_ui_rect label = {panel.x + 12, prev.y, prev.x - panel.x - 16, prev.h};
+        smac_ui_rect label = {panel.x + 20, prev.y, prev.x - panel.x - 24, prev.h};
         smac_ui_rect value = {prev.x + prev.w, prev.y, next.x - prev.x - prev.w, prev.h};
         int focus = ui->editor_focus_zone == ROWS && ui->editor_row == r;
         char buf[64];

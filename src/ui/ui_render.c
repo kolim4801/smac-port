@@ -33,32 +33,62 @@ void smac_ui_draw_panel(uint32_t *fb, unsigned vw, unsigned vh, smac_ui_rect r,
                        uint32_t bg_rgba, uint32_t border_rgba)
 {
     if (!fb || r.w <= 0 || r.h <= 0) return;
+    int is_default = (bg_rgba == steel || bg_rgba == button_bg || bg_rgba == 0x202836FFu ||
+                      bg_rgba == 0x141F2CFFu || bg_rgba == 0x182634FFu) &&
+                     (border_rgba == edge || border_rgba == 0x586579FFu);
     if (r.w >= 12 && r.h >= 12) {
         int64_t left = r.x + 3 < 0 ? 0 : (int64_t)r.x + 3;
         int64_t top = r.y + 3 < 0 ? 0 : (int64_t)r.y + 3;
         int64_t right = (int64_t)r.x + r.w - 3;
         int64_t bottom = (int64_t)r.y + r.h - 3;
-        if (right > vw) right = vw;
-        if (bottom > vh) bottom = vh;
-        uint32_t odd_bg = scale_rgba(bg_rgba, 82u);
-        for (int64_t y = top; y < bottom; ++y)
-            for (int64_t x = left; x < right; ++x)
-                fb[(size_t)y * vw + (size_t)x] = (y & 1) ? odd_bg : bg_rgba;
+        if (right > (int64_t)vw) right = (int64_t)vw;
+        if (bottom > (int64_t)vh) bottom = (int64_t)vh;
 
-        smac_iso_draw_rect(fb, vw, vh, r.x, r.y, r.w, 1, 0x5B748AFFu);
-        smac_iso_draw_rect(fb, vw, vh, r.x, r.y, 1, r.h, 0x5B748AFFu);
-        smac_iso_draw_rect(fb, vw, vh, r.x, r.y + r.h - 1, r.w, 1, 0x0B131CFFu);
-        smac_iso_draw_rect(fb, vw, vh, r.x + r.w - 1, r.y, 1, r.h, 0x0B131CFFu);
+        if (is_default) {
+            uint32_t even_rgba = 0x0D1724FFu, odd_rgba = 0x02060BFFu;
+            for (int64_t y = top; y < bottom; ++y)
+                for (int64_t x = left; x < right; ++x)
+                    fb[(size_t)y * vw + (size_t)x] = (y & 1) ? odd_rgba : even_rgba;
 
-        smac_iso_draw_rect(fb, vw, vh, r.x + 1, r.y + 1, r.w - 2, 1, 0x3A5066FFu);
-        smac_iso_draw_rect(fb, vw, vh, r.x + 1, r.y + 1, 1, r.h - 2, 0x3A5066FFu);
-        smac_iso_draw_rect(fb, vw, vh, r.x + 1, r.y + r.h - 2, r.w - 2, 1, 0x162230FFu);
-        smac_iso_draw_rect(fb, vw, vh, r.x + r.w - 2, r.y + 1, 1, r.h - 2, 0x162230FFu);
+            smac_iso_draw_rect(fb, vw, vh, r.x, r.y, r.w, 1, 0x040A08FFu);
+            smac_iso_draw_rect(fb, vw, vh, r.x, r.y, 1, r.h, 0x040A08FFu);
+            smac_iso_draw_rect(fb, vw, vh, r.x, r.y + r.h - 1, r.w, 1, 0x040A08FFu);
+            smac_iso_draw_rect(fb, vw, vh, r.x + r.w - 1, r.y, 1, r.h, 0x040A08FFu);
 
-        smac_iso_draw_rect(fb, vw, vh, r.x + 2, r.y + 2, r.w - 4, 1, border_rgba);
-        smac_iso_draw_rect(fb, vw, vh, r.x + 2, r.y + r.h - 3, r.w - 4, 1, border_rgba);
-        smac_iso_draw_rect(fb, vw, vh, r.x + 2, r.y + 2, 1, r.h - 4, border_rgba);
-        smac_iso_draw_rect(fb, vw, vh, r.x + r.w - 3, r.y + 2, 1, r.h - 4, border_rgba);
+            smac_iso_draw_rect(fb, vw, vh, r.x + 1, r.y + 1, r.w - 2, 1, 0x314E2CFFu);
+            smac_iso_draw_rect(fb, vw, vh, r.x + 1, r.y + 1, 1, r.h - 2, 0x314E2CFFu);
+            smac_iso_draw_rect(fb, vw, vh, r.x + 1, r.y + r.h - 2, r.w - 2, 1, 0x314E2CFFu);
+            smac_iso_draw_rect(fb, vw, vh, r.x + r.w - 2, r.y + 1, 1, r.h - 2, 0x314E2CFFu);
+
+            smac_iso_draw_rect(fb, vw, vh, r.x + 2, r.y + 2, r.w - 4, 1, 0x1E3422FFu);
+            smac_iso_draw_rect(fb, vw, vh, r.x + 2, r.y + 2, 1, r.h - 4, 0x1E3422FFu);
+            smac_iso_draw_rect(fb, vw, vh, r.x + 2, r.y + r.h - 3, r.w - 4, 1, 0x1E3422FFu);
+            smac_iso_draw_rect(fb, vw, vh, r.x + r.w - 3, r.y + 2, 1, r.h - 4, 0x1E3422FFu);
+        } else {
+            uint32_t odd_bg = scale_rgba(bg_rgba, 82u);
+            for (int64_t y = top; y < bottom; ++y)
+                for (int64_t x = left; x < right; ++x)
+                    fb[(size_t)y * vw + (size_t)x] = (y & 1) ? odd_bg : bg_rgba;
+
+            uint32_t hi = scale_rgba(border_rgba, 115u);
+            uint32_t lo = 0x040A08FFu;
+            uint32_t mid = scale_rgba(bg_rgba, 75u);
+
+            smac_iso_draw_rect(fb, vw, vh, r.x, r.y, r.w, 1, hi);
+            smac_iso_draw_rect(fb, vw, vh, r.x, r.y, 1, r.h, hi);
+            smac_iso_draw_rect(fb, vw, vh, r.x, r.y + r.h - 1, r.w, 1, lo);
+            smac_iso_draw_rect(fb, vw, vh, r.x + r.w - 1, r.y, 1, r.h, lo);
+
+            smac_iso_draw_rect(fb, vw, vh, r.x + 1, r.y + 1, r.w - 2, 1, mid);
+            smac_iso_draw_rect(fb, vw, vh, r.x + 1, r.y + 1, 1, r.h - 2, mid);
+            smac_iso_draw_rect(fb, vw, vh, r.x + 1, r.y + r.h - 2, r.w - 2, 1, mid);
+            smac_iso_draw_rect(fb, vw, vh, r.x + r.w - 2, r.y + 1, 1, r.h - 2, mid);
+
+            smac_iso_draw_rect(fb, vw, vh, r.x + 2, r.y + 2, r.w - 4, 1, border_rgba);
+            smac_iso_draw_rect(fb, vw, vh, r.x + 2, r.y + 2, 1, r.h - 4, border_rgba);
+            smac_iso_draw_rect(fb, vw, vh, r.x + 2, r.y + r.h - 3, r.w - 4, 1, border_rgba);
+            smac_iso_draw_rect(fb, vw, vh, r.x + r.w - 3, r.y + 2, 1, r.h - 4, border_rgba);
+        }
         return;
     }
     smac_iso_draw_rect(fb, vw, vh, r.x, r.y, r.w, r.h, bg_rgba);
@@ -199,25 +229,26 @@ static void label(canvas c, smac_ui_rect r, const char *s, int center)
     smac_ui_draw_label(c.assets, c.fb, c.vw, c.vh, r, s, center);
 }
 
-void smac_ui_draw_button(smac_iso_assets *assets, uint32_t *fb, unsigned vw, unsigned vh,
-                         smac_ui_rect r, const char *s, int selected)
+void smac_ui_draw_lavender_btn_ex(smac_iso_assets *assets, uint32_t *fb, unsigned vw, unsigned vh,
+                                 smac_ui_rect r, const char *s, int active, uint32_t text_rgba)
 {
     if (!fb || r.w <= 0 || r.h <= 0) return;
-    uint32_t even_bg = selected ? 0x26445CFFu : 0x1A2A3BFFu;
-    uint32_t odd_bg = scale_rgba(even_bg, 85u);
-    int64_t left = r.x + 2 < 0 ? 0 : (int64_t)r.x + 2;
-    int64_t top = r.y + 2 < 0 ? 0 : (int64_t)r.y + 2;
-    int64_t right = (int64_t)r.x + r.w - 2;
-    int64_t bottom = (int64_t)r.y + r.h - 2;
-    if (right > vw) right = vw;
-    if (bottom > vh) bottom = vh;
+    uint32_t even_bg = active ? 0x88ACE0FFu : 0x5F6EB0FFu;
+    uint32_t odd_bg  = active ? 0x7094CCFFu : 0x45568CFFu;
+    uint32_t hi      = active ? 0xC6DCFCFFu : 0x90A6DCFFu;
+    uint32_t lo      = active ? 0x283C64FFu : 0x1E2646FFu;
+    uint32_t rim     = active ? 0x5678B2FFu : 0x344272FFu;
+
+    int64_t left = r.x + 1 < 0 ? 0 : (int64_t)r.x + 1;
+    int64_t top = r.y + 1 < 0 ? 0 : (int64_t)r.y + 1;
+    int64_t right = (int64_t)r.x + r.w - 1;
+    int64_t bottom = (int64_t)r.y + r.h - 1;
+    if (right > (int64_t)vw) right = (int64_t)vw;
+    if (bottom > (int64_t)vh) bottom = (int64_t)vh;
     for (int64_t y = top; y < bottom; ++y)
         for (int64_t x = left; x < right; ++x)
             fb[(size_t)y * vw + (size_t)x] = (y & 1) ? odd_bg : even_bg;
 
-    uint32_t hi = selected ? focus : 0x64829CFFu;
-    uint32_t lo = 0x0B131CFFu;
-    uint32_t rim = selected ? focus : edge;
     smac_iso_draw_rect(fb, vw, vh, r.x, r.y, r.w, 1, hi);
     smac_iso_draw_rect(fb, vw, vh, r.x, r.y, 1, r.h, hi);
     smac_iso_draw_rect(fb, vw, vh, r.x, r.y + r.h - 1, r.w, 1, lo);
@@ -228,8 +259,123 @@ void smac_ui_draw_button(smac_iso_assets *assets, uint32_t *fb, unsigned vw, uns
         smac_iso_draw_rect(fb, vw, vh, r.x + 1, r.y + 1, 1, r.h - 2, rim);
         smac_iso_draw_rect(fb, vw, vh, r.x + r.w - 2, r.y + 1, 1, r.h - 2, rim);
     }
-    draw_label_ex(assets, selected ? SMAC_ISO_FONT_BOLD : SMAC_ISO_FONT_UI,
-                  fb, vw, vh, r, s, 1, selected ? 0xFFFFFFFFu : ink);
+    draw_label_ex(assets, SMAC_ISO_FONT_BOLD, fb, vw, vh, r, s, 1, text_rgba ? text_rgba : 0x050910FFu);
+}
+
+void smac_ui_draw_button(smac_iso_assets *assets, uint32_t *fb, unsigned vw, unsigned vh,
+                         smac_ui_rect r, const char *s, int selected)
+{
+    smac_ui_draw_lavender_btn_ex(assets, fb, vw, vh, r, s, selected, 0x050910FFu);
+}
+
+void smac_ui_draw_tower_chrome(smac_iso_assets *assets, uint32_t *fb, unsigned vw, unsigned vh,
+                               smac_ui_rect r)
+{
+    if (!fb || r.w < 8 || r.h < 8) return;
+    draw_scanline_panel(fb, vw, vh, r, 0x09131EFFu, 0x02060BFFu);
+
+    smac_iso_draw_rect(fb, vw, vh, r.x, r.y, r.w, 1, 0x8A98A6FFu);
+    smac_iso_draw_rect(fb, vw, vh, r.x, r.y + 1, r.w, 1, 0x566472FFu);
+    smac_iso_draw_rect(fb, vw, vh, r.x, r.y + 2, r.w, 1, 0x3C4652FFu);
+    smac_iso_draw_rect(fb, vw, vh, r.x, r.y + 3, r.w, 1, 0x1C242CFFu);
+    smac_iso_draw_rect(fb, vw, vh, r.x, r.y + r.h - 2, r.w, 1, 0x1C242CFFu);
+    smac_iso_draw_rect(fb, vw, vh, r.x, r.y + r.h - 1, r.w, 1, 0x040A08FFu);
+
+    int32_t pw = r.w >= 40 ? 15 : 0;
+    if (pw > 0) {
+        if (assets && assets->pillar_left.rgba && assets->pillar_left.w && assets->pillar_left.h) {
+            int32_t pl_w = (int32_t)assets->pillar_left.w;
+            int32_t pl_h = (int32_t)assets->pillar_left.h;
+            int32_t pr_w = (int32_t)assets->pillar_right.w;
+            int32_t pr_h = (int32_t)assets->pillar_right.h;
+            for (int32_t dy = 0; dy < r.h; dy += pl_h) {
+                int32_t ch_l = r.h - dy < pl_h ? r.h - dy : pl_h;
+                smac_ui_draw_crop(fb, vw, vh, &assets->pillar_left,
+                                  (smac_ui_rect){0, 0, pl_w, ch_l},
+                                  (smac_ui_rect){r.x, r.y + dy, pl_w, ch_l});
+                if (assets->pillar_right.rgba && pr_w && pr_h) {
+                    int32_t ch_r = ch_l < pr_h ? ch_l : pr_h;
+                    smac_ui_draw_crop(fb, vw, vh, &assets->pillar_right,
+                                      (smac_ui_rect){0, 0, pr_w, ch_r},
+                                      (smac_ui_rect){r.x + r.w - pr_w, r.y + dy, pr_w, ch_r});
+                }
+            }
+        } else {
+            int32_t p_xs[2] = { r.x, r.x + r.w - 15 };
+            for (int p = 0; p < 2; ++p) {
+                int32_t px = p_xs[p];
+                smac_iso_draw_rect(fb, vw, vh, px, r.y, 15, r.h, 0x485460FFu);
+                smac_iso_draw_rect(fb, vw, vh, px, r.y, 1, r.h, 0x6C7884FFu);
+                smac_iso_draw_rect(fb, vw, vh, px + 14, r.y, 1, r.h, 0x28323CFFu);
+                smac_iso_draw_rect(fb, vw, vh, px + 2, r.y, 1, r.h, 0x8A98A6FFu);
+                for (int32_t my = r.y; my < r.y + r.h; my += 32) {
+                    smac_iso_draw_rect(fb, vw, vh, px, my, 15, 1, 0x28323CFFu);
+                }
+            }
+        }
+    }
+
+    int32_t ix = r.x + pw;
+    int32_t iw = r.w - 2 * pw;
+    int32_t iy = r.y + 4;
+    int32_t ih = r.h - 6;
+    if (iw > 0 && ih > 0) {
+        smac_iso_draw_rect(fb, vw, vh, ix, iy, iw, 1, 0x345430FFu);
+        smac_iso_draw_rect(fb, vw, vh, ix, iy + ih - 1, iw, 1, 0x345430FFu);
+        smac_iso_draw_rect(fb, vw, vh, ix, iy, 1, ih, 0x345430FFu);
+        smac_iso_draw_rect(fb, vw, vh, ix + iw - 1, iy, 1, ih, 0x345430FFu);
+        if (iw >= 4 && ih >= 4) {
+            smac_iso_draw_rect(fb, vw, vh, ix + 1, iy + 1, iw - 2, 1, 0x1C301EFFu);
+            smac_iso_draw_rect(fb, vw, vh, ix + 1, iy + ih - 2, iw - 2, 1, 0x1C301EFFu);
+            smac_iso_draw_rect(fb, vw, vh, ix + 1, iy + 1, 1, ih - 2, 0x1C301EFFu);
+            smac_iso_draw_rect(fb, vw, vh, ix + iw - 2, iy + 1, 1, ih - 2, 0x1C301EFFu);
+        }
+    }
+}
+
+void smac_ui_draw_popup_chrome(smac_iso_assets *assets, uint32_t *fb, unsigned vw, unsigned vh,
+                               smac_ui_rect r)
+{
+    (void)assets;
+    if (!fb || r.w < 12 || r.h < 12) return;
+    draw_scanline_panel(fb, vw, vh, r, 0x09131EFFu, 0x02060BFFu);
+
+    smac_iso_draw_rect(fb, vw, vh, r.x, r.y, r.w, 1, 0x8E9AA6FFu);
+    smac_iso_draw_rect(fb, vw, vh, r.x, r.y, 1, r.h, 0x8E9AA6FFu);
+    smac_iso_draw_rect(fb, vw, vh, r.x, r.y + r.h - 1, r.w, 1, 0x182028FFu);
+    smac_iso_draw_rect(fb, vw, vh, r.x + r.w - 1, r.y, 1, r.h, 0x182028FFu);
+
+    smac_iso_draw_rect(fb, vw, vh, r.x + 1, r.y + 1, r.w - 2, 1, 0x586470FFu);
+    smac_iso_draw_rect(fb, vw, vh, r.x + 1, r.y + 1, 1, r.h - 2, 0x586470FFu);
+    smac_iso_draw_rect(fb, vw, vh, r.x + 1, r.y + r.h - 2, r.w - 2, 1, 0x2C3640FFu);
+    smac_iso_draw_rect(fb, vw, vh, r.x + r.w - 2, r.y + 1, 1, r.h - 2, 0x2C3640FFu);
+
+    smac_iso_draw_rect(fb, vw, vh, r.x + 2, r.y + 2, r.w - 4, 1, 0x3C4650FFu);
+    smac_iso_draw_rect(fb, vw, vh, r.x + 2, r.y + r.h - 3, r.w - 4, 1, 0x3C4650FFu);
+    smac_iso_draw_rect(fb, vw, vh, r.x + 2, r.y + 2, 1, r.h - 4, 0x3C4650FFu);
+    smac_iso_draw_rect(fb, vw, vh, r.x + r.w - 3, r.y + 2, 1, r.h - 4, 0x3C4650FFu);
+
+    smac_iso_draw_rect(fb, vw, vh, r.x + 3, r.y + 3, r.w - 6, 1, 0x1C242CFFu);
+    smac_iso_draw_rect(fb, vw, vh, r.x + 3, r.y + r.h - 4, r.w - 6, 1, 0x1C242CFFu);
+    smac_iso_draw_rect(fb, vw, vh, r.x + 3, r.y + 3, 1, r.h - 6, 0x1C242CFFu);
+    smac_iso_draw_rect(fb, vw, vh, r.x + r.w - 4, r.y + 3, 1, r.h - 6, 0x1C242CFFu);
+
+    int32_t cx[4] = { r.x, r.x + r.w - 4, r.x, r.x + r.w - 4 };
+    int32_t cy[4] = { r.y, r.y, r.y + r.h - 4, r.y + r.h - 4 };
+    for (int i = 0; i < 4; ++i) {
+        smac_iso_draw_rect(fb, vw, vh, cx[i], cy[i], 4, 4, 0x6C7884FFu);
+        smac_iso_draw_rect(fb, vw, vh, cx[i] + 1, cy[i] + 1, 2, 2, 0xB4C0CCFFu);
+    }
+
+    smac_iso_draw_rect(fb, vw, vh, r.x + 5, r.y + 5, r.w - 10, 1, 0x314E2CFFu);
+    smac_iso_draw_rect(fb, vw, vh, r.x + 5, r.y + r.h - 6, r.w - 10, 1, 0x314E2CFFu);
+    smac_iso_draw_rect(fb, vw, vh, r.x + 5, r.y + 5, 1, r.h - 10, 0x314E2CFFu);
+    smac_iso_draw_rect(fb, vw, vh, r.x + r.w - 6, r.y + 5, 1, r.h - 10, 0x314E2CFFu);
+
+    smac_iso_draw_rect(fb, vw, vh, r.x + 6, r.y + 6, r.w - 12, 1, 0x1C301EFFu);
+    smac_iso_draw_rect(fb, vw, vh, r.x + 6, r.y + r.h - 7, r.w - 12, 1, 0x1C301EFFu);
+    smac_iso_draw_rect(fb, vw, vh, r.x + 6, r.y + 6, 1, r.h - 12, 0x1C301EFFu);
+    smac_iso_draw_rect(fb, vw, vh, r.x + r.w - 7, r.y + 6, 1, r.h - 12, 0x1C301EFFu);
 }
 
 static void button(canvas c, smac_ui_rect r, const char *s, int selected)
@@ -504,15 +650,14 @@ static void draw_crt_outline(canvas c, smac_ui_rect r, uint32_t border)
     smac_iso_draw_rect(c.fb, c.vw, c.vh, r.x + r.w - 1, r.y, 1, r.h, border);
 }
 
+static void draw_lavender_btn_ex(canvas c, smac_ui_rect r, const char *s, int active)
+{
+    smac_ui_draw_lavender_btn_ex(c.assets, c.fb, c.vw, c.vh, r, s, active, 0x050910FFu);
+}
+
 static void draw_lavender_btn(canvas c, smac_ui_rect r, const char *s)
 {
-    if (r.w <= 0 || r.h <= 0) return;
-    smac_iso_draw_rect(c.fb, c.vw, c.vh, r.x, r.y, r.w, r.h, 0x7884BCFFu);
-    smac_iso_draw_rect(c.fb, c.vw, c.vh, r.x, r.y, r.w, 1, 0xA4B0E4FFu);
-    smac_iso_draw_rect(c.fb, c.vw, c.vh, r.x, r.y, 1, r.h, 0xA4B0E4FFu);
-    smac_iso_draw_rect(c.fb, c.vw, c.vh, r.x, r.y + r.h - 1, r.w, 1, 0x343B64FFu);
-    smac_iso_draw_rect(c.fb, c.vw, c.vh, r.x + r.w - 1, r.y, 1, r.h, 0x343B64FFu);
-    draw_label_ex(c.assets, SMAC_ISO_FONT_BOLD, c.fb, c.vw, c.vh, r, s, 1, 0x080C12FFu);
+    draw_lavender_btn_ex(c, r, s, 0);
 }
 
 static void draw_console_left(canvas c, console_scale scale, const smac_ui_layout *lay,
@@ -525,8 +670,8 @@ static void draw_console_left(canvas c, console_scale scale, const smac_ui_layou
     int explored = tile && (!id || smac_world_tile_visible(w, x, y, id));
     int in_sight = explored && (!id || smac_world_tile_in_sight(w, x, y, id));
     smac_tile_yield yield;
-    draw_crt_outline(c, console_rect(scale, 9, 64, 125, 242), 0x284C54FFu);
-    draw_crt_outline(c, console_rect(scale, 129, 64, 240, 242), 0x284C54FFu);
+    draw_crt_outline(c, console_rect(scale, 9, 64, 125, 242), 0x2E4B32FFu);
+    draw_crt_outline(c, console_rect(scale, 129, 64, 240, 242), 0x2E4B32FFu);
 
     if (u && (!id || u->faction_id == id)) {
         const smac_sim_proto *p = u->proto_id < w->proto_count ? &w->protos[u->proto_id] : NULL;
@@ -553,10 +698,11 @@ static void draw_console_left(canvas c, console_scale scale, const smac_ui_layou
         draw_label_ex(c.assets, SMAC_ISO_FONT_BOLD, c.fb, c.vw, c.vh, ob, order, 1, 0xF5FAFFFFu);
 
         console_label_colored(c, scale, 12, 132, 124, 148, p ? p->name : "Unit",
-                              SMAC_ISO_FONT_UI, 0x94EE96FFu, 0);
+                              SMAC_ISO_FONT_UI, 0x8CD662FFu, 1);
         if (p) {
             snprintf(s, sizeof s, "(%d-%d-%u)", p->offense, p->defense, (unsigned)p->speed);
-            console_label(c, scale, 12, 148, 124, 164, s);
+            console_label_colored(c, scale, 12, 148, 124, 164, s,
+                                  SMAC_ISO_FONT_UI, 0x8CD662FFu, 1);
         }
         console_label_colored(c, scale, 12, 164, 124, 180, unit_morale_name(u->morale),
                               SMAC_ISO_FONT_UI, 0xDCA850FFu, 0);
@@ -583,12 +729,12 @@ static void draw_console_left(canvas c, console_scale scale, const smac_ui_layou
         smac_iso_draw_tile_preview(w, c.assets, x, y, id, c.fb, c.vw, c.vh,
                                    pv.x + pv.w / 2, pv.y + pv.h / 2,
                                    pv.w / 2 - 6, pv.h / 2 - 4);
-        console_label_colored(c, scale, 134, 138, 236, 154, tile_terrain_desc(tile),
-                              SMAC_ISO_FONT_UI, 0x94EE96FFu, 0);
         int32_t elev_m = tile->contour ? ((int32_t)tile->contour - 60) * 50 :
                                        ((int32_t)tile->altitude_level - 3) * 1000;
         snprintf(s, sizeof s, "Elev: %" PRId32 "m", elev_m);
-        console_label(c, scale, 134, 154, 236, 170, s);
+        console_label(c, scale, 134, 138, 236, 152, s);
+        console_label_colored(c, scale, 134, 154, 236, 170, tile_terrain_desc(tile),
+                              SMAC_ISO_FONT_UI, 0x94EE96FFu, 0);
         if (in_sight && smac_world_tile_yield(w, x, y, id, &yield) == 0) {
             snprintf(s, sizeof s, "N:%" PRId32 " M:%" PRId32 " E:%" PRId32,
                      yield.nutrients, yield.minerals, yield.energy);
@@ -601,8 +747,13 @@ static void draw_console_left(canvas c, console_scale scale, const smac_ui_layou
             console_label_colored(c, scale, 134, 186, 236, 202, spec,
                                   SMAC_ISO_FONT_UI, 0xDCA850FFu, 0);
         snprintf(s, sizeof s, "(%" PRId32 ",%" PRId32 ")", x, y);
-        console_label_colored(c, scale, 134, 222, 236, 238, s,
-                              SMAC_ISO_FONT_UI, 0x94EE96FFu, 1);
+        smac_ui_rect rect = console_rect(scale, 134, 222, 236, 238);
+        int32_t tw = smac_iso_measure_text_ex(c.assets, SMAC_ISO_FONT_UI, s);
+        int32_t draw_x = rect.x + rect.w - tw;
+        if (draw_x < rect.x) draw_x = rect.x;
+        int32_t lh = smac_iso_font_line_height(c.assets, SMAC_ISO_FONT_UI);
+        int32_t draw_y = rect.y + (rect.h - lh) / 2;
+        smac_iso_draw_text_ex(c.assets, SMAC_ISO_FONT_UI, c.fb, c.vw, c.vh, draw_x, draw_y, s, 0x94EE96FFu);
     } else {
         console_label_colored(c, scale, 134, 96, 236, 114, "Unexplored",
                               SMAC_ISO_FONT_UI, 0x78A898FFu, 1);
@@ -639,9 +790,9 @@ static void draw_stack_card(canvas c, smac_ui_rect r, const smac_ui_state *ui,
                             const smac_world *w, const smac_sim_base *b,
                             const smac_sim_unit *u, int is_colony_action, int focused)
 {
-    uint32_t bg = (u && u->id == ui->selected_unit_id) ? 0x132638FFu :
-                  (b || u || is_colony_action) ? 0x0A1520FFu : 0x060C14FFu;
-    uint32_t rim = focused ? focus : (u && u->id == ui->selected_unit_id) ? 0xDCA850FFu : 0x264854FFu;
+    if (!b && !u && !is_colony_action && !focused) return;
+    uint32_t bg = (u && u->id == ui->selected_unit_id) ? 0x132638FFu : 0x0A1520FFu;
+    uint32_t rim = focused ? focus : (u && u->id == ui->selected_unit_id) ? 0xDCA850FFu : 0x2E4B32FFu;
     smac_iso_draw_rect(c.fb, c.vw, c.vh, r.x, r.y, r.w, r.h, bg);
     smac_iso_draw_rect(c.fb, c.vw, c.vh, r.x, r.y, r.w, 1, rim);
     smac_iso_draw_rect(c.fb, c.vw, c.vh, r.x, r.y + r.h - 1, r.w, 1, rim);
@@ -742,16 +893,13 @@ static void draw_console(canvas c, const smac_ui_layout *lay, const smac_ui_stat
 
     draw_console_left(c, scale, lay, ui, w, id);
 
-    draw_crt_outline(c, console_rect(scale, 258, 72, 496, 168), 0x284C54FFu);
-    draw_crt_outline(c, console_rect(scale, 502, 72, 728, 168), 0x284C54FFu);
-    smac_ui_rect swatch = console_rect(scale, 264, 78, 276, 90);
-    smac_iso_draw_rect(c.fb, c.vw, c.vh, swatch.x, swatch.y, swatch.w, swatch.h,
-                       faction_color(c, id));
+    draw_crt_outline(c, console_rect(scale, 258, 72, 496, 168), 0x2E4B32FFu);
+    draw_crt_outline(c, console_rect(scale, 502, 72, 728, 168), 0x2E4B32FFu);
     char s[192];
     int32_t credits = f ? f->energy_credits : 0;
     snprintf(s, sizeof s, "M.Y. %" PRIu32 "  %s", w->year,
              f && f->formal_name[0] ? f->formal_name : "Player");
-    console_label_colored(c, scale, 282, 76, 492, 92, s,
+    console_label_colored(c, scale, 264, 76, 492, 92, s,
                           SMAC_ISO_FONT_UI, 0x94EE96FFu, 0);
     uint8_t ae = f ? f->alloc_econ : 50u;
     uint8_t ap = f ? f->alloc_psych : 0u;
@@ -801,7 +949,7 @@ static void draw_console(canvas c, const smac_ui_layout *lay, const smac_ui_stat
     draw_lavender_btn(c, lay->console_i_btn, "I");
 
     smac_ui_rect hdiv = console_rect(scale, 250, 176, 774, 178);
-    smac_iso_draw_rect(c.fb, c.vw, c.vh, hdiv.x, hdiv.y, hdiv.w, hdiv.h > 0 ? hdiv.h : 1, 0x1E3A46FFu);
+    smac_iso_draw_rect(c.fb, c.vw, c.vh, hdiv.x, hdiv.y, hdiv.w, hdiv.h > 0 ? hdiv.h : 1, 0x2E4B32FFu);
 
     const smac_sim_base *tile_base = NULL;
     const smac_sim_unit *stack_units[6] = {0};
@@ -810,6 +958,7 @@ static void draw_console(canvas c, const smac_ui_layout *lay, const smac_ui_stat
     const smac_sim_unit *sel_u = smac_ui_find_unit(w, ui->selected_unit_id);
     const smac_sim_proto *sel_p = (sel_u && sel_u->faction_id == id && sel_u->proto_id < w->proto_count)
                                   ? &w->protos[sel_u->proto_id] : NULL;
+    draw_crt_outline(c, console_rect(scale, 254, 184, 770, 248), 0x2E4B32FFu);
     for (unsigned k = 0; k < 6u; ++k) {
         const smac_sim_base *cb = (k == 0u) ? tile_base : NULL;
         const smac_sim_unit *cu = NULL;
@@ -851,9 +1000,9 @@ static void draw_console(canvas c, const smac_ui_layout *lay, const smac_ui_stat
     if (ui->show_minimap)
         draw_minimap(c, lay->minimap, w, map_viewer, &ui->cam,
                      lay->bottom_bar.y > 0 ? (unsigned)lay->bottom_bar.y : c.vh,
-                     0x060A10FFu);
+                     0xCCD8E4FFu);
     else
-        draw_crt_outline(c, lay->minimap, 0x284C54FFu);
+        draw_crt_outline(c, lay->minimap, 0x2E4B32FFu);
 
     smac_ui_rect rdiv = console_rect(scale, 786, 207, 1012, 208);
     smac_iso_draw_rect(c.fb, c.vw, c.vh, rdiv.x, rdiv.y, rdiv.w, rdiv.h > 0 ? rdiv.h : 1, 0x284C54FFu);
@@ -1153,7 +1302,7 @@ static void draw_base_resources(canvas c, const smac_ui_layout *lay, const smac_
                                  const smac_sim_base *b)
 {
     static const char *const tabs[3] = {"RESOURCE", "SUPPORT", "PSYCH"};
-    for (int i = 0; i < 3; ++i) draw_lavender_btn(c, lay->base_tab_btns[i], tabs[i]);
+    for (int i = 0; i < 3; ++i) draw_lavender_btn_ex(c, lay->base_tab_btns[i], tabs[i], i == 0);
     smac_ui_rect r = lay->base_res_box;
     base_crt(c, r);
     int64_t support = 0;
@@ -1219,13 +1368,14 @@ static void draw_base_dock(canvas c, const smac_ui_layout *lay, const smac_ui_st
 {
     smac_ui_rect dock = lay->base_dock_rect;
     if (dock.w <= 0 || dock.h <= 0) return;
+    const int full_base = lay->hi_res || (c.vw >= 1024u && c.vh >= 768u);
     console_scale scale = {dock.w, dock.h, dock.y,
                            SMAC_UI_CONSOLE_REF_W, SMAC_UI_CONSOLE_REF_H};
     /* The console coordinate helpers use a viewport-wide, left-aligned dock. */
     panel(c, dock, 0x182028FFu, 0x87949FFFu);
     /* Bound all CRT backings and their contents to the three console apertures.
        Text is width-clamped and unit previews fit their destination rectangles. */
-    smac_ui_rect left = lay->hi_res ? console_rect(scale, 8, 62, 240, 242) :
+    smac_ui_rect left = full_base ? console_rect(scale, 8, 62, 240, 242) :
                                     console_rect(scale, 5, 67, 243, 250);
     smac_ui_rect center = console_rect(scale, 244, 67, 779, 250);
     smac_ui_rect right = console_rect(scale, 780, 67, 1018, 250);
@@ -1234,10 +1384,10 @@ static void draw_base_dock(canvas c, const smac_ui_layout *lay, const smac_ui_st
     base_crt(c, right);
 
     char s[192];
-    int32_t prod_right = lay->hi_res ? 125 : 232;
-    if (lay->hi_res) {
-        draw_crt_outline(c, console_rect(scale, 8, 64, 125, 240), 0x284C54FFu);
-        draw_crt_outline(c, console_rect(scale, 128, 64, 236, 240), 0x284C54FFu);
+    int32_t prod_right = full_base ? 125 : 232;
+    if (full_base) {
+        draw_crt_outline(c, console_rect(scale, 8, 64, 125, 240), 0x2E4B32FFu);
+        draw_crt_outline(c, console_rect(scale, 128, 64, 236, 240), 0x2E4B32FFu);
     }
     const char *prod_name = "NONE";
     int64_t cost = 0;
@@ -1253,15 +1403,15 @@ static void draw_base_dock(canvas c, const smac_ui_layout *lay, const smac_ui_st
         cost = (int64_t)smac_sim_base_unit_raw_cost(w, b, b->prod_id) *
                smac_sim_prod_row_mult(w, b->faction_id);
         smac_sim_unit preview = {.faction_id = b->faction_id};
-        draw_console_unit(c, console_rect(scale, lay->hi_res ? 12 : 24, 110,
-                                         lay->hi_res ? 122 : 226, 188), &preview, proto, ui);
+        draw_console_unit(c, console_rect(scale, full_base ? 12 : 24, 110,
+                                         full_base ? 122 : 226, 188), &preview, proto, ui);
     }
     console_label_colored(c, scale, 18, 72, prod_right, 90, "PRODUCTION",
                           SMAC_ISO_FONT_BOLD, 0xA1A4DDFFu, 1);
     console_label_colored(c, scale, 18, 92, prod_right, 110, prod_name,
                           SMAC_ISO_FONT_UI, 0xA4CEECFFu, 1);
     if (b->prod_is_facility)
-        console_label_colored(c, scale, 24, 126, lay->hi_res ? 122 : 226, 166, "FACILITY / PROJECT",
+        console_label_colored(c, scale, 24, 126, full_base ? 122 : 226, 166, "FACILITY / PROJECT",
                               SMAC_ISO_FONT_UI, 0x91AECEFFu, 1);
     snprintf(s, sizeof s, "%" PRId32 " / %" PRId64 " MINERALS", b->minerals_stored, cost);
     console_label_colored(c, scale, 18, 190, prod_right, 210, s,
@@ -1274,7 +1424,7 @@ static void draw_base_dock(canvas c, const smac_ui_layout *lay, const smac_ui_st
     console_label_colored(c, scale, 18, 214, prod_right, 234, s,
                           SMAC_ISO_FONT_UI, 0x91AECEFFu, 1);
 
-    if (lay->hi_res) {
+    if (full_base) {
         console_label_colored(c, scale, 132, 72, 232, 90, "QUEUE",
                               SMAC_ISO_FONT_BOLD, 0xA1A4DDFFu, 1);
         snprintf(s, sizeof s, "1. %s", prod_name);
@@ -1284,14 +1434,13 @@ static void draw_base_dock(canvas c, const smac_ui_layout *lay, const smac_ui_st
                               SMAC_ISO_FONT_UI, 0x91AECEFFu, 0);
         console_label_colored(c, scale, 132, 164, 232, 188, "3. Empty Slot",
                               SMAC_ISO_FONT_UI, 0x91AECEFFu, 0);
-        smac_ui_rect prev = console_rect(scale, 258, 62, 284, 88);
-        smac_ui_rect next = console_rect(scale, 744, 62, 770, 88);
-        panel(c, prev, 0x65727CFFu, 0xB8C4CFFFu);
-        panel(c, next, 0x65727CFFu, 0xB8C4CFFFu);
-        base_text(c, prev, "<", 0xEDF4FFFFu, 1);
-        base_text(c, next, ">", 0xEDF4FFFFu, 1);
-        console_label_colored(c, scale, 288, 62, 740, 88, b->name,
-                              SMAC_ISO_FONT_TITLE, 0x5CE0FFFFu, 1);
+        smac_ui_rect prev = console_rect(scale, 258, 68, 284, 94);
+        smac_ui_rect next = console_rect(scale, 744, 68, 770, 94);
+        draw_lavender_btn(c, prev, "<");
+        draw_lavender_btn(c, next, ">");
+        panel(c, console_rect(scale, 288, 68, 740, 94), 0x3D527EFFu, 0x90A8DCFFu);
+        console_label_colored(c, scale, 288, 68, 740, 94, b->name,
+                              SMAC_ISO_FONT_TITLE, 0xD8ECFFFFu, 1);
     } else {
         snprintf(s, sizeof s, "< %s >", b->name);
         console_label_colored(c, scale, 266, 78, 758, 104, s,
@@ -1302,7 +1451,7 @@ static void draw_base_dock(canvas c, const smac_ui_layout *lay, const smac_ui_st
     unsigned workers = b->pop_size - talents - drones;
     smac_ui_rect strip = console_rect(scale, 268, 114, 756, 172);
     if (b->pop_size && strip.w > 0 && strip.h > 0) {
-        int32_t face_h = lay->hi_res ? strip.h * 78 / 100 : strip.h < 48 ? strip.h : 48;
+        int32_t face_h = full_base ? strip.h * 78 / 100 : strip.h < 48 ? strip.h : 48;
         if (face_h * 38 / 48 > strip.w) face_h = strip.w * 48 / 38;
         int32_t face_w = face_h * 38 / 48;
         int32_t step = strip.w / b->pop_size;
@@ -1368,13 +1517,12 @@ static void draw_base(canvas c, const smac_ui_layout *lay, const smac_ui_state *
         draw_base_compact(c, lay, ui, w, b);
         return;
     }
+    const int full_base = lay->hi_res || (c.vw >= 1024u && c.vh >= 768u);
     smac_ui_rect p = lay->base_panel;
-    panel(c, p, 0x626A78FFu, 0xBBC2CAFFu);
-    panel(c, (smac_ui_rect){p.x + 4, p.y + 4, p.w - 8, p.h - 8},
-          0x353E50FFu, 0x8C96ABFFu);
+    smac_ui_draw_tower_chrome(c.assets, c.fb, c.vw, c.vh, p);
     smac_ui_rect gov = lay->base_gov_bar;
     panel(c, gov, 0xBA6D21FFu, 0xF4C66AFFu);
-    if (lay->hi_res) {
+    if (full_base) {
         static const char *const names[] = {
             "EXPLORE", "DISCOVER", "<  GOVERNOR  >", "BUILD", "CONQUER"
         };
@@ -1608,39 +1756,62 @@ static void draw_title(canvas c, const smac_ui_layout *lay, const smac_ui_state 
             w->ruleset_is_expansion ? "ALIEN CROSSFIRE" : "ALPHA CENTAURI", 1, ink);
     for (unsigned i = 0; i < SMAC_UI_TITLE_BTN_COUNT; ++i) {
         smac_ui_rect r = lay->title_buttons[i];
-        int selected = ui->title_cursor == i;
+        int selected = ui->title_cursor == (int)i;
         int hover = ui->cursor_from_pointer &&
             smac_ui_rect_contains(&r, ui->pointer_x, ui->pointer_y);
         if (r.w <= 0 || r.h <= 0) continue;
-        uint32_t body = w->ruleset_is_expansion ? 0x1E462CFFu : 0x184864FFu;
-        uint32_t text = w->ruleset_is_expansion ? 0x90F0B8FFu : 0x70E8FFFFu;
+
         int active = selected || hover;
-        if (active) body = scale_rgba(body, 145u);
-        panel(c, r, body, active ? text : 0x505850FFu);
-        int32_t lip_h = r.h / 6;
-        if (lip_h < 4) lip_h = 4;
-        smac_iso_draw_rect(c.fb, c.vw, c.vh, r.x, r.y, r.w, lip_h / 2, 0x8A9488FFu);
-        smac_iso_draw_rect(c.fb, c.vw, c.vh, r.x, r.y + lip_h / 2,
-                           r.w, lip_h - lip_h / 2, 0x505850FFu);
-        if (lay->hi_res) {
-            int32_t arm = r.h / 8;
-            if (arm < 4) arm = 4;
-            panel(c, (smac_ui_rect){r.x - arm * 2, r.y - arm / 2,
-                                   r.w + arm * 2, arm}, 0x65727CFFu, 0xB8C4CFFFu);
-            panel(c, (smac_ui_rect){r.x + r.w - arm, r.y, arm, r.h + arm / 2},
-                  0x65727CFFu, 0xB8C4CFFFu);
+        int smax = w->ruleset_is_expansion ? 1 : 0;
+
+        uint32_t even = smax ? (active ? 0x245C3EFFu : 0x19422BFFu) : (active ? 0x20628AFFu : 0x164462FFu);
+        uint32_t odd  = smax ? (active ? 0x19442EFFu : 0x102E1EFFu) : (active ? 0x164A6BFFu : 0x0F324AFFu);
+        uint32_t text = smax ? 0x8EF0B8FFu : 0x7CE8FFFFu;
+        uint32_t active_text = smax ? 0xC8FFDCFFu : 0xBDF6FFFFu;
+
+        /* Drop shadow: 3px dark shadow rect underneath slat */
+        smac_iso_draw_rect(c.fb, c.vw, c.vh, r.x, r.y + r.h, r.w, 3, 0x04070BFFu);
+
+        /* Fill interior r [r.x .. r.x+r.w, r.y+5 .. r.y+r.h] with horizontal scanlines */
+        for (int32_t sy = r.y + 5; sy < r.y + r.h; ++sy) {
+            uint32_t line_col = (sy & 1) ? odd : even;
+            smac_iso_draw_rect(c.fb, c.vw, c.vh, r.x, sy, r.w, 1, line_col);
         }
-        draw_label_ex(c.assets, lay->hi_res ? SMAC_ISO_FONT_TITLE : SMAC_ISO_FONT_BOLD,
-            c.fb, c.vw, c.vh,
-            (smac_ui_rect){r.x + 8, r.y + lip_h, r.w - 16, r.h - lip_h - 3},
-            names[i], 1, active ? scale_rgba(text, 120u) : text);
+
+        /* Left & bottom thin olive-steel border */
+        smac_iso_draw_rect(c.fb, c.vw, c.vh, r.x, r.y, 1, r.h, 0x50625AFFu);
+        smac_iso_draw_rect(c.fb, c.vw, c.vh, r.x, r.y + r.h - 1, r.w, 1, active ? (active ? active_text : text) : 0x3A4A44FFu);
+
+        /* Stepped riveted stone-metal top bracket protruding left */
+        int32_t bx = r.x - 10;
+        int32_t bw = r.w + 10;
+        /* Full width (bx, r.y, bw, 5): top 1px, mid 2px, bottom 2px */
+        smac_iso_draw_rect(c.fb, c.vw, c.vh, bx, r.y, bw, 1, 0x909CA8FFu);
+        smac_iso_draw_rect(c.fb, c.vw, c.vh, bx, r.y + 1, bw, 2, 0x525C68FFu);
+        smac_iso_draw_rect(c.fb, c.vw, c.vh, bx, r.y + 3, bw, 2, 0x242C34FFu);
+
+        /* Raised step on right ~42% */
+        int32_t step_x = r.x + r.w * 58 / 100;
+        int32_t step_w = r.x + r.w - step_x;
+        int32_t step_y = r.y - 3;
+        smac_iso_draw_rect(c.fb, c.vw, c.vh, step_x, step_y, step_w, 1, 0xA6B2BEFFu);
+        smac_iso_draw_rect(c.fb, c.vw, c.vh, step_x, step_y + 1, step_w, 2, 0x5E6874FFu);
+
+        /* Left end cap at (bx, r.y, 4, 8) + inner 1px dark seam */
+        smac_iso_draw_rect(c.fb, c.vw, c.vh, bx, r.y, 4, 8, 0x687480FFu);
+        smac_iso_draw_rect(c.fb, c.vw, c.vh, bx + 3, r.y, 1, 8, 0x1A222AFFu);
+
+        /* Center bold/title text */
+        draw_label_ex(c.assets, (r.h >= 42 ? SMAC_ISO_FONT_TITLE : SMAC_ISO_FONT_BOLD),
+            c.fb, c.vw, c.vh, (smac_ui_rect){r.x + 8, r.y + 6, r.w - 16, r.h - 9},
+            names[i], 1, active ? active_text : text);
     }
 }
 
 static void draw_setup_sprite(canvas c, smac_ui_rect r, const smac_iso_sprite *sprite)
 {
     if (r.w <= 0 || r.h <= 0) return;
-    panel(c, r, steel, edge);
+    panel(c, r, steel, 0x314E2CFFu);
     smac_iso_blit_sprite(c.fb, c.vw, c.vh, sprite, r.x, r.y, (uint32_t)r.w, (uint32_t)r.h);
 }
 
@@ -1651,13 +1822,13 @@ static void draw_setup(canvas c, const smac_ui_layout *lay, const smac_ui_state 
         (smac_ui_rect){0, 0, (int32_t)c.vw, (int32_t)c.vh}, 0x070D15FFu, 0x0A121DFFu);
     smac_ui_rect p = lay->setup_panel;
     if (p.w <= 0 || p.h <= 0) return;
-    panel(c, p, steel, 0x8A9488FFu);
+    smac_ui_draw_tower_chrome(c.assets, c.fb, c.vw, c.vh, p);
     int32_t header_h = smac_ui_scale_px(28, c.vw, c.vh), header_w = 250 * header_h / 74;
     if (c.assets && c.assets->pickfac_bg.rgba)
         smac_iso_blit_sprite(c.fb, c.vw, c.vh, &c.assets->pickfac_bg,
-            p.x + p.w - 12 - header_w, p.y + 6, (uint32_t)header_w, (uint32_t)header_h);
+            p.x + p.w - 20 - header_w, p.y + 6, (uint32_t)header_w, (uint32_t)header_h);
     draw_label_ex(c.assets, SMAC_ISO_FONT_BOLD, c.fb, c.vw, c.vh,
-        (smac_ui_rect){p.x + 12, p.y + 6, p.w - 32 - header_w, header_h},
+        (smac_ui_rect){p.x + 20, p.y + 6, p.w - 40 - header_w, header_h},
         "START GAME - SELECT FACTION", 1, ink);
     unsigned selected = ui->setup_faction_idx < SMAC_UI_SETUP_FACTION_COUNT
         ? ui->setup_faction_idx : 0;
@@ -1665,7 +1836,7 @@ static void draw_setup(canvas c, const smac_ui_layout *lay, const smac_ui_state 
         smac_ui_rect r = lay->setup_faction_cards[i];
         const smac_faction *fac = smac_world_faction_rules(w, (uint8_t)(i + 1));
         panel(c, r, selected == i ? 0x26445CFFu : button_bg,
-              selected == i && ui->setup_focus_zone == 0 ? focus : edge);
+              selected == i && ui->setup_focus_zone == 0 ? focus : 0x314E2CFFu);
         int32_t size = r.h - 8;
         int32_t max_size = smac_ui_scale_px(40, c.vw, c.vh);
         if (size > max_size) size = max_size;
@@ -1673,8 +1844,7 @@ static void draw_setup(canvas c, const smac_ui_layout *lay, const smac_ui_state 
             smac_iso_blit_sprite(c.fb, c.vw, c.vh, &c.assets->faction_art[i + 1].logo,
                 r.x + 4, r.y + 4, (uint32_t)size, (uint32_t)size);
         smac_ui_rect text = {r.x + size + 12, r.y, r.w - size - 16, r.h};
-        label(c, text, fac ? (fac->formal_name[0] ? fac->formal_name : fac->file_stem)
-                          : "Unavailable", 0);
+        smac_ui_draw_label_color(c.assets, c.fb, c.vw, c.vh, text, fac ? (fac->formal_name[0] ? fac->formal_name : fac->file_stem) : "Unavailable", 0, selected == i ? ink : 0xB8CAD8FFu);
     }
     const smac_faction *fac = smac_world_faction_rules(w, (uint8_t)(selected + 1));
     if (c.assets) {
@@ -1686,8 +1856,8 @@ static void draw_setup(canvas c, const smac_ui_layout *lay, const smac_ui_state 
         draw_setup_sprite(c, lay->setup_logo, NULL);
     }
     smac_ui_rect bio = lay->setup_bio, mods = lay->setup_mods;
-    panel(c, bio, steel, edge);
-    panel(c, mods, steel, edge);
+    panel(c, bio, steel, 0x314E2CFFu);
+    panel(c, mods, steel, 0x314E2CFFu);
     int32_t line_h = smac_iso_font_line_height(c.assets, SMAC_ISO_FONT_UI) + 2;
     if (line_h < 12) line_h = 12;
     smac_ui_rect line = {bio.x + 4, bio.y + 4, bio.w - 8, line_h};
@@ -1722,10 +1892,10 @@ static void draw_setup(canvas c, const smac_ui_layout *lay, const smac_ui_state 
     const char *diff_name = rules && ui->setup_difficulty < SMAC_RULES_DIFF_LEVELS
         ? rules->diff_levels[ui->setup_difficulty] : "--";
     snprintf(text, sizeof text, "World Size: %s", size_name);
-    panel(c, lay->setup_world_label, steel, edge);
+    panel(c, lay->setup_world_label, steel, 0x314E2CFFu);
     label(c, lay->setup_world_label, text, 1);
     snprintf(text, sizeof text, "Difficulty: %s", diff_name);
-    panel(c, lay->setup_difficulty_label, steel, edge);
+    panel(c, lay->setup_difficulty_label, steel, 0x314E2CFFu);
     label(c, lay->setup_difficulty_label, text, 1);
     button(c, lay->setup_world_prev, "<", ui->setup_focus_zone == 1);
     button(c, lay->setup_world_next, ">", ui->setup_focus_zone == 1);
@@ -1771,7 +1941,7 @@ int smac_ui_render(smac_ui_state *ui, const smac_world *w, smac_iso_assets *asse
         char s[SMAC_RULES_MAX_NAME + 24];
         snprintf(s, sizeof s, "%s  Seat %u", f && f->formal_name[0] ? f->formal_name : "Player",
                  f ? (unsigned)f->hotseat_seat : 0u);
-        panel(c, p, 0x202836FFu, 0x586579FFu);
+        smac_ui_draw_popup_chrome(c.assets, c.fb, c.vw, c.vh, p);
         label(c, (smac_ui_rect){p.x, p.y + 12, p.w, 24},
               reconnect ? "DEVICE DISCONNECTED" : "HOTSEAT HANDOVER", 1);
         label(c, (smac_ui_rect){p.x, p.y + 46, p.w, 24}, s, 1);
@@ -1825,10 +1995,10 @@ int smac_ui_render(smac_ui_state *ui, const smac_world *w, smac_iso_assets *asse
         smac_ui_render_editor(ui, w, &lay, assets, fb, vw, vh);
     } else if (ui->screen == SMAC_UI_SCREEN_MENU) {
         smac_ui_rect p = lay.menu_panel;
-        panel(c, p, steel, edge);
+        smac_ui_draw_popup_chrome(c.assets, c.fb, c.vw, c.vh, p);
         draw_label_ex(c.assets, SMAC_ISO_FONT_TITLE, c.fb, c.vw, c.vh,
                       (smac_ui_rect){p.x, p.y + 1, p.w, lay.menu_items[0].y - p.y - 1},
-                      "GAME MENU", 1, ink);
+                      "GAME MENU", 1, 0x90B4E4FFu);
         for (unsigned i = 0; i < SMAC_UI_MENU_COUNT; ++i) {
             const char *menu_label = smac_ui_menu_label(i);
             char buf[48];

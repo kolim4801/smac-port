@@ -212,11 +212,11 @@ void smac_ui_render_council(const smac_ui_state *ui, const smac_world *w,
     char label[2 * SMAC_RULES_MAX_NAME + 64];
 
     if (panel.w <= 0 || panel.h <= 0) return;
-    smac_ui_draw_panel(fb, vw, vh, panel, 0x101822FFu, 0x3A5872FFu);
+    smac_ui_draw_tower_chrome(assets, fb, vw, vh, panel);
     int32_t emblem_w = 0;
     if (assets && assets->council_emblem.rgba) {
         emblem_w = panel.w / 5;
-        smac_ui_rect emblem = {panel.x + panel.w - 12 - emblem_w, panel.y + 4,
+        smac_ui_rect emblem = {panel.x + panel.w - 20 - emblem_w, panel.y + 4,
                                emblem_w, lay->council_rows[0].y - panel.y - 8};
         smac_ui_draw_sprite_fit(fb, vw, vh, &assets->council_emblem, emblem);
         emblem_w += 4;
@@ -224,9 +224,9 @@ void smac_ui_render_council(const smac_ui_state *ui, const smac_world *w,
     snprintf(label, sizeof label, "Votes %" PRId32 "  Governor: %s  Trade: %s  Charter: %s",
              smac_world_council_votes(w, fac), council_faction_name(w, s->governor_faction),
              s->global_trade_pact ? "On" : "Off", s->charter_repealed ? "Repealed" : "In force");
-    smac_ui_rect header = {panel.x + 12, panel.y + 2, panel.w - 24 - emblem_w,
+    smac_ui_rect header = {panel.x + 20, panel.y + 5, panel.w - 40 - emblem_w,
         smac_ui_text_height(assets, SMAC_ISO_FONT_UI, vw, vh, 16)};
-    smac_ui_draw_label(assets, fb, vw, vh, header, label, 0);
+    smac_ui_draw_label_color(assets, fb, vw, vh, header, label, 0, 0x8EAAD8FFu);
 
     if (!s->session_active) {
         snprintf(label, sizeof label, "Planetary Council: Select Proposal");
@@ -241,7 +241,7 @@ void smac_ui_render_council(const smac_ui_state *ui, const smac_world *w,
             snprintf(label, sizeof label, "%s", proposal);
     }
     header.y += header.h;
-    smac_ui_draw_label(assets, fb, vw, vh, header, label, 0);
+    smac_ui_draw_label_color(assets, fb, vw, vh, header, label, 0, 0x8EAAD8FFu);
 
     if (!s->session_active) {
         for (int row = 0; row < SMAC_UI_COUNCIL_VISIBLE_ROWS; ++row) {
@@ -251,9 +251,10 @@ void smac_ui_render_council(const smac_ui_state *ui, const smac_world *w,
             int selected = ui->council_cursor == proposal;
             snprintf(label, sizeof label, "[%s] %s", available ? "OK" : "--", proposals[proposal]);
             smac_ui_rect rect = lay->council_rows[row];
-            smac_ui_draw_panel(fb, vw, vh, rect, selected ? 0x263F56FFu : 0x182634FFu,
-                               selected && ui->council_focus_zone == 0 ? 0x80BDDFFFu : 0x3A5872FFu);
-            smac_ui_draw_label(assets, fb, vw, vh, rect, label, 0);
+            smac_ui_draw_panel(fb, vw, vh, rect, selected ? 0x7694CEFFu : 0x09131EFFu,
+                               selected && ui->council_focus_zone == 0 ? 0xC6DCFCFFu : selected ? 0x344272FFu : 0x314E2CFFu);
+            smac_ui_rect label_rect = {rect.x + 4, rect.y, rect.w - 8, rect.h};
+            smac_ui_draw_label_color(assets, fb, vw, vh, label_rect, label, 0, selected ? 0x050910FFu : 0xB6D8E8FFu);
         }
     } else {
         int row = 0;
@@ -261,7 +262,7 @@ void smac_ui_render_council(const smac_ui_state *ui, const smac_world *w,
             unsigned bit = 1u << f;
             if (!(s->eligible_mask & bit) || !council_faction_valid(w, f)) continue;
             smac_ui_rect rect = lay->council_rows[row++];
-            smac_ui_draw_panel(fb, vw, vh, rect, 0x182634FFu, 0x3A5872FFu);
+            smac_ui_draw_panel(fb, vw, vh, rect, 0x09131EFFu, 0x314E2CFFu);
             int32_t portrait_w = rect.h > 6 ? (rect.h - 6) * 96 / 115 : 0;
             smac_ui_rect portrait = {rect.x + 4, rect.y + 3, portrait_w, rect.h - 6};
             if (assets)

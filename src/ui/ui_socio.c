@@ -195,19 +195,19 @@ void smac_ui_render_socio(const smac_ui_state *ui, const smac_world *w,
     if (fac >= SMAC_SIM_MAX_FACTIONS || p.w <= 0 || p.h <= 0) return;
     const smac_sim_faction *f = &w->factions[fac];
     char s[192];
-    smac_ui_draw_panel(fb, vw, vh, p, 0x08171CFFu, 0x667270FFu);
+    smac_ui_draw_tower_chrome(assets, fb, vw, vh, p);
     int32_t cost = smac_world_socio_change_cost(w, fac, ui->socio_draft);
     char quote[16] = "--";
     if (cost >= 0) snprintf(quote, sizeof quote, "%" PRId32, cost);
     snprintf(s, sizeof s, "Upheaval %s  Credits %" PRId32 "  Efficiency cap %" PRId32 "%%",
              quote, f->energy_credits, preview_alloc_cap(w, fac, ui->socio_draft));
     smac_ui_draw_label_color(assets, fb, vw, vh,
-        (smac_ui_rect){p.x + 12, p.y + 2, p.w - 24,
-            smac_ui_text_height(assets, SMAC_ISO_FONT_UI, vw, vh, 28)}, s, 0, 0xEACB78FFu);
+        (smac_ui_rect){p.x + 20, p.y + 6, p.w - 40,
+            smac_ui_text_height(assets, SMAC_ISO_FONT_UI, vw, vh, 28)}, s, 0, 0x90C8E8FFu);
 
     for (uint8_t cat = 0; cat < SMAC_RULES_SOCIO_CATEGORIES; ++cat) {
         smac_ui_rect first = lay->socio_cells[cat][0];
-        smac_ui_rect heading = {p.x + 12, first.y, first.x - p.x - 16, first.h};
+        smac_ui_rect heading = {p.x + 20, first.y, first.x - (p.x + 20) - 4, first.h};
         /* socwin: 27-pixel rating cells; silver emblems on the black backing.
            Police, economy, morale and research represent the four categories. */
         static const int32_t emblem_rows[] = {4, 0, 3, 9};
@@ -219,7 +219,7 @@ void smac_ui_render_socio(const smac_ui_state *ui, const smac_world *w,
                 (smac_ui_rect){heading.x, heading.y + (heading.h - size) / 2, size, size});
             heading.x += size + 3; heading.w -= size + 3;
         }
-        smac_ui_draw_label_color(assets, fb, vw, vh, heading, categories[cat], 0, 0xA9BFDAFFu);
+        smac_ui_draw_label_color(assets, fb, vw, vh, heading, categories[cat], 0, 0x8EAAD8FFu);
         for (uint8_t slot = 0; slot < 4; ++slot) {
             size_t idx = (size_t)cat * 4 + slot;
             const char *name = w->rules && w->rules->socio_models && idx < w->rules->socio_model_count
@@ -229,8 +229,8 @@ void smac_ui_render_socio(const smac_ui_state *ui, const smac_world *w,
             int focused = ui->socio_focus_zone == 0 && ui->socio_cat == cat && ui->socio_slot == slot;
             int legal = smac_world_socio_model_legal(w, fac, cat, slot);
             smac_ui_rect cell = lay->socio_cells[cat][slot];
-            smac_ui_draw_panel(fb, vw, vh, cell, active ? 0x353021FFu : 0x0A2027FFu,
-                               draft ? 0x48D0F0FFu : active ? 0xEACB78FFu : 0x354D50FFu);
+            smac_ui_draw_panel(fb, vw, vh, cell, active ? 0x7694CEFFu : 0x09131EFFu,
+                               draft ? 0x48D0F0FFu : active ? 0xC6DCFCFFu : 0x314E2CFFu);
             if (active)
                 smac_iso_draw_rect(fb, vw, vh, cell.x + 4, cell.y + cell.h - 5,
                                    cell.w - 8, 1, 0xEACB78FFu);
@@ -238,18 +238,18 @@ void smac_ui_render_socio(const smac_ui_state *ui, const smac_world *w,
                 smac_iso_draw_rect(fb, vw, vh, cell.x + 4, cell.y + 4, 2, cell.h - 8, 0xC3F5FFFFu);
             cell.x += 7; cell.w -= 14;
             smac_ui_draw_label_color(assets, fb, vw, vh, cell, name, 1,
-                                     active ? 0xEACB78FFu : legal ? 0xA6D6D5FFu : 0x697A85FFu);
+                                     active ? 0x050910FFu : legal ? 0xA6D6D5FFu : 0x697A85FFu);
         }
     }
     for (unsigned row = 0; row < 3; ++row) {
         smac_ui_rect dec = lay->socio_alloc_dec[row], inc = lay->socio_alloc_inc[row];
         int focused = ui->socio_focus_zone == 1 && ui->socio_alloc_row == row;
-        smac_ui_rect heading = {p.x + 12, dec.y, dec.x - p.x - 16, dec.h};
+        smac_ui_rect heading = {p.x + 20, dec.y, dec.x - (p.x + 20) - 4, dec.h};
         smac_ui_rect value = {dec.x + dec.w, dec.y, inc.x - dec.x - dec.w, dec.h};
-        smac_ui_draw_label_color(assets, fb, vw, vh, heading, allocations[row], 0, 0xA9BFDAFFu);
+        smac_ui_draw_label_color(assets, fb, vw, vh, heading, allocations[row], 0, 0x8EAAD8FFu);
         smac_ui_draw_button(assets, fb, vw, vh, dec, "-", focused);
         smac_ui_draw_button(assets, fb, vw, vh, inc, "+", focused);
-        smac_ui_draw_panel(fb, vw, vh, value, 0x08171CFFu, focused ? 0x48D0F0FFu : 0x354D50FFu);
+        smac_ui_draw_panel(fb, vw, vh, value, 0x09131EFFu, focused ? 0x48D0F0FFu : 0x314E2CFFu);
         smac_ui_rect meter = {value.x + 5, value.y + 5, value.w - 10, value.h - 10};
         unsigned percent = ui->socio_alloc[row] > 100 ? 100 : ui->socio_alloc[row];
         int32_t fill = meter.w * (int32_t)percent / 100;
@@ -265,14 +265,14 @@ void smac_ui_render_socio(const smac_ui_state *ui, const smac_world *w,
     int32_t preview_h = lay->socio_apply_btn.y - preview_y - 2;
     int32_t rating_rows = preview_h >= 2 * smac_ui_text_height(assets, SMAC_ISO_FONT_UI, vw, vh, 14) ? 2 : 1;
     int32_t rating_cols = 10 / rating_rows;
-    int32_t rating_w = (p.w - 24) / rating_cols;
+    int32_t rating_w = (p.w - 40) / rating_cols;
     for (size_t i = 0; i < sizeof ratings / sizeof ratings[0]; ++i) {
         int32_t rating = smac_world_preview_social(w, fac, ui->socio_draft, ratings[i].stat);
         snprintf(s, sizeof s, "%s %+" PRId32, ratings[i].name, rating);
-        smac_ui_rect badge = {p.x + 12 + (int32_t)(i % (size_t)rating_cols) * rating_w,
+        smac_ui_rect badge = {p.x + 20 + (int32_t)(i % (size_t)rating_cols) * rating_w,
             preview_y + (int32_t)(i / (size_t)rating_cols) * (preview_h / rating_rows),
             rating_w - 2, preview_h / rating_rows};
-        smac_ui_draw_panel(fb, vw, vh, badge, 0x0A1A20FFu, 0x354D50FFu);
+        smac_ui_draw_panel(fb, vw, vh, badge, 0x09131EFFu, 0x314E2CFFu);
         badge.x += 3; badge.w -= 6;
         smac_ui_draw_label_color(assets, fb, vw, vh, badge, s, 1,
             rating > 0 ? 0x94DCC2FFu : rating < 0 ? 0xED8D80FFu : 0xBAC5D0FFu);

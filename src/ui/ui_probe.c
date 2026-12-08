@@ -332,10 +332,10 @@ void smac_ui_render_probe(const smac_ui_state *ui, const smac_world *w,
     snprintf(label, sizeof label, "Credits %" PRId32 "  Target (%" PRId32 ",%" PRId32
              ")  Cost %s  Sec:%s", credits, ui->probe_target_x, ui->probe_target_y,
              cost_label, security);
-    smac_ui_draw_panel(fb, vw, vh, panel, 0x101822FFu, 0x3A5872FFu);
-    smac_ui_rect header = {panel.x + 12, panel.y + 2, panel.w - 24,
+    smac_ui_draw_popup_chrome(assets, fb, vw, vh, panel);
+    smac_ui_rect header = {panel.x + 20, panel.y + 6, panel.w - 40,
         smac_ui_text_height(assets, SMAC_ISO_FONT_UI, vw, vh, 32)};
-    smac_ui_draw_label(assets, fb, vw, vh, header, label, 0);
+    smac_ui_draw_label_color(assets, fb, vw, vh, header, label, 0, 0x8EAAD8FFu);
 
     for (uint8_t i = 0; i < count; ++i) {
         int chosen = i == ui->probe_mission_cursor;
@@ -349,9 +349,11 @@ void smac_ui_render_probe(const smac_ui_state *ui, const smac_world *w,
         else
             snprintf(label, sizeof label, "%s", mission_labels[ord.mission]);
         smac_ui_rect rect = lay->probe_mission_rows[i];
-        smac_ui_draw_panel(fb, vw, vh, rect, chosen ? 0x263F56FFu : 0x182634FFu,
-                           chosen && ui->probe_focus_zone == 0 ? 0x80BDDFFFu : 0x3A5872FFu);
-        smac_ui_draw_label(assets, fb, vw, vh, rect, label, 0);
+        smac_ui_draw_panel(fb, vw, vh, rect, chosen ? 0x7694CEFFu : 0x09131EFFu,
+                           chosen && ui->probe_focus_zone == 0 ? 0xC6DCFCFFu : chosen ? 0x344272FFu : 0x314E2CFFu);
+        rect.x += 4;
+        rect.w -= 8;
+        smac_ui_draw_label_color(assets, fb, vw, vh, rect, label, 0, chosen ? 0x050910FFu : 0xB6D8E8FFu);
     }
 
     char frame_label[24] = "None";

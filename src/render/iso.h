@@ -160,6 +160,8 @@ typedef struct smac_iso_assets {
     smac_iso_sprite console_bezel;
     smac_iso_sprite btn_turn_dim;
     smac_iso_sprite btn_turn_lit;
+    smac_iso_sprite pillar_left;
+    smac_iso_sprite pillar_right;
     smac_iso_sprite btn_globe[3];
     smac_iso_sprite btn_grid[3];
     smac_iso_sprite popup_chrome;

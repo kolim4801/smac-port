@@ -347,7 +347,7 @@ static void draw_workshop_radar(const smac_ui_state *ui, const smac_world *w,
                          right.x - left.x - left.w - 2 * pad,
                          lay->ws_proto_rows[0].y - lay->ws_panel.y - smac_ui_scale_px(42, vw, vh)};
     if (radar.w <= 0 || radar.h <= 0) return;
-    smac_ui_draw_panel(fb, vw, vh, radar, 0x050E12FFu, 0x354D3AFFu);
+    smac_ui_draw_panel(fb, vw, vh, radar, 0x061014FFu, 0x314E2CFFu);
     if (assets && assets->workshop_bg.rgba)
         smac_iso_blit_sprite(fb, vw, vh, &assets->workshop_bg,
                              radar.x + 3, radar.y + 3,
@@ -446,7 +446,7 @@ void smac_ui_render_workshop(const smac_ui_state *ui, const smac_world *w,
     if (!workshop_faction_valid(fac) || panel.w <= 0 || panel.h <= 0) return;
 
     int wide = vw >= 760 && vh >= 520;
-    smac_ui_draw_panel(fb, vw, vh, panel, 0x091318FFu, 0x607466FFu);
+    smac_ui_draw_tower_chrome(assets, fb, vw, vh, panel);
     char label[128];
     smac_proto_spec spec;
     build_spec(ui, &spec);
@@ -455,8 +455,8 @@ void smac_ui_render_workshop(const smac_ui_state *ui, const smac_world *w,
              smac_world_proto_legal(w, fac, &spec) ? "Legal" : "Illegal",
              smac_world_proto_cost(w, &spec));
     smac_ui_draw_label_color(assets, fb, vw, vh,
-        (smac_ui_rect){panel.x + 12, panel.y + 2, panel.w - 24,
-            smac_ui_text_height(assets, SMAC_ISO_FONT_UI, vw, vh, 28)}, label, 1, 0xEACB78FFu);
+        (smac_ui_rect){panel.x + 20, panel.y + 5, panel.w - 40,
+            smac_ui_text_height(assets, SMAC_ISO_FONT_UI, vw, vh, 28)}, label, 1, 0x8EAAD8FFu);
 
     uint16_t ids[128];
     uint16_t count = collect_protos(w, fac, ids);
@@ -485,11 +485,11 @@ void smac_ui_render_workshop(const smac_ui_state *ui, const smac_world *w,
                  p->obsolete_mask & (1u << fac) ? " [OBS]" : "");
         smac_ui_rect rect = lay->ws_proto_rows[row];
         int selected = index == ui->ws_proto_cursor;
-        smac_ui_draw_panel(fb, vw, vh, rect, selected ? 0x1D3939FFu : 0x0C1C22FFu,
-                           selected && ui->ws_focus_zone == 0 ? 0x80BDDFFFu : 0x354D48FFu);
+        smac_ui_draw_panel(fb, vw, vh, rect, selected ? 0x7694CEFFu : 0x09131EFFu,
+                           selected ? (ui->ws_focus_zone == 0 ? 0xC6DCFCFFu : 0x344272FFu) : 0x314E2CFFu);
         rect.x += 5; rect.w -= 10;
         smac_ui_draw_label_color(assets, fb, vw, vh, rect, label, 0,
-                                 selected ? 0xEACB78FFu : 0x9EC7D4FFu);
+                                 selected ? 0x050910FFu : 0xA4CEECFFu);
     }
 
     for (unsigned row = 0; row < SMAC_UI_WS_COMP_COUNT; ++row) {
@@ -500,11 +500,11 @@ void smac_ui_render_workshop(const smac_ui_state *ui, const smac_world *w,
         int32_t title_h = smac_ui_scale_px(18, vw, vh);
         smac_ui_rect card = {prev.x - 4, prev.y - (wide ? title_h : 0),
                             next.x + next.w - prev.x + 8, prev.h + (wide ? title_h + 4 : 0)};
-        smac_ui_draw_panel(fb, vw, vh, card, 0x08161CFFu, focused ? 0x48D0F0FFu : 0x486456FFu);
+        smac_ui_draw_panel(fb, vw, vh, card, 0x09131EFFu, focused ? 0x48D0F0FFu : 0x314E2CFFu);
         if (wide) {
             smac_ui_draw_label_color(assets, fb, vw, vh,
                 (smac_ui_rect){card.x + 4, card.y + 2, card.w - 8,
-                    smac_ui_text_height(assets, SMAC_ISO_FONT_UI, vw, vh, 16)}, components[row], 1, 0xA9BFDAFFu);
+                    smac_ui_text_height(assets, SMAC_ISO_FONT_UI, vw, vh, 16)}, components[row], 1, 0x8EAAD8FFu);
             snprintf(label, sizeof label, "%s", component.name ? component.name : "--");
         } else snprintf(label, sizeof label, "%s: %s", components[row], component.name ? component.name : "--");
         smac_ui_draw_button(assets, fb, vw, vh, prev, "<", focused);
