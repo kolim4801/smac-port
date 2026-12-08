@@ -2,14 +2,22 @@
 # smacport build: C11, CMake + Ninja, family warn level (swat3-port L0-1 style).
 # The src/ tree mirrors MASTER-PLAN.md §3 1:1 — one static lib per module.
 cmake_minimum_required(VERSION 3.20)
-project(smacport VERSION 0.1.0 LANGUAGES C)
-if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
-  message(FATAL_ERROR "smacport targets Linux (x86_64/ARM64) per MASTER-PLAN.md")
-endif()
+project(smacport VERSION 0.2.0 LANGUAGES C)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
+
+if(APPLE)
+  add_compile_definitions(_DARWIN_C_SOURCE)
+endif()
+
+if(WIN32)
+  set(SMAC_MATH_LIB "")
+else()
+  set(SMAC_MATH_LIB m)
+endif()
+option(SMAC_BUILD_TESTS "Build smacport CTest suite" ON)
 
 option(SMAC_SANITIZE "ASan+UBSan" OFF)
 
@@ -21,8 +29,20 @@ if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
   endif()
 endif()
 
-find_package(PkgConfig REQUIRED)
-pkg_check_modules(SDL2 REQUIRED IMPORTED_TARGET sdl2)
+set(SMAC_SDL2_INCLUDE_DIR "" CACHE PATH "Optional explicit SDL2 include dir (parent of SDL2/SDL.h)")
+set(SMAC_SDL2_LIBRARY "" CACHE FILEPATH "Optional explicit SDL2 import/shared library")
+if(SMAC_SDL2_INCLUDE_DIR AND SMAC_SDL2_LIBRARY)
+  add_library(PkgConfig::SDL2 INTERFACE IMPORTED)
+  set_target_properties(PkgConfig::SDL2 PROPERTIES
+    INTERFACE_INCLUDE_DIRECTORIES "${SMAC_SDL2_INCLUDE_DIR};${SMAC_SDL2_INCLUDE_DIR}/SDL2"
+    INTERFACE_LINK_LIBRARIES "${SMAC_SDL2_LIBRARY}")
+  if(WIN32)
+    set_property(TARGET PkgConfig::SDL2 APPEND PROPERTY INTERFACE_COMPILE_DEFINITIONS SDL_MAIN_HANDLED)
+  endif()
+else()
+  find_package(PkgConfig REQUIRED)
+  pkg_check_modules(SDL2 REQUIRED IMPORTED_TARGET sdl2)
+endif()
 
 # Optional runtime dlopen() libav decoders (D-015): headers only, zero DT_NEEDED
 # linkage. Cross builds only use explicitly supplied target headers.
@@ -43,6 +63,8 @@ set(_smac_libav_codec_inc "")
 set(_smac_libav_codec_extra_inc "")
 set(_smac_libav_format_inc "")
 set(_smac_libav_format_extra_inc "")
+
+if(NOT WIN32)
 if(SMAC_WITH_LIBAV)
   if(SMAC_LIBAV_INCLUDE_DIR)
     if(EXISTS "${SMAC_LIBAV_INCLUDE_DIR}/libavcodec/avcodec.h" AND
@@ -70,8 +92,8 @@ if(_smac_libav_codec_inc)
     #include <libavutil/version.h>
     int main(void) {
       AVChannelLayout l = {0};
-      int f = RTLD_NOW | RTLD_LOCAL | RTLD_NODELETE;
-      return l.nb_channels + (f == 0);
+      int flags = RTLD_NOW | RTLD_LOCAL;
+      return l.nb_channels + (flags == 0);
     }"
     SMAC_LIBAV_CODEC_HEADERS_WORK)
   unset(CMAKE_REQUIRED_INCLUDES)
@@ -130,7 +152,7 @@ if(SMAC_WITH_LIBAV AND SMAC_USE_LIBAV_CODEC)
     endif()
   endif()
 endif()
-if(SMAC_USE_LIBAV_CODEC AND SMAC_TEST_REQUIRE_LIBAV AND NOT CMAKE_CROSSCOMPILING)
+if(SMAC_USE_LIBAV_CODEC AND SMAC_TEST_REQUIRE_LIBAV AND NOT CMAKE_CROSSCOMPILING AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
   include(CheckCSourceRuns)
   set(CMAKE_REQUIRED_INCLUDES ${_smac_libav_codec_inc} ${_smac_libav_codec_extra_inc})
   set(CMAKE_REQUIRED_LIBRARIES ${CMAKE_DL_LIBS})
@@ -181,7 +203,7 @@ if(SMAC_USE_LIBAV_CODEC AND SMAC_TEST_REQUIRE_LIBAV AND NOT CMAKE_CROSSCOMPILING
     set(SMAC_CTEST_REQUIRE_LIBAV_CODEC TRUE)
   endif()
 endif()
-if(SMAC_USE_LIBAV_FORMAT AND SMAC_TEST_REQUIRE_LIBAV AND NOT CMAKE_CROSSCOMPILING)
+if(SMAC_USE_LIBAV_FORMAT AND SMAC_TEST_REQUIRE_LIBAV AND NOT CMAKE_CROSSCOMPILING AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
   set(CMAKE_REQUIRED_INCLUDES
     ${_smac_libav_codec_inc} ${_smac_libav_codec_extra_inc}
     ${_smac_libav_format_inc} ${_smac_libav_format_extra_inc})
@@ -251,6 +273,8 @@ if(SMAC_USE_LIBAV_FORMAT AND SMAC_TEST_REQUIRE_LIBAV AND NOT CMAKE_CROSSCOMPILIN
     set(SMAC_CTEST_REQUIRE_LIBAV_FORMAT TRUE)
   endif()
 endif()
+endif() # NOT WIN32
+
 message(STATUS "Runtime dlopen libav codec: ${SMAC_USE_LIBAV_CODEC} (ctest require: ${SMAC_CTEST_REQUIRE_LIBAV_CODEC}); format: ${SMAC_USE_LIBAV_FORMAT} (ctest require: ${SMAC_CTEST_REQUIRE_LIBAV_FORMAT}), no libav link dependency")
 
 option(SMAC_WITH_FREETYPE "Enable optional runtime dlopen FreeType loader when headers exist" ON)
@@ -264,6 +288,7 @@ set(SMAC_CTEST_REQUIRE_FREETYPE FALSE)
 set(_smac_ft_inc "")
 set(_smac_ft_extra_inc "")
 
+if(NOT WIN32)
 if(SMAC_WITH_FREETYPE)
   if(SMAC_FREETYPE_INCLUDE_DIR)
     if(EXISTS "${SMAC_FREETYPE_INCLUDE_DIR}/ft2build.h"
@@ -301,14 +326,14 @@ if(SMAC_WITH_FREETYPE)
       int main(void)
       {
         FT_Library lib = 0;
-        int flags = RTLD_NOW | RTLD_LOCAL | RTLD_NODELETE;
+        int flags = RTLD_NOW | RTLD_LOCAL;
         return lib != 0 || flags == 0;
       }
     ]=] SMAC_FREETYPE_HEADERS_WORK)
     cmake_pop_check_state()
     if(SMAC_FREETYPE_HEADERS_WORK)
       set(SMAC_USE_FREETYPE TRUE)
-      if(SMAC_TEST_REQUIRE_FREETYPE AND NOT CMAKE_CROSSCOMPILING)
+      if(SMAC_TEST_REQUIRE_FREETYPE AND NOT CMAKE_CROSSCOMPILING AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
         include(CheckCSourceRuns)
         cmake_push_check_state(RESET)
         set(CMAKE_REQUIRED_LIBRARIES ${CMAKE_DL_LIBS})
@@ -332,13 +357,19 @@ if(SMAC_WITH_FREETYPE)
     endif()
   endif()
 endif()
+endif() # NOT WIN32
+
 message(STATUS "Runtime dlopen libfreetype: ${SMAC_USE_FREETYPE} (ctest require: ${SMAC_CTEST_REQUIRE_FREETYPE}), no libfreetype link dependency")
 
 # MASTER-PLAN.md §3 module table, in order (incl. sim). No network module by design.
 set(SMAC_COMPONENTS core platform render fmt sim rules ui input vfs audio)
 
 foreach(comp IN LISTS SMAC_COMPONENTS)
-  add_library(smac_${comp} STATIC src/${comp}/${comp}.c)
+  if(comp STREQUAL "vfs" AND NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_library(smac_${comp} STATIC src/vfs/vfs_portable.c)
+  else()
+    add_library(smac_${comp} STATIC src/${comp}/${comp}.c)
+  endif()
   target_include_directories(smac_${comp} PUBLIC src)
 endforeach()
 
@@ -369,9 +400,9 @@ target_sources(smac_ui PRIVATE src/ui/layout.c src/ui/ui_screens.c
   src/ui/ui_datalinks.c src/ui/ui_reports.c src/ui/ui_dialogs.c src/ui/ui_hotseat.c
   src/ui/ui_editor.c src/ui/session.c src/ui/movie.c src/ui/ui_mods.c src/ui/ui_multiplayer.c)
 target_link_libraries(smac_platform PUBLIC PkgConfig::SDL2 smac_core)
-target_link_libraries(smac_render PUBLIC smac_sim smac_fmt smac_vfs m
+target_link_libraries(smac_render PUBLIC smac_sim smac_fmt smac_vfs ${SMAC_MATH_LIB}
   PRIVATE PkgConfig::SDL2 smac_core)
-target_link_libraries(smac_fmt PUBLIC m)
+target_link_libraries(smac_fmt PUBLIC ${SMAC_MATH_LIB})
 if(SMAC_USE_FREETYPE)
   target_compile_definitions(smac_fmt PRIVATE SMAC_HAVE_FREETYPE_HEADERS=1)
   target_include_directories(smac_fmt SYSTEM PRIVATE ${_smac_ft_inc} ${_smac_ft_extra_inc})
@@ -386,13 +417,13 @@ if(SMAC_USE_LIBAV_FORMAT)
   target_compile_definitions(smac_fmt PRIVATE SMAC_HAVE_LIBAV_FORMAT_HEADERS=1)
   target_include_directories(smac_fmt SYSTEM PRIVATE ${_smac_libav_format_inc} ${_smac_libav_format_extra_inc})
 endif()
-target_link_libraries(smac_rules PUBLIC smac_fmt smac_vfs m)
-target_link_libraries(smac_sim PUBLIC smac_rules smac_fmt smac_vfs smac_input smac_core m)
-target_link_libraries(smac_ui PUBLIC smac_sim smac_render smac_audio smac_net m)
-target_link_libraries(smac_input PRIVATE PkgConfig::SDL2 smac_core m)
+target_link_libraries(smac_rules PUBLIC smac_fmt smac_vfs ${SMAC_MATH_LIB})
+target_link_libraries(smac_sim PUBLIC smac_rules smac_fmt smac_vfs smac_input smac_core ${SMAC_MATH_LIB})
+target_link_libraries(smac_ui PUBLIC smac_sim smac_render smac_audio smac_net ${SMAC_MATH_LIB})
+target_link_libraries(smac_input PRIVATE PkgConfig::SDL2 smac_core ${SMAC_MATH_LIB})
 target_link_libraries(smac_vfs PUBLIC smac_core)
 target_sources(smac_audio PRIVATE src/audio/amb_sched.c)
-target_link_libraries(smac_audio PUBLIC smac_fmt smac_vfs smac_core m)
+target_link_libraries(smac_audio PUBLIC smac_fmt smac_vfs smac_core ${SMAC_MATH_LIB})
 
 add_library(smac_net STATIC src/net/pbem.c src/net/net_mp.c src/net/net_client.c src/net/net_host.c)
 target_include_directories(smac_net PUBLIC src)
@@ -404,14 +435,19 @@ endif()
 add_executable(smacport src/main.c)
 target_link_libraries(smacport PRIVATE
   smac_ui smac_net smac_sim smac_rules smac_audio smac_platform smac_core
-  smac_render smac_fmt smac_vfs smac_input m)
+  smac_render smac_fmt smac_vfs smac_input ${SMAC_MATH_LIB})
+if(MINGW)
+  target_link_options(smacport PRIVATE -static-libgcc)
+endif()
 
 add_executable(smac_inspect tools/smac_inspect.c)
 target_include_directories(smac_inspect PRIVATE src)
-target_link_libraries(smac_inspect PRIVATE smac_rules smac_fmt smac_vfs smac_core m)
+target_link_libraries(smac_inspect PRIVATE smac_rules smac_fmt smac_vfs smac_core ${SMAC_MATH_LIB})
 
-enable_testing()
-add_subdirectory(tests)
+if(SMAC_BUILD_TESTS)
+  enable_testing()
+  add_subdirectory(tests)
+endif()
 
 add_custom_target(check-clean
   COMMAND /bin/sh ${CMAKE_SOURCE_DIR}/tools/check-clean.sh ${CMAKE_SOURCE_DIR}

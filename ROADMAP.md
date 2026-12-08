@@ -191,3 +191,13 @@ through all endings, all original authoring/data workflows supported, every scre
 usable with each input method, device authority proven, budgets passed on VIM1S,
 and no proprietary material distributed. A release is never called “full parity”
 without the explicitly stated multiplayer scope qualification.
+
+## v0.2.0 — QoL, Mods, PlusAI/Scient, PBEM/LAN & Portability (2026-12-08)
+
+| Slice | Scope | Status & Verification |
+|---|---|---|
+| QoL & Shaders | PRACX map QoL (`Y` yields, `Alt+B` colony border preview, zoom `0.5x..4x`, smooth camera), CRT/LCD shaders (`Shift+F11`), UI scale `100-150%`, 5-slot rolling AutoSave, `F12` PPM screenshots, quick-orders radial (`Q`), controller cheat-sheet | **Done.** Classic 1999 defaults remain `0`; host Release & ASan verified (`test_qol_mods`). |
+| Mods & 48 Factions | 16-layer read-only `Mods/` VFS overlays (`--overlay`, Mod Manager UI) and 48-faction mix-and-match setup roster | **Done.** Zero proprietary or mod assets shipped in repository; `check-clean` clean. |
+| Opt-in PlusAI & Scient | `--smart-ai` (`PlusAI`) and `--bugfix-rules` (Scient-style rule fixes), persisted in `SMACSIM` v11 (`v4..v10` backward-compatible) | **Done.** Verified in `test_smart_ai`; default `0` preserves `--replay 60` (`bd2acc471cbbc983`). |
+| PBEM & LAN Multiplayer | Companion `smac_net` static library: passworded `.smacpbem` (`--pbem-export`/`--pbem-import`/`--pbem-pass`), LAN TCP `7744` / UDP `7745` (`--host`/`--join`), turn-sync verification & UI screen | **Done.** Verified in `test_pbem` & `test_net_mp`; bound by 6-human cap, no central server. |
+| Windows x64 & macOS arm64 | `src/vfs/vfs_portable.c` (POSIX/Win32), Darwin `_DARWIN_C_SOURCE`/`.dylib` runtime loading, Windows `mingw-w64` cross-build (`SDL2.dll` + system DLLs), macOS `AppleClang` + `sdl2-compat` build | **Done.** Linux x86_64 `56/56` Release & ASan PASS; ARM64 `aarch64` `qemu-aarch64` PASS; macOS `arm64` `49/49` portable CTest PASS; Windows `x64` 0-warning build verified via `objdump`. Physical Khadas VIM1S board gates (`L4-14`/`L5-07`) remain **Pending physical VIM1S power-on**. |

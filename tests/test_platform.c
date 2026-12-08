@@ -232,7 +232,11 @@ static void test_platform_run_headless(void)
   smac_platform_cfg cfg;
   uint32_t ran = 0;
 
+#ifdef _WIN32
+  (void)_putenv("SDL_VIDEODRIVER=dummy");
+#else
   setenv("SDL_VIDEODRIVER", "dummy", 1);
+#endif
 
   smac_settings_defaults(&s);
   s.window_w = 640;

@@ -30,26 +30,28 @@ set_tests_properties(platform_ticks PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dumm
 add_executable(test_render test_render.c)
 target_include_directories(test_render PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(test_render PRIVATE smac_render smac_core PkgConfig::SDL2)
-add_test(NAME render COMMAND test_render)
-# ASAN_OPTIONS=detect_leaks=0: bringing up EGL/llvmpipe (offscreen GLES2)
-# leaves one-time Mesa driver allocations past SDL_Quit — LSan sees only
-# those (<unknown module>, no engine frames). ASan memory-bug checks stay on.
-set_tests_properties(render PROPERTIES
-  ENVIRONMENT "SDL_VIDEODRIVER=offscreen;SDL_AUDIODRIVER=dummy;ASAN_OPTIONS=detect_leaks=0")
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  add_test(NAME render COMMAND test_render)
+  # ASAN_OPTIONS=detect_leaks=0: bringing up EGL/llvmpipe (offscreen GLES2)
+  # leaves one-time Mesa driver allocations past SDL_Quit — LSan sees only
+  # those (<unknown module>, no engine frames). ASan memory-bug checks stay on.
+  set_tests_properties(render PROPERTIES
+    ENVIRONMENT "SDL_VIDEODRIVER=offscreen;SDL_AUDIODRIVER=dummy;ASAN_OPTIONS=detect_leaks=0")
 
-# End-to-end: the real binary creates the GLES2 backend on an offscreen EGL
-# window (--render parsing, platform window handoff, clean teardown).
-add_test(NAME render_e2e_gles2
-  COMMAND $<TARGET_FILE:smacport> --ticks 2 --render gles2)
-set_tests_properties(render_e2e_gles2 PROPERTIES
-  ENVIRONMENT "SDL_VIDEODRIVER=offscreen;SDL_AUDIODRIVER=dummy;ASAN_OPTIONS=detect_leaks=0")
+  # End-to-end: the real binary creates the GLES2 backend on an offscreen EGL
+  # window (--render parsing, platform window handoff, clean teardown).
+  add_test(NAME render_e2e_gles2
+    COMMAND $<TARGET_FILE:smacport> --ticks 2 --render gles2)
+  set_tests_properties(render_e2e_gles2 PROPERTIES
+    ENVIRONMENT "SDL_VIDEODRIVER=offscreen;SDL_AUDIODRIVER=dummy;ASAN_OPTIONS=detect_leaks=0")
+endif()
 
 # L0-4: seat registry (active-player authority, handover epoch, hotplug slot
 # recycling), data-driven bindings, pure touch recognizer and the SDL adapter.
 # Events are synthesized in-process on the dummy driver — no hardware needed.
 add_executable(test_input test_input.c)
 target_include_directories(test_input PRIVATE ${CMAKE_SOURCE_DIR}/src)
-target_link_libraries(test_input PRIVATE smac_input smac_core PkgConfig::SDL2 m)
+target_link_libraries(test_input PRIVATE smac_input smac_core PkgConfig::SDL2 ${SMAC_MATH_LIB})
 add_test(NAME input COMMAND test_input)
 set_tests_properties(input PROPERTIES
   ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy")
@@ -78,9 +80,11 @@ add_test(NAME no_cxx
           -P ${CMAKE_SOURCE_DIR}/cmake/no_cxx.cmake)
 
 # Clean-room scan (AGENTS.md rule 1) as part of every ctest run, label "clean".
-add_test(NAME check_clean
-  COMMAND /bin/sh ${CMAKE_SOURCE_DIR}/tools/check-clean.sh ${CMAKE_SOURCE_DIR})
-set_tests_properties(check_clean PROPERTIES LABELS "clean")
+if(EXISTS "${CMAKE_SOURCE_DIR}/.git")
+  add_test(NAME check_clean
+    COMMAND /bin/sh ${CMAKE_SOURCE_DIR}/tools/check-clean.sh ${CMAKE_SOURCE_DIR})
+  set_tests_properties(check_clean PROPERTIES LABELS "clean")
+endif()
 
 # perf-check anchor (label "perf", MASTER-PLAN §7): the VIM1S budget table must
 # stay documented; real budget measurements attach to this label from L2 on.
@@ -105,7 +109,7 @@ add_executable(test_malformed test_malformed.c)
 target_include_directories(test_malformed PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_compile_options(test_malformed PRIVATE -std=c11 -Wall -Wextra -Wpedantic -Werror)
 target_link_libraries(test_malformed PRIVATE
-  smac_sim smac_render smac_audio smac_rules smac_fmt smac_vfs smac_core m)
+  smac_sim smac_render smac_audio smac_rules smac_fmt smac_vfs smac_core ${SMAC_MATH_LIB})
 add_test(NAME malformed COMMAND test_malformed)
 set_tests_properties(malformed PROPERTIES TIMEOUT 180)
 
@@ -166,7 +170,7 @@ if(SMAC_USE_LIBAV_FORMAT)
   target_compile_definitions(test_wve PRIVATE SMAC_BUILD_LIBAV_FORMAT=1)
 endif()
 target_include_directories(test_wve PRIVATE ${CMAKE_SOURCE_DIR}/src)
-target_link_libraries(test_wve PRIVATE smac_fmt smac_vfs smac_core m)
+target_link_libraries(test_wve PRIVATE smac_fmt smac_vfs smac_core ${SMAC_MATH_LIB})
 add_test(NAME wve COMMAND test_wve)
 if(SMAC_CTEST_REQUIRE_LIBAV_FORMAT)
   set_tests_properties(wve PROPERTIES TIMEOUT 180 ENVIRONMENT "SMAC_REQUIRE_LIBAV=1")
@@ -198,7 +202,7 @@ set_tests_properties(amb PROPERTIES TIMEOUT 180)
 # L1-CVR: bounded Caviar CVR 3D voxel unit reader and opt-in 140-file corpus test.
 add_executable(test_cvr test_cvr.c)
 target_include_directories(test_cvr PRIVATE ${CMAKE_SOURCE_DIR}/src)
-target_link_libraries(test_cvr PRIVATE smac_fmt smac_vfs smac_core m)
+target_link_libraries(test_cvr PRIVATE smac_fmt smac_vfs smac_core ${SMAC_MATH_LIB})
 add_test(NAME cvr COMMAND test_cvr)
 set_tests_properties(cvr PROPERTIES TIMEOUT 180)
 
@@ -246,22 +250,24 @@ set_tests_properties(factions PROPERTIES TIMEOUT 180)
 # L2-ISO: isometric map + CVR voxel renderer bit-exact across soft and gles2, fog-of-war, and picking.
 add_executable(test_iso_render test_iso_render.c)
 target_include_directories(test_iso_render PRIVATE ${CMAKE_SOURCE_DIR}/src)
-target_link_libraries(test_iso_render PRIVATE smac_render smac_sim smac_rules smac_fmt smac_vfs smac_core PkgConfig::SDL2 m)
-add_test(NAME iso_render COMMAND test_iso_render)
-set_tests_properties(iso_render PROPERTIES
-  TIMEOUT 180
-  ENVIRONMENT "SDL_VIDEODRIVER=offscreen;SDL_AUDIODRIVER=dummy;ASAN_OPTIONS=detect_leaks=0")
+target_link_libraries(test_iso_render PRIVATE smac_render smac_sim smac_rules smac_fmt smac_vfs smac_core PkgConfig::SDL2 ${SMAC_MATH_LIB})
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  add_test(NAME iso_render COMMAND test_iso_render)
+  set_tests_properties(iso_render PROPERTIES
+    TIMEOUT 180
+    ENVIRONMENT "SDL_VIDEODRIVER=offscreen;SDL_AUDIODRIVER=dummy;ASAN_OPTIONS=detect_leaks=0")
+endif()
 
 # L2-UI: interactive playable map/base/menu UI across mouse+kb, controller, and touch plus 6-human hotseat handover curtain.
 add_executable(test_game_ui test_game_ui.c)
 target_include_directories(test_game_ui PRIVATE ${CMAKE_SOURCE_DIR}/src)
-target_link_libraries(test_game_ui PRIVATE smac_ui smac_sim smac_render smac_rules smac_fmt smac_vfs smac_input smac_core m)
+target_link_libraries(test_game_ui PRIVATE smac_ui smac_sim smac_render smac_rules smac_fmt smac_vfs smac_input smac_core ${SMAC_MATH_LIB})
 add_test(NAME game_ui COMMAND test_game_ui)
 set_tests_properties(game_ui PROPERTIES TIMEOUT 180)
 
 add_executable(test_hotseat test_hotseat.c)
 target_include_directories(test_hotseat PRIVATE ${CMAKE_SOURCE_DIR}/src)
-target_link_libraries(test_hotseat PRIVATE smac_ui smac_sim smac_render smac_rules smac_fmt smac_vfs smac_input smac_core PkgConfig::SDL2 m)
+target_link_libraries(test_hotseat PRIVATE smac_ui smac_sim smac_render smac_rules smac_fmt smac_vfs smac_input smac_core PkgConfig::SDL2 ${SMAC_MATH_LIB})
 add_test(NAME hotseat COMMAND test_hotseat)
 set_tests_properties(hotseat PROPERTIES
   TIMEOUT 180
@@ -270,16 +276,18 @@ set_tests_properties(hotseat PROPERTIES
 # L5-04: exceptional hotseat flows, with no window or driver initialization.
 add_executable(test_hotseat_flows test_hotseat_flows.c)
 target_include_directories(test_hotseat_flows PRIVATE ${CMAKE_SOURCE_DIR}/src)
-target_link_libraries(test_hotseat_flows PRIVATE smac_ui smac_sim smac_render smac_audio smac_rules smac_fmt smac_vfs smac_input smac_core m)
+target_link_libraries(test_hotseat_flows PRIVATE smac_ui smac_sim smac_render smac_audio smac_rules smac_fmt smac_vfs smac_input smac_core ${SMAC_MATH_LIB})
 add_test(NAME hotseat_flows COMMAND test_hotseat_flows)
 set_tests_properties(hotseat_flows PROPERTIES TIMEOUT 180)
 
 # L2-PERF: VIM1S §7 software pan frame time, command latency, round time, RSS, and voxel cache ceiling gate.
 add_executable(test_perf_l2 test_perf_l2.c)
 target_include_directories(test_perf_l2 PRIVATE ${CMAKE_SOURCE_DIR}/src)
-target_link_libraries(test_perf_l2 PRIVATE smac_ui smac_sim smac_render smac_rules smac_fmt smac_vfs smac_input smac_core m)
-add_test(NAME perf_l2 COMMAND test_perf_l2)
-set_tests_properties(perf_l2 PROPERTIES LABELS "perf" TIMEOUT 180)
+target_link_libraries(test_perf_l2 PRIVATE smac_ui smac_sim smac_render smac_rules smac_fmt smac_vfs smac_input smac_core ${SMAC_MATH_LIB})
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  add_test(NAME perf_l2 COMMAND test_perf_l2)
+  set_tests_properties(perf_l2 PROPERTIES LABELS "perf" TIMEOUT 180)
+endif()
 
 add_executable(test_worldgen test_worldgen.c)
 target_include_directories(test_worldgen PRIVATE ${CMAKE_SOURCE_DIR}/src)
@@ -289,7 +297,7 @@ set_tests_properties(worldgen PROPERTIES TIMEOUT 180)
 
 add_executable(test_l3_gate test_l3_gate.c)
 target_include_directories(test_l3_gate PRIVATE ${CMAKE_SOURCE_DIR}/src)
-target_link_libraries(test_l3_gate PRIVATE smac_ui smac_sim smac_render smac_rules smac_fmt smac_vfs smac_input smac_core m)
+target_link_libraries(test_l3_gate PRIVATE smac_ui smac_sim smac_render smac_rules smac_fmt smac_vfs smac_input smac_core ${SMAC_MATH_LIB})
 add_test(NAME l3_gate COMMAND test_l3_gate)
 set_tests_properties(l3_gate PROPERTIES TIMEOUT 180)
 
@@ -325,39 +333,41 @@ set_tests_properties(liberation_victory PROPERTIES TIMEOUT 180)
 
 add_executable(test_editor test_editor.c)
 target_include_directories(test_editor PRIVATE ${CMAKE_SOURCE_DIR}/src)
-target_link_libraries(test_editor PRIVATE smac_ui smac_sim smac_render smac_rules smac_fmt smac_vfs smac_input smac_core m)
+target_link_libraries(test_editor PRIVATE smac_ui smac_sim smac_render smac_rules smac_fmt smac_vfs smac_input smac_core ${SMAC_MATH_LIB})
 add_test(NAME editor COMMAND test_editor)
 set_tests_properties(editor PROPERTIES TIMEOUT 180)
 
 add_executable(test_editor_input test_editor_input.c)
 target_include_directories(test_editor_input PRIVATE ${CMAKE_SOURCE_DIR}/src)
-target_link_libraries(test_editor_input PRIVATE smac_ui smac_sim smac_render smac_rules smac_fmt smac_vfs smac_input smac_core m)
+target_link_libraries(test_editor_input PRIVATE smac_ui smac_sim smac_render smac_rules smac_fmt smac_vfs smac_input smac_core ${SMAC_MATH_LIB})
 add_test(NAME editor_input COMMAND test_editor_input)
 set_tests_properties(editor_input PROPERTIES TIMEOUT 180)
 
 add_executable(test_scenarios test_scenarios.c)
 target_include_directories(test_scenarios PRIVATE ${CMAKE_SOURCE_DIR}/src)
-target_link_libraries(test_scenarios PRIVATE smac_ui smac_sim smac_render smac_rules smac_fmt smac_vfs smac_input smac_core m)
+target_link_libraries(test_scenarios PRIVATE smac_ui smac_sim smac_render smac_rules smac_fmt smac_vfs smac_input smac_core ${SMAC_MATH_LIB})
 add_test(NAME scenarios COMMAND test_scenarios)
 set_tests_properties(scenarios PROPERTIES TIMEOUT 180)
 
 add_executable(test_sav_interchange test_sav_interchange.c)
 target_include_directories(test_sav_interchange PRIVATE ${CMAKE_SOURCE_DIR}/src)
-target_link_libraries(test_sav_interchange PRIVATE smac_sim smac_rules smac_fmt smac_vfs smac_core m)
+target_link_libraries(test_sav_interchange PRIVATE smac_sim smac_rules smac_fmt smac_vfs smac_core ${SMAC_MATH_LIB})
 add_test(NAME sav_interchange COMMAND test_sav_interchange)
 set_tests_properties(sav_interchange PROPERTIES TIMEOUT 180)
 
 add_executable(test_visual_parity test_visual_parity.c)
 target_include_directories(test_visual_parity PRIVATE ${CMAKE_SOURCE_DIR}/src)
-target_link_libraries(test_visual_parity PRIVATE smac_ui smac_sim smac_render smac_rules smac_fmt smac_vfs smac_input smac_core PkgConfig::SDL2 m)
-add_test(NAME visual_parity COMMAND test_visual_parity)
-set_tests_properties(visual_parity PROPERTIES
-  TIMEOUT 180
-  ENVIRONMENT "SDL_VIDEODRIVER=offscreen;SDL_AUDIODRIVER=dummy;ASAN_OPTIONS=detect_leaks=0")
+target_link_libraries(test_visual_parity PRIVATE smac_ui smac_sim smac_render smac_rules smac_fmt smac_vfs smac_input smac_core PkgConfig::SDL2 ${SMAC_MATH_LIB})
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  add_test(NAME visual_parity COMMAND test_visual_parity)
+  set_tests_properties(visual_parity PROPERTIES
+    TIMEOUT 180
+    ENVIRONMENT "SDL_VIDEODRIVER=offscreen;SDL_AUDIODRIVER=dummy;ASAN_OPTIONS=detect_leaks=0")
+endif()
 
 add_executable(test_audio test_audio.c)
 target_include_directories(test_audio PRIVATE ${CMAKE_SOURCE_DIR}/src)
-target_link_libraries(test_audio PRIVATE smac_ui smac_sim smac_render smac_audio smac_rules smac_fmt smac_vfs smac_input smac_core m)
+target_link_libraries(test_audio PRIVATE smac_ui smac_sim smac_render smac_audio smac_rules smac_fmt smac_vfs smac_input smac_core ${SMAC_MATH_LIB})
 add_test(NAME audio COMMAND test_audio)
 if(SMAC_CTEST_REQUIRE_LIBAV_CODEC)
   set_tests_properties(audio PROPERTIES TIMEOUT 180 ENVIRONMENT "SMAC_REQUIRE_LIBAV=1")
@@ -367,7 +377,7 @@ endif()
 
 add_executable(test_movies test_movies.c)
 target_include_directories(test_movies PRIVATE ${CMAKE_SOURCE_DIR}/src)
-target_link_libraries(test_movies PRIVATE smac_ui smac_sim smac_render smac_audio smac_rules smac_fmt smac_vfs smac_input smac_core m)
+target_link_libraries(test_movies PRIVATE smac_ui smac_sim smac_render smac_audio smac_rules smac_fmt smac_vfs smac_input smac_core ${SMAC_MATH_LIB})
 add_test(NAME movies COMMAND test_movies)
 if(SMAC_CTEST_REQUIRE_LIBAV_FORMAT)
   set_tests_properties(movies PROPERTIES TIMEOUT 180 ENVIRONMENT "SMAC_REQUIRE_LIBAV=1")
@@ -377,46 +387,48 @@ endif()
 
 add_executable(test_catalogue_audit test_catalogue_audit.c)
 target_include_directories(test_catalogue_audit PRIVATE ${CMAKE_SOURCE_DIR}/src)
-target_link_libraries(test_catalogue_audit PRIVATE smac_ui smac_sim smac_render smac_audio smac_rules smac_fmt smac_vfs smac_input smac_core m)
+target_link_libraries(test_catalogue_audit PRIVATE smac_ui smac_sim smac_render smac_audio smac_rules smac_fmt smac_vfs smac_input smac_core ${SMAC_MATH_LIB})
 add_test(NAME catalogue_audit COMMAND test_catalogue_audit)
 
 add_executable(test_long_game test_long_game.c)
 target_include_directories(test_long_game PRIVATE ${CMAKE_SOURCE_DIR}/src)
-target_link_libraries(test_long_game PRIVATE smac_sim smac_rules smac_fmt smac_vfs smac_core m)
+target_link_libraries(test_long_game PRIVATE smac_sim smac_rules smac_fmt smac_vfs smac_core ${SMAC_MATH_LIB})
 add_test(NAME long_game COMMAND test_long_game)
 
 add_executable(test_parity_matrix test_parity_matrix.c)
 target_include_directories(test_parity_matrix PRIVATE ${CMAKE_SOURCE_DIR}/src)
-target_link_libraries(test_parity_matrix PRIVATE smac_ui smac_sim smac_render smac_audio smac_rules smac_fmt smac_vfs smac_input smac_core PkgConfig::SDL2 m)
-add_test(NAME parity_matrix COMMAND test_parity_matrix)
-set_tests_properties(parity_matrix PROPERTIES
-  TIMEOUT 180
-  ENVIRONMENT "SDL_VIDEODRIVER=offscreen;SDL_AUDIODRIVER=dummy;ASAN_OPTIONS=detect_leaks=0")
+target_link_libraries(test_parity_matrix PRIVATE smac_ui smac_sim smac_render smac_audio smac_rules smac_fmt smac_vfs smac_input smac_core PkgConfig::SDL2 ${SMAC_MATH_LIB})
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  add_test(NAME parity_matrix COMMAND test_parity_matrix)
+  set_tests_properties(parity_matrix PROPERTIES
+    TIMEOUT 180
+    ENVIRONMENT "SDL_VIDEODRIVER=offscreen;SDL_AUDIODRIVER=dummy;ASAN_OPTIONS=detect_leaks=0")
+endif()
 
 add_executable(test_qol_mods test_qol_mods.c)
 target_include_directories(test_qol_mods PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_compile_definitions(test_qol_mods PRIVATE
   SMAC_TEST_SCRATCH_DIR="${CMAKE_CURRENT_BINARY_DIR}")
 target_link_libraries(test_qol_mods PRIVATE
-  smac_ui smac_sim smac_render smac_audio smac_rules smac_fmt smac_vfs smac_input smac_core m)
+  smac_ui smac_sim smac_render smac_audio smac_rules smac_fmt smac_vfs smac_input smac_core ${SMAC_MATH_LIB})
 add_test(NAME qol_mods COMMAND test_qol_mods)
 set_tests_properties(qol_mods PROPERTIES TIMEOUT 180)
 
 add_executable(test_smart_ai test_smart_ai.c)
 target_include_directories(test_smart_ai PRIVATE ${CMAKE_SOURCE_DIR}/src)
-target_link_libraries(test_smart_ai PRIVATE smac_sim smac_rules smac_fmt smac_vfs smac_core m)
+target_link_libraries(test_smart_ai PRIVATE smac_sim smac_rules smac_fmt smac_vfs smac_core ${SMAC_MATH_LIB})
 add_test(NAME smart_ai COMMAND test_smart_ai)
 
 add_executable(test_pbem test_pbem.c)
 target_include_directories(test_pbem PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_compile_definitions(test_pbem PRIVATE
   SMAC_TEST_SCRATCH_DIR="${CMAKE_CURRENT_BINARY_DIR}")
-target_link_libraries(test_pbem PRIVATE smac_net smac_sim smac_rules smac_fmt smac_vfs smac_core m)
+target_link_libraries(test_pbem PRIVATE smac_net smac_sim smac_rules smac_fmt smac_vfs smac_core ${SMAC_MATH_LIB})
 add_test(NAME pbem COMMAND test_pbem)
 
 add_executable(test_net_mp test_net_mp.c)
 target_include_directories(test_net_mp PRIVATE ${CMAKE_SOURCE_DIR}/src)
-target_link_libraries(test_net_mp PRIVATE smac_net smac_sim smac_rules smac_fmt smac_vfs smac_core m)
+target_link_libraries(test_net_mp PRIVATE smac_net smac_sim smac_rules smac_fmt smac_vfs smac_core ${SMAC_MATH_LIB})
 add_test(NAME net_mp COMMAND test_net_mp)
 set_tests_properties(net_mp PROPERTIES TIMEOUT 30)
 

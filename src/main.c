@@ -758,8 +758,13 @@ int main(int argc, char **argv)
     if (e != NULL)
       smac_log_set_level(smac_log_level_from_str(e, SMAC_LOG_INFO));
   }
-  if (headless)
+  if (headless) {
+#ifdef _WIN32
+    (void)_putenv("SDL_VIDEODRIVER=dummy");
+#else
     setenv("SDL_VIDEODRIVER", "dummy", 1);
+#endif
+  }
 
   if (smac_settings_load(&s, settings_path) != 0)
     return 1;

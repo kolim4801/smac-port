@@ -1,24 +1,11 @@
 # Architecture
 
-Status as of 2026-12-07. All 10 C11 modules (`core`, `platform`, `render`,
-`input`, `vfs`, `fmt`, `rules`, `sim`, `ui`, `audio`) are implemented. Verified
-coverage includes 52 host x86_64 CTest targets in each of Release and ASan,
-ARM64 cross-build + `qemu-aarch64` (43/43 non-display/non-perf tests and `--replay 60` (`bd2acc471cbbc983`)),
-and MSI Claw `1920x1200@120Hz` Wayland/GLES2 handheld testing.
-Scope, evidence, budgets and OPEN/OWN definitions are authoritative in
+Status as of 2026-12-08 (v0.2.0). All 10 core C11 modules + companion `smac_net` static library (`src/net`: `pbem`, `net_mp`, `net_client`, `net_host`). Verified coverage includes Linux x86_64 Release & ASan (`56/56` CTest PASS, `--replay 60` `bd2acc471cbbc983`), Linux ARM64 cross-build + `qemu-aarch64` (`--replay 60` and `components`, `smart_ai`, `pbem`, `net_mp`, `vfs`, `qol_mods`), Windows x64 `x86_64-w64-mingw32-gcc` 0-warning build (`SDL2.dll` + Windows system DLLs only), macOS arm64 AppleClang (`49/49` portable CTest PASS + `--replay 60`), and MSI Claw Wayland/GLES2 handheld testing. Scope, evidence, budgets and OPEN/OWN definitions are authoritative in
 [MASTER-PLAN](docs/plan/MASTER-PLAN.md). Decisions are in [DECISIONS](DECISIONS.md).
 
-**Scope qualification:** local hotseat for up to 6 humans mixed with AI, plus
-lossless plaintext legacy v86 `.sav`/`.SC` interchange. **No online/network
-multiplayer server, no split-screen, no remote/PBEM modes, no 7th human.**
-Parity claims always include this qualification; unqualified “full parity” is
-not claimed. Owner data is required; no proprietary game payload or game strings
-are included in the repository or release packages.
+**Scope qualification:** local hotseat (up to 6 humans mixed with AI), lossless plaintext legacy v86 `.sav`/`.SC` interchange, passworded `.smacpbem` PBEM turns (`SMACPBEM`), and peer-hosted LAN TCP `7744` / UDP `7745` discovery/relay (`SMM1`) with turn-sync hash verification. **No central matchmaker server, no split-screen, no 7th human.** Unqualified “full parity” is not claimed. Owner data is required; no proprietary game payload or game strings are included in the repository or release packages.
 
-**Hardware acceptance:** `L4-14` and `L5-07` physical VIM1S workload and sustained
-thermal/memory telemetry remain **Pending physical VIM1S power-on** (`vim1s`
-`[OFFLINE]`). Earlier `L0-6` VIM1S KMSDRM/replay bring-up, ARM64 `qemu-aarch64`
-and MSI Claw Wayland/GLES2 verification are complete, as documented in
+**Hardware acceptance:** `L4-14` and `L5-07` physical VIM1S workload and sustained thermal/memory telemetry remain **Pending physical VIM1S power-on** (`vim1s` `[OFFLINE]`). Earlier `L0-6` VIM1S KMSDRM/replay bring-up, ARM64 `qemu-aarch64` and MSI Claw Wayland/GLES2 verification are complete, as documented in
 [VIM1S evidence](docs/VIM1S.md); they do not close the pending board gates.
 
 ## Module map
@@ -35,13 +22,14 @@ and MSI Claw Wayland/GLES2 verification are complete, as documented in
 | `src/input` | Device registration/authority, epoch filtering, gesture/pad/key mappings | Separate game rules for each input mode |
 | `src/vfs` | Verified data roots, contained paths, original overlay semantics, private cache/output roots | Modification of the source installation |
 | `src/audio` | Bounded mixer, speech/effects, music scheduling and movie audio | Consumption of simulation RNG |
+| `src/net` | Companion static library: `.smacpbem`, TCP `7744` relay, UDP `7745` LAN discovery, turn-sync verification | Direct simulation mutations or UI rendering |
 
 Dependency direction: core is independent; platform and VFS supply services to
 loaders; fmt produces validated records/resources; rules exposes immutable data
 and pure calculations; sim consumes those and validated commands; UI consumes
 filtered views. Render/audio consume presentation requests. The executable's
 composition root wires these layers. No dependency from sim/rules back to UI,
-SDL2, renderer, decoder callbacks or operating-system time. No network module.
+SDL2, renderer, decoder callbacks or operating-system time. Non-Linux platforms use `src/vfs/vfs_portable.c`, preserving Linux `openat2`/`O_PATH` untouched in `src/vfs/vfs.c`. `SMACSIM` v11 `smart_ai`/`bugfix_rules` 2-byte tail (`v4..v10` backward compatible) and opt-in `PlusAI`/Scient guards are supported.
 
 ## Data flow
 
@@ -158,8 +146,7 @@ one shared mouse/keyboard seat, one touch seat and per-instance controller seats
 multi-human hotseat locks out automatic mid-turn adoption. [SDL2 keyboard-event API](https://wiki.libsdl.org/SDL2/SDL_KeyboardEvent).
 Inactive/stale input and disconnect/reconnect flows are tested; physical-device
 acceptance remains subject to the hardware gates. OS lifecycle events remain
-separate. No network authentication, split-screen rendering or remote player
-service is introduced.
+separate. Peer-hosted LAN TCP 7744 / UDP 7745 sync and offline .smacpbem exchange remain bound by the 6-human cap; no central authentication server or split-screen rendering is introduced.
 
 ## Save and interchange strategy
 

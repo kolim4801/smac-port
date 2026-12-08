@@ -1,9 +1,10 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #define _POSIX_C_SOURCE 200809L
 #include "fmt/av_dl.h"
+#include <stdio.h>
 #include <string.h>
 
-#if !defined(SMAC_HAVE_LIBAV_HEADERS)
+#if !defined(SMAC_HAVE_LIBAV_HEADERS) || defined(_WIN32)
 
 void smac_av_unload(smac_av_api *api)
 {
@@ -27,9 +28,30 @@ int smac_av_load_all(smac_av_api *api)
 
 #include <dlfcn.h>
 
+#ifndef RTLD_NODELETE
+#define RTLD_NODELETE 0
+#endif
+
 #define STR_INNER(x) #x
 #define STR(x) STR_INNER(x)
+#ifdef __APPLE__
+#define SONAME(lib, major) "lib" lib "." STR(major) ".dylib"
+#else
 #define SONAME(lib, major) "lib" lib ".so." STR(major)
+#endif
+
+static void *open_av_lib(const char *soname, int flags)
+{
+    void *h = dlopen(soname, flags);
+#ifdef __APPLE__
+    if (h == NULL) {
+        char path[1024];
+        snprintf(path, sizeof path, "/opt/homebrew/opt/ffmpeg/lib/%s", soname);
+        h = dlopen(path, flags);
+    }
+#endif
+    return h;
+}
 
 #define RESOLVE_SYM(handle, name)                                          \
     do {                                                                   \
@@ -61,10 +83,10 @@ static int load_base(smac_av_api *api)
     if (api == NULL)
         return 0;
     smac_av_unload(api);
-    api->util_handle = dlopen(SONAME("avutil", LIBAVUTIL_VERSION_MAJOR),
-                              RTLD_NOW | RTLD_LOCAL);
-    api->codec_handle = dlopen(SONAME("avcodec", LIBAVCODEC_VERSION_MAJOR),
-                               RTLD_NOW | RTLD_LOCAL);
+    api->util_handle = open_av_lib(SONAME("avutil", LIBAVUTIL_VERSION_MAJOR),
+                                  RTLD_NOW | RTLD_LOCAL);
+    api->codec_handle = open_av_lib(SONAME("avcodec", LIBAVCODEC_VERSION_MAJOR),
+                                   RTLD_NOW | RTLD_LOCAL);
     if (api->util_handle == NULL || api->codec_handle == NULL)
         goto fail;
 
@@ -102,7 +124,9 @@ fail:
 
 static int pin_nodelete(const char *soname, void **handle)
 {
-    void *pinned = dlopen(soname, RTLD_NOW | RTLD_LOCAL | RTLD_NODELETE);
+    if (RTLD_NODELETE == 0)
+        return 1;
+    void *pinned = open_av_lib(soname, RTLD_NOW | RTLD_LOCAL | RTLD_NODELETE);
     if (pinned == NULL)
         return 0;
     dlclose(*handle);
@@ -146,8 +170,8 @@ int smac_av_load_all(smac_av_api *api)
     RESOLVE_SYM(api->util_handle, av_freep);
     RESOLVE_SYM(api->codec_handle, avcodec_parameters_to_context);
 
-    api->format_handle = dlopen(SONAME("avformat", LIBAVFORMAT_VERSION_MAJOR),
-                                RTLD_NOW | RTLD_LOCAL);
+    api->format_handle = open_av_lib(SONAME("avformat", LIBAVFORMAT_VERSION_MAJOR),
+                                    RTLD_NOW | RTLD_LOCAL);
     if (api->format_handle == NULL)
         goto fail;
 

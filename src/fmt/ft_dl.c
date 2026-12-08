@@ -3,7 +3,7 @@
 #include "fmt/ft_dl.h"
 #include <string.h>
 
-#ifndef SMAC_HAVE_FREETYPE_HEADERS
+#if !defined(SMAC_HAVE_FREETYPE_HEADERS) || defined(_WIN32)
 
 void smac_ft_unload(smac_ft_api *api)
 {
@@ -20,6 +20,10 @@ int smac_ft_load(smac_ft_api *api)
 #else
 
 #include <dlfcn.h>
+
+#ifndef RTLD_NODELETE
+#define RTLD_NODELETE 0
+#endif
 
 void smac_ft_unload(smac_ft_api *api)
 {
@@ -48,7 +52,17 @@ int smac_ft_load(smac_ft_api *api)
     smac_ft_unload(api);
     int rc = 0;
 
-    api->ft_handle = dlopen("libfreetype.so.6", RTLD_NOW | RTLD_LOCAL);
+#ifdef __APPLE__
+    const char *ft_path = "libfreetype.6.dylib";
+    api->ft_handle = dlopen(ft_path, RTLD_NOW | RTLD_LOCAL);
+    if (api->ft_handle == NULL) {
+        ft_path = "/opt/homebrew/opt/freetype/lib/libfreetype.6.dylib";
+        api->ft_handle = dlopen(ft_path, RTLD_NOW | RTLD_LOCAL);
+    }
+#else
+    const char *ft_path = "libfreetype.so.6";
+    api->ft_handle = dlopen(ft_path, RTLD_NOW | RTLD_LOCAL);
+#endif
     if (api->ft_handle == NULL)
         goto fail;
 
@@ -93,11 +107,13 @@ int smac_ft_load(smac_ft_api *api)
     if (!ok_build || !ok_floor)
         goto fail;
 
-    void *pinned = dlopen("libfreetype.so.6", RTLD_NOW | RTLD_LOCAL | RTLD_NODELETE);
-    if (pinned == NULL)
-        goto fail;
-    dlclose(api->ft_handle);
-    api->ft_handle = pinned;
+    if (RTLD_NODELETE != 0) {
+        void *pinned = dlopen(ft_path, RTLD_NOW | RTLD_LOCAL | RTLD_NODELETE);
+        if (pinned == NULL)
+            goto fail;
+        dlclose(api->ft_handle);
+        api->ft_handle = pinned;
+    }
     return 1;
 
 fail:

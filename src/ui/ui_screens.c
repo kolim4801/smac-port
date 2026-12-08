@@ -3,11 +3,18 @@
 #include "ui/internal.h"
 
 #include <errno.h>
-#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
+
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <process.h>
+#else
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#endif
 
 static int set_status(smac_ui_state *ui, const char *status)
 {
@@ -72,6 +79,63 @@ int smac_ui_select_next_unit(smac_ui_state *ui, const smac_world *w)
     return 1;
 }
 
+#ifdef _WIN32
+static int write_save_file(const char *path, const uint8_t *buf, size_t len)
+{
+    char tmp[sizeof ((smac_ui_state *)0)->save_path + 32];
+    int n = snprintf(tmp, sizeof tmp, "%s.%d.tmp", path, _getpid());
+    if (n < 0 || (size_t)n >= sizeof tmp) return -1;
+    FILE *f = fopen(tmp, "wb");
+    if (!f) return -1;
+    if (len > 0 && fwrite(buf, 1, len, f) != len) {
+        fclose(f);
+        remove(tmp);
+        return -1;
+    }
+    if (fclose(f) != 0) {
+        remove(tmp);
+        return -1;
+    }
+    if (!MoveFileExA(tmp, path, MOVEFILE_REPLACE_EXISTING)) {
+        remove(tmp);
+        return -1;
+    }
+    return 0;
+}
+
+static int read_save_file(const char *path, uint8_t **out_buf, size_t *out_len)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) return -1;
+    if (fseek(f, 0, SEEK_END) != 0) {
+        fclose(f);
+        return -1;
+    }
+    long sz = ftell(f);
+    if (sz <= 0 || sz > (long)SMAC_SIM_MAX_NATIVE_BYTES) {
+        fclose(f);
+        return -1;
+    }
+    if (fseek(f, 0, SEEK_SET) != 0) {
+        fclose(f);
+        return -1;
+    }
+    uint8_t *buf = malloc((size_t)sz);
+    if (!buf) {
+        fclose(f);
+        return -1;
+    }
+    if (fread(buf, 1, (size_t)sz, f) != (size_t)sz) {
+        free(buf);
+        fclose(f);
+        return -1;
+    }
+    fclose(f);
+    *out_buf = buf;
+    *out_len = (size_t)sz;
+    return 0;
+}
+#else
 static int write_save_file(const char *path, const uint8_t *buf, size_t len)
 {
     char tmp[sizeof ((smac_ui_state *)0)->save_path + 32];
@@ -132,6 +196,7 @@ static int read_save_file(const char *path, uint8_t **out_buf, size_t *out_len)
     *out_len = len;
     return 0;
 }
+#endif
 
 int smac_ui_do_save(smac_ui_state *ui, const smac_world *w)
 {

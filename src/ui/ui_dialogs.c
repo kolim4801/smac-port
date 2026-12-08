@@ -494,7 +494,11 @@ static int selected_file_path(const smac_ui_state *ui, const char *name,
     if (n < 0 || (size_t)n >= out_sz) return -1;
 
     struct stat st;
+#ifdef _WIN32
+    return stat(out, &st) == 0 && S_ISREG(st.st_mode) ? 0 : -1;
+#else
     return lstat(out, &st) == 0 && S_ISREG(st.st_mode) ? 0 : -1;
+#endif
 }
 
 typedef struct {
