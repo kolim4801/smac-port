@@ -20,8 +20,12 @@ typedef struct {
   int32_t window_h;     /* [video] height,    clamp 320..4096, default 768    */
   int fullscreen;       /* [video] fullscreen bool (0/1),       default 0     */
   int vsync;            /* [video] vsync bool (0/1),            default 1     */
+  int32_t shader_mode;  /* [video] shader_mode (0=sharp,1=int,2=crt), default 0 */
+  int32_t ui_scale_pct; /* [video] ui_scale_pct (100..200), default 100        */
   uint32_t tick_hz;     /* [game] tick_hz,    clamp 10..240,    default 60    */
   uint32_t max_catchup; /* [game] max_catchup, clamp 1..60,     default 5     */
+  int smart_ai;         /* [game] smart_ai bool (0/1), default 0                 */
+  int bugfix_rules;     /* [game] bugfix_rules bool (0/1), default 0             */
   int32_t audio_volume; /* [audio] volume,    clamp 0..100,     default 100   */
   char language[32];    /* [ui] language string,                default "en"  */
   char input_bindings[256]; /* [input] bindings file,           default ""    */

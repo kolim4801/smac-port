@@ -374,7 +374,8 @@ int smac_world_init_generated(smac_world *w, const smac_rules *rules,
     smac_map map = {0};
     if (smac_map_generate(rules, opts, seed, &map)) return -1;
     smac_world tmp = {0};
-    int rc = smac_world_init_from_map(&tmp, rules, &map, seed, human_faction_mask);
+    int rc = smac_sim_init_from_map_roster(&tmp, rules, &map, seed, human_faction_mask,
+                                           (opts && opts->has_faction_roster) ? opts->faction_roster : NULL);
     smac_map_free(&map);
     if (rc) {
         smac_world_free(&tmp);

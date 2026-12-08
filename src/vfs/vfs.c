@@ -71,8 +71,8 @@ typedef struct {
 } vfs_strset;
 
 struct smac_vfs {
-  int base_fd;
-  int overlay_fd;
+  int root_fds[1 + SMAC_VFS_MAX_OVERLAYS];
+  size_t overlay_count;
   vfs_entry *entries;
   size_t count;
   vfs_strset base_files;
@@ -710,43 +710,66 @@ static int vfs_open_root_dir(const char *path)
   return fd;
 }
 
-smac_vfs *smac_vfs_open(const char *base_root, const char *overlay_root)
+smac_vfs *smac_vfs_open_overlays(const char *base_root,
+                                 const char *const *overlays,
+                                 size_t overlay_count)
 {
-  if (!vfs_runtime_supported())
-    return NULL;
-  if (base_root == NULL || base_root[0] == '\0')
+  if (!vfs_runtime_supported() || !base_root || !*base_root ||
+      overlay_count > SMAC_VFS_MAX_OVERLAYS ||
+      (overlay_count > 0u && !overlays))
     return NULL;
   smac_vfs *vfs = calloc(1u, sizeof *vfs);
   if (vfs == NULL)
     return NULL;
-  vfs->base_fd = vfs_open_root_dir(base_root);
-  vfs->overlay_fd = (overlay_root != NULL && overlay_root[0] != '\0')
-                        ? vfs_open_root_dir(overlay_root)
-                        : -1;
-  vfs_list base = {0}, overlay = {0}, merged = {0};
+  for (size_t i = 0u; i < 1u + SMAC_VFS_MAX_OVERLAYS; i++)
+    vfs->root_fds[i] = -1;
+  vfs->overlay_count = overlay_count;
+  vfs_list cur = {0}, layer = {0}, merged = {0};
   vfs_strset base_dirs = {0};
   vfs_strset base_files = {0};
   vfs_strset overlay_dirs = {0};
   vfs_scan_budget budget = {0};
-  if (vfs->base_fd < 0 ||
-      (overlay_root != NULL && overlay_root[0] != '\0' && vfs->overlay_fd < 0) ||
-      vfs_scan_dir(vfs->base_fd, vfs->base_fd, "", 0, 0, &budget, &base,
-                   &base_dirs) != 0 ||
-      vfs_sort_unique(&base) != 0 ||
-      (vfs->overlay_fd >= 0 &&
-       (vfs_scan_dir(vfs->overlay_fd, vfs->overlay_fd, "", 0, 1, &budget,
-                     &overlay, &overlay_dirs) != 0 ||
-        vfs_sort_unique(&overlay) != 0)) ||
-      vfs_merge(&base, &overlay, &base_dirs, &overlay_dirs, &merged) != 0)
+  vfs->root_fds[0] = vfs_open_root_dir(base_root);
+  if (vfs->root_fds[0] < 0)
     goto fail;
-  for (size_t i = 0u; i < base.count; i++) {
-    if (vfs_strset_insert(&base_files, base.items[i].lower) < 0)
+  for (size_t k = 0u; k < overlay_count; k++) {
+    if (!overlays[k] || !overlays[k][0])
+      goto fail;
+    vfs->root_fds[1u + k] = vfs_open_root_dir(overlays[k]);
+    if (vfs->root_fds[1u + k] < 0)
       goto fail;
   }
-  vfs_free_entries(base.items, base.count);
-  vfs_free_entries(overlay.items, overlay.count);
-  vfs->entries = merged.items;
-  vfs->count = merged.count;
+  if (vfs_scan_dir(vfs->root_fds[0], vfs->root_fds[0], "", 0, 0, &budget, &cur,
+                   &base_dirs) != 0 ||
+      vfs_sort_unique(&cur) != 0)
+    goto fail;
+  for (size_t i = 0u; i < cur.count; i++) {
+    if (vfs_strset_insert(&base_files, cur.items[i].lower) < 0)
+      goto fail;
+  }
+  if (overlay_count == 0u) {
+    if (vfs_merge(&cur, &layer, &base_dirs, &overlay_dirs, &merged) != 0)
+      goto fail;
+    vfs_free_entries(cur.items, cur.count);
+    cur = merged;
+    memset(&merged, 0, sizeof merged);
+  } else {
+    for (size_t k = 1u; k <= overlay_count; k++) {
+      int rfd = vfs->root_fds[k];
+      if (vfs_scan_dir(rfd, rfd, "", 0, (int)k, &budget, &layer,
+                       &overlay_dirs) != 0 ||
+          vfs_sort_unique(&layer) != 0 ||
+          vfs_merge(&cur, &layer, &base_dirs, &overlay_dirs, &merged) != 0)
+        goto fail;
+      vfs_free_entries(layer.items, layer.count);
+      memset(&layer, 0, sizeof layer);
+      vfs_free_entries(cur.items, cur.count);
+      cur = merged;
+      memset(&merged, 0, sizeof merged);
+    }
+  }
+  vfs->entries = cur.items;
+  vfs->count = cur.count;
   vfs->base_files = base_files;
   vfs->base_dirs = base_dirs;
   vfs->overlay_dirs = overlay_dirs;
@@ -757,8 +780,8 @@ fail: {
     vfs_strset_free(&base_files);
     vfs_strset_free(&base_dirs);
     vfs_strset_free(&overlay_dirs);
-    vfs_free_entries(base.items, base.count);
-    vfs_free_entries(overlay.items, overlay.count);
+    vfs_free_entries(cur.items, cur.count);
+    vfs_free_entries(layer.items, layer.count);
     vfs_free_entries(merged.items, merged.count);
     smac_vfs_close(vfs);
     errno = saved_errno;
@@ -766,14 +789,22 @@ fail: {
   }
 }
 
+smac_vfs *smac_vfs_open(const char *base_root, const char *overlay_root)
+{
+  return smac_vfs_open_overlays(
+      base_root, (overlay_root && *overlay_root) ? &overlay_root : NULL,
+      (overlay_root && *overlay_root) ? 1u : 0u);
+}
+
 void smac_vfs_close(smac_vfs *vfs)
 {
   if (vfs == NULL)
     return;
-  if (vfs->base_fd >= 0)
-    close(vfs->base_fd);
-  if (vfs->overlay_fd >= 0)
-    close(vfs->overlay_fd);
+  for (size_t i = 0u; i <= vfs->overlay_count && i < 1u + SMAC_VFS_MAX_OVERLAYS;
+       i++) {
+    if (vfs->root_fds[i] >= 0)
+      close(vfs->root_fds[i]);
+  }
   vfs_free_entries(vfs->entries, vfs->count);
   vfs_strset_free(&vfs->base_files);
   vfs_strset_free(&vfs->base_dirs);
@@ -819,10 +850,18 @@ int smac_vfs_exists(const smac_vfs *vfs, const char *relpath)
   return vfs_find(vfs, relpath) != NULL ? 1 : 0;
 }
 
+static int vfs_entry_root_fd(const smac_vfs *vfs, const vfs_entry *ent)
+{
+  if (ent->from_overlay < 0 ||
+      (size_t)ent->from_overlay > vfs->overlay_count)
+    return -1;
+  return vfs->root_fds[(size_t)ent->from_overlay];
+}
+
 static int vfs_open_entry(const smac_vfs *vfs, const vfs_entry *ent,
                           struct stat *out_st)
 {
-  int root_fd = ent->from_overlay ? vfs->overlay_fd : vfs->base_fd;
+  int root_fd = vfs_entry_root_fd(vfs, ent);
   if (root_fd < 0)
     return -1;
   struct stat expect;
@@ -1040,7 +1079,7 @@ static enum vfs_verify_status vfs_verify_entry_live(
     const smac_vfs *vfs, const vfs_entry *ent,
     const uint8_t expected[SMAC_SHA256_DIGEST_SIZE], uint64_t *bytes_budget)
 {
-  int root_fd = ent->from_overlay ? vfs->overlay_fd : vfs->base_fd;
+  int root_fd = vfs_entry_root_fd(vfs, ent);
   if (root_fd < 0)
     return VFS_VERIFY_READ_ERR;
   struct stat pre, st1;
@@ -1380,14 +1419,14 @@ int smac_vfs_verify_manifest(const smac_vfs *vfs, const char *manifest_path,
     }
   }
   size_t dirents = 0u;
-  if (vfs_count_extra_dir(vfs, vfs->base_fd, vfs->base_fd, "", 0, 0,
-                          &dirents, &seen, &extra_seen,
-                          &live_base_files, &live_base_dirs) != 0 ||
-      (vfs->overlay_fd >= 0 &&
-       vfs_count_extra_dir(vfs, vfs->overlay_fd, vfs->overlay_fd, "", 0, 1,
-                           &dirents, &seen, &extra_seen,
-                           &live_base_files, &live_base_dirs) != 0))
-    goto cleanup;
+  for (size_t k = 0u; k <= vfs->overlay_count; k++) {
+    int rfd = vfs->root_fds[k];
+    if (rfd >= 0 &&
+        vfs_count_extra_dir(vfs, rfd, rfd, "", 0, (int)k, &dirents, &seen,
+                            &extra_seen, &live_base_files,
+                            &live_base_dirs) != 0)
+      goto cleanup;
+  }
   for (size_t i = 0u; i < vfs->count; i++) {
     if (!vfs_strset_contains(&seen, vfs->entries[i].lower) &&
         vfs_strset_insert(&extra_seen, vfs->entries[i].lower) < 0)

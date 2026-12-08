@@ -495,6 +495,8 @@ typedef struct smac_world_gen_opts {
     uint8_t difficulty;
     uint32_t game_rules;
     uint8_t no_landmarks;
+    uint8_t has_faction_roster;
+    uint8_t faction_roster[7];
 } smac_world_gen_opts;
 
 int smac_map_generate(const smac_rules *rules, const smac_world_gen_opts *opts,

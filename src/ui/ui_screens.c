@@ -455,6 +455,8 @@ int smac_ui_handle_menu_event(smac_ui_state *ui, smac_world *w, smac_seats *seat
         case SMAC_UI_MENU_FILES: smac_ui_open_files(ui); return 1;
         case SMAC_UI_MENU_HOTSEAT: smac_ui_open_hotseat(ui, seats_opt); return 1;
         case SMAC_UI_MENU_EDITOR: smac_ui_open_editor(ui, w); return 1;
+        case SMAC_UI_MENU_MODS: smac_ui_open_mods(ui); return 1;
+        case SMAC_UI_MENU_MULTIPLAYER: smac_ui_open_multiplayer(ui); return 1;
         case SMAC_UI_MENU_ORDERS:
             if (!smac_ui_open_orders(ui, w)) {
                 ui->screen = SMAC_UI_SCREEN_MAP;

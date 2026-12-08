@@ -195,6 +195,10 @@ typedef struct smac_iso_camera {
     uint8_t hide_grid; /* 0 draws tile grid outlines, 1 suppresses them. */
     uint16_t view_h; /* 0 = full vh; otherwise center vertically in [0, view_h). */
     uint32_t anim_tick; /* Presentation only; never touches simulation RNG. */
+    uint8_t show_yields;    /* 1 draws PRACX-style N/M/E tile yield badges on map. */
+    uint8_t colony_preview; /* 1 highlights 21-tile base work radius on hover/colony pod. */
+    uint8_t zoom_step;      /* 0..4 zoom preset index (default 2 = 80x40). */
+    uint8_t anim_enabled;   /* Presentation shimmer toggle; zero RNG impact. */
 } smac_iso_camera;
 
 void smac_iso_assets_init(smac_iso_assets *a);

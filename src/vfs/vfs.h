@@ -37,6 +37,10 @@ const char *smac_vfs_component(void);
  * file-vs-directory conflicts (including empty directories), and trees
  * exceeding the caps. Designed for static game installs. */
 smac_vfs *smac_vfs_open(const char *base_root, const char *overlay_root);
+enum { SMAC_VFS_MAX_OVERLAYS = 16 };
+smac_vfs *smac_vfs_open_overlays(const char *base_root,
+                                 const char *const *overlays,
+                                 size_t overlay_count);
 void smac_vfs_close(smac_vfs *vfs);
 
 size_t smac_vfs_count(const smac_vfs *vfs);

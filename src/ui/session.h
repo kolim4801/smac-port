@@ -15,6 +15,8 @@
 typedef struct smac_session_cfg {
     const char *data_dir;       /* owner installed tree root */
     const char *overlay_dir;
+    const char *const *overlay_dirs;
+    size_t overlay_dir_count;
     const char *map_rel;        /* optional relative .MP path inside data_dir */
     const char *scenario_rel;   /* optional relative .SC/.sav path inside data_dir (or absolute path if starts with '/') */
     const char *save_path;      /* optional disk path for Save/Load checkpoints */

@@ -27,7 +27,7 @@ enum {
     SMAC_RULES_BASE_PROJECT_SLOTS = 33,
     SMAC_RULES_EXP_FACILITY_SLOTS = 69,
     SMAC_RULES_EXP_PROJECT_SLOTS = 64,
-    SMAC_RULES_MAX_FACTIONS = 24,
+    SMAC_RULES_MAX_FACTIONS = 48,
     SMAC_RULES_MAX_MODS = 16,
     SMAC_RULES_FACTION_SECTION_LINES = 23,
     SMAC_RULES_TERRAIN_SLOTS = 20,
@@ -276,6 +276,7 @@ typedef struct smac_rules {
     size_t facility_count;
     smac_faction *factions;
     size_t faction_count;
+    size_t base_roster_count;
     smac_terrain_order *terrain;
     size_t terrain_count;
     smac_resource_info *resources;
@@ -302,6 +303,7 @@ typedef struct smac_rules {
  * the new rules. On error, leaves `*out` unchanged.
  */
 int smac_rules_load(const smac_vfs *vfs, const char *rules_relpath, smac_rules *out);
+int smac_rules_load_faction_roster(smac_rules *r, const smac_vfs *vfs);
 int smac_rules_validate(const smac_rules *r);
 int smac_rules_find_tech(const smac_rules *r, const char *id);
 void smac_rules_free(smac_rules *r);

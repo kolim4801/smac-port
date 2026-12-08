@@ -413,6 +413,8 @@ static int apply_start_screen(smac_session *s, const smac_session_cfg *cfg)
     case SMAC_UI_SCREEN_ENDING:
         s->ui.screen = (smac_ui_screen)cfg->start_screen;
         break;
+    case SMAC_UI_SCREEN_MODS: smac_ui_open_mods(&s->ui); break;
+    case SMAC_UI_SCREEN_MULTIPLAYER: smac_ui_open_multiplayer(&s->ui); break;
     default: return -1;
     }
     /* Keep private game screens behind the initial hotseat curtain. */
@@ -453,17 +455,24 @@ int smac_session_open(smac_session *s, const smac_session_cfg *cfg, smac_seats *
     if (cfg->vw > SIZE_MAX / sizeof(uint32_t) / cfg->vh) return -1;
 
     smac_session tmp = {0};
-    char overlay_buf[1024];
-    const char *overlay_root = NULL;
-    if (resolve_overlay_root(cfg, overlay_buf, sizeof(overlay_buf), &overlay_root) != 0)
-        goto fail;
-    tmp.vfs = smac_vfs_open(cfg->data_dir, overlay_root);
+    if (cfg->overlay_dir_count > 0 && cfg->overlay_dirs) {
+        tmp.vfs = smac_vfs_open_overlays(cfg->data_dir, cfg->overlay_dirs, cfg->overlay_dir_count);
+    } else {
+        char overlay_buf[1024];
+        const char *overlay_root = NULL;
+        if (resolve_overlay_root(cfg, overlay_buf, sizeof(overlay_buf), &overlay_root) != 0)
+            goto fail;
+        tmp.vfs = smac_vfs_open(cfg->data_dir, overlay_root);
+    }
     if (!tmp.vfs) goto fail;
 
     const char *rules_path = find_by_hash(tmp.vfs, cfg->use_expansion
                                          ? EXP_RULES_HASH : BASE_RULES_HASH);
     if (!rules_path || smac_rules_load(tmp.vfs, rules_path, &tmp.rules) != 0 ||
-        smac_rules_validate(&tmp.rules) != 0 || load_world(&tmp, cfg) != 0)
+        smac_rules_validate(&tmp.rules) != 0)
+        goto fail;
+    (void)smac_rules_load_faction_roster(&tmp.rules, tmp.vfs);
+    if (load_world(&tmp, cfg) != 0)
         goto fail;
 
     load_assets(&tmp, cfg);
@@ -476,6 +485,7 @@ int smac_session_open(smac_session *s, const smac_session_cfg *cfg, smac_seats *
     tmp.vh = cfg->vh;
     tmp.loaded = 1;
     smac_ui_init(&tmp.ui, &tmp.world, seats_opt, tmp.vw, tmp.vh);
+    snprintf(tmp.ui.data_dir, sizeof tmp.ui.data_dir, "%.255s", cfg->data_dir);
     tmp.ui.reveal_map = cfg->reveal_map;
     if (seats_opt && smac_ui_count_humans(&tmp.world) >= 2) {
         int i = 0;
@@ -702,8 +712,23 @@ int smac_session_tick(smac_session *s, uint32_t dt_ms)
             return 1;
         return 0;
     }
+    int dirty = 0;
+    if (s->ui.anim_unit_id && s->ui.anim_duration_ms > 0) {
+        s->ui.anim_progress_ms += dt_ms;
+        if (s->ui.anim_progress_ms >= s->ui.anim_duration_ms) {
+            s->ui.anim_unit_id = 0;
+            s->ui.anim_progress_ms = 0;
+        }
+        dirty = 1;
+    }
+    if (s->ui.fx_active && s->ui.fx_ticks_left > 0) {
+        --s->ui.fx_ticks_left;
+        if (s->ui.fx_ticks_left == 0)
+            s->ui.fx_active = 0;
+        dirty = 1;
+    }
     check_world_movie_triggers(s);
-    return s->movie.active ? 1 : 0;
+    return (s->movie.active || dirty) ? 1 : 0;
 }
 
 int smac_session_handle_event(smac_session *s, smac_seats *seats,
@@ -727,8 +752,25 @@ int smac_session_handle_event(smac_session *s, smac_seats *seats,
             return 0;
         }
     }
+    smac_ui_screen prev_screen = s->ui.screen;
     int handled = smac_ui_handle_event(&s->ui, &s->world, seats, ev);
     if (handled > 0) {
+        if (prev_screen == SMAC_UI_SCREEN_SETUP &&
+            s->ui.screen != SMAC_UI_SCREEN_SETUP &&
+            s->ui.screen != SMAC_UI_SCREEN_TITLE) {
+            for (uint8_t fid = 1; fid < SMAC_SIM_MAX_FACTIONS; ++fid) {
+                if (!s->world.factions[fid].active ||
+                    !s->world.factions[fid].file_stem[0])
+                    continue;
+                const char *fpcx = find_faction_pcx(s->vfs, s->world.factions[fid].file_stem);
+                uint8_t *fbuf = NULL;
+                size_t flen = 0;
+                if (fpcx && smac_vfs_read_file(s->vfs, fpcx, 8u * 1024u * 1024u, &fbuf, &flen) == 0) {
+                    smac_iso_assets_load_faction_pcx(&s->assets, fid, fbuf, flen);
+                    free(fbuf);
+                }
+            }
+        }
         if (ev->cmd == SMAC_CMD_MENU || ev->cmd == SMAC_CMD_SELECT)
             (void)smac_audio_play_cue(&s->audio, SMAC_AUDIO_CUE_MENU_CLICK);
         check_world_movie_triggers(s);

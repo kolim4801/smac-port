@@ -15,6 +15,7 @@
 #include "platform/platform.h"
 #include "render/render.h"
 #include "ui/session.h"
+#include "ui/internal.h"
 
 #include <SDL2/SDL.h>
 #include <ctype.h>
@@ -38,8 +39,69 @@ struct app {
 static void on_event(void *user, const void *sdl_event)
 {
   struct app *a = user;
+  const SDL_Event *ev = sdl_event;
 
   smac_input_handle_sdl(a->input, sdl_event);
+
+  if (a->has_session && ev && ev->type == SDL_KEYDOWN && !ev->key.repeat) {
+    SDL_Keymod mods = (SDL_Keymod)ev->key.keysym.mod;
+    SDL_Scancode sc = ev->key.keysym.scancode;
+
+    if (sc == SDL_SCANCODE_F11 && (mods & KMOD_SHIFT)) {
+      a->session.ui.prefs.shader_mode = (uint8_t)((a->session.ui.prefs.shader_mode + 1u) % 3u);
+      snprintf(a->session.ui.status_msg, sizeof a->session.ui.status_msg, "Shader: Sharp/Integer/CRT");
+      a->dirty = 1;
+      return;
+    }
+    if (sc == SDL_SCANCODE_F12) {
+      a->session.ui.screenshot_requested = 1;
+      a->dirty = 1;
+      return;
+    }
+    if (sc == SDL_SCANCODE_F1) {
+      a->session.ui.cheat_sheet_open = !a->session.ui.cheat_sheet_open;
+      a->dirty = 1;
+      return;
+    }
+    if (a->session.ui.screen == SMAC_UI_SCREEN_MAP) {
+      if (sc == SDL_SCANCODE_Y && !(mods & (KMOD_CTRL | KMOD_ALT))) {
+        a->session.ui.prefs.show_yields = !a->session.ui.prefs.show_yields;
+        a->session.ui.cam.show_yields = a->session.ui.prefs.show_yields;
+        snprintf(a->session.ui.status_msg, sizeof a->session.ui.status_msg, "Tile yields on/off");
+        a->dirty = 1;
+        return;
+      }
+      if (sc == SDL_SCANCODE_B && (mods & KMOD_ALT)) {
+        a->session.ui.prefs.colony_preview = !a->session.ui.prefs.colony_preview;
+        a->session.ui.cam.colony_preview = a->session.ui.prefs.colony_preview;
+        snprintf(a->session.ui.status_msg, sizeof a->session.ui.status_msg, "Colony preview on/off");
+        a->dirty = 1;
+        return;
+      }
+      if (sc == SDL_SCANCODE_Q && !(mods & (KMOD_CTRL | KMOD_ALT))) {
+        a->session.ui.radial_open = !a->session.ui.radial_open;
+        a->dirty = 1;
+        return;
+      }
+      if ((sc == SDL_SCANCODE_EQUALS || sc == SDL_SCANCODE_KP_PLUS || sc == SDL_SCANCODE_MINUS || sc == SDL_SCANCODE_KP_MINUS) && !(mods & KMOD_CTRL)) {
+        int next = (int)a->session.ui.cam.zoom_step + ((sc == SDL_SCANCODE_EQUALS || sc == SDL_SCANCODE_KP_PLUS) ? 1 : -1);
+        smac_ui_set_zoom_step(&a->session.ui.cam, (uint8_t)(next < 0 ? 0 : (next > 4 ? 4 : next)));
+        a->dirty = 1;
+        return;
+      }
+    }
+  }
+  if (a->has_session && ev && ev->type == SDL_CONTROLLERBUTTONDOWN) {
+    if (ev->cbutton.button == SDL_CONTROLLER_BUTTON_RIGHTSTICK) {
+      a->session.ui.cheat_sheet_open = !a->session.ui.cheat_sheet_open;
+      a->dirty = 1;
+    }
+    if (a->session.ui.screen == SMAC_UI_SCREEN_MAP &&
+        ev->cbutton.button == SDL_CONTROLLER_BUTTON_X) {
+      a->session.ui.radial_open = !a->session.ui.radial_open;
+      a->dirty = 1;
+    }
+  }
 }
 
 static void on_tick(void *user, uint32_t index)
@@ -77,6 +139,21 @@ static void on_tick(void *user, uint32_t index)
         q.type = SDL_QUIT;
         SDL_PushEvent(&q);
       }
+    }
+  }
+  if (a->has_session && a->session.ui.screenshot_requested) {
+    char path[1024];
+
+    a->session.ui.screenshot_requested = 0;
+    if (a->dirty) {
+      if (smac_session_render(&a->session) == 0)
+        a->dirty = 0;
+    }
+    if (snprintf(path, sizeof(path), "smac-shot-%u-%u.ppm",
+                 (unsigned)a->session.world.turn,
+                 (unsigned)a->session.ui.anim_tick) < (int)sizeof(path)) {
+      if (smac_session_write_ppm(&a->session, path) == 0)
+        snprintf(a->session.ui.status_msg, sizeof a->session.ui.status_msg, "Screenshot saved");
     }
   }
   if (a->has_session && a->audio_dev != 0) {
@@ -131,7 +208,7 @@ static void usage(FILE *out)
           "  --data-dir DIR     load real game data from read-only DIR\n"
           "  --overlay DIR      overlay directory overriding base data files\n"
           "  --ruleset R        smac|smax (default: smac)\n"
-          "  --screen NAME      map|title|setup|base|workshop|socio|diplo|council|datalinks|reports|ending\n"
+          "  --screen NAME      map|title|setup|base|workshop|socio|diplo|council|datalinks|reports|ending|mods|multiplayer\n"
           "  --map RELPATH      relative map path inside data-dir\n"
           "  --scenario PATH    scenario/save path (relative to data-dir or absolute)\n"
           "  --generate         generate a world (requires --data-dir, excludes --map and --scenario)\n"
@@ -351,6 +428,8 @@ int main(int argc, char **argv)
     {"--difficulty", 5, &scfg.gen_opts.difficulty},
   };
   const char *screenshot_path = NULL;
+  const char *overlays[SMAC_VFS_MAX_OVERLAYS];
+  size_t overlay_count = 0;
   smac_log_level lvl = SMAC_LOG_INFO;
   enum smac_render_path path = SMAC_RENDER_AUTO;
   int headless = 0;
@@ -451,7 +530,11 @@ int main(int argc, char **argv)
       continue;
     }
     if (strcmp(argv[i], "--overlay") == 0) {
-      scfg.overlay_dir = argv[++i];
+      if (overlay_count >= SMAC_VFS_MAX_OVERLAYS) {
+        fprintf(stderr, "smacport: too many overlays (max %d)\n", SMAC_VFS_MAX_OVERLAYS);
+        return 2;
+      }
+      overlays[overlay_count++] = argv[++i];
       continue;
     }
     if (strcmp(argv[i], "--ruleset") == 0) {
@@ -474,7 +557,8 @@ int main(int argc, char **argv)
         {"workshop", SMAC_UI_SCREEN_WORKSHOP}, {"socio", SMAC_UI_SCREEN_SOCIO},
         {"diplo", SMAC_UI_SCREEN_DIPLO}, {"council", SMAC_UI_SCREEN_COUNCIL},
         {"datalinks", SMAC_UI_SCREEN_DATALINKS}, {"reports", SMAC_UI_SCREEN_REPORTS},
-        {"ending", SMAC_UI_SCREEN_ENDING},
+        {"ending", SMAC_UI_SCREEN_ENDING}, {"mods", SMAC_UI_SCREEN_MODS},
+        {"multiplayer", SMAC_UI_SCREEN_MULTIPLAYER},
       };
       const char *v = argv[++i];
       size_t n = 0;
@@ -563,7 +647,7 @@ int main(int argc, char **argv)
     fprintf(stderr, "smacport: --screenshot requires --data-dir\n");
     return 2;
   }
-  if (scfg.overlay_dir != NULL && scfg.data_dir == NULL) {
+  if (overlay_count > 0 && scfg.data_dir == NULL) {
     fprintf(stderr, "smacport: --overlay requires --data-dir\n");
     return 2;
   }
@@ -627,6 +711,8 @@ int main(int argc, char **argv)
     scfg.vw = (unsigned)s.window_w;
     scfg.vh = (unsigned)s.window_h;
     scfg.save_path = save_path;
+    scfg.overlay_dirs = overlays;
+    scfg.overlay_dir_count = overlay_count;
     if (smac_session_open(&a.session, &scfg, smac_input_seats(a.input)) != 0) {
       smac_log(SMAC_LOG_ERROR, "session", "failed to open session from %s",
                scfg.data_dir);
@@ -634,6 +720,13 @@ int main(int argc, char **argv)
       goto cleanup;
     }
     a.has_session = 1;
+    a.session.ui.prefs.shader_mode = (uint8_t)s.shader_mode;
+    a.session.ui.prefs.ui_scale_pct = (uint8_t)s.ui_scale_pct;
+    a.session.ui.prefs.smart_ai = s.smart_ai ? 1u : 0u;
+    a.session.ui.prefs.bugfix_rules = s.bugfix_rules ? 1u : 0u;
+    a.session.ui.pending_smart_ai = a.session.ui.prefs.smart_ai;
+    a.session.ui.pending_bugfix_rules = a.session.ui.prefs.bugfix_rules;
+    a.session.ui.cam.anim_enabled = (!headless && ticks == 0) ? 1u : 0u;
     a.dirty = smac_session_render(&a.session) != 0;
     if (!headless && SDL_InitSubSystem(SDL_INIT_AUDIO) == 0) {
       SDL_AudioSpec want;

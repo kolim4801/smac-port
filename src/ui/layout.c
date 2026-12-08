@@ -11,10 +11,33 @@ static int32_t max_i32(int32_t a, int32_t b)
     return a > b ? a : b;
 }
 
+void smac_ui_set_zoom_step(smac_iso_camera *cam, uint8_t step)
+{
+    if (!cam) return;
+    if (step > 4) step = 4;
+    static const int16_t table[5][3] = {
+        {40, 20, 5}, {60, 30, 8}, {80, 40, 10}, {104, 52, 13}, {128, 64, 16}
+    };
+    cam->zoom_step = step;
+    cam->tile_w = table[step][0];
+    cam->tile_h = table[step][1];
+    cam->elev_px = table[step][2];
+}
+
 /* Integer scaling is an identity throughout the reference viewport. */
 static int32_t layout_scale(int32_t W, int32_t H)
 {
     return max_i32(1000, min_i32(W * 1000 / 1024, H * 1000 / 768));
+}
+
+static int32_t layout_scale_for_ui(const smac_ui_state *ui, int32_t W, int32_t H)
+{
+    int32_t s_pm = layout_scale(W, H);
+    if (ui && ui->prefs.ui_scale_pct > 100u && W > 1024) {
+        s_pm = s_pm * (int32_t)ui->prefs.ui_scale_pct / 100;
+        if (s_pm > 2500) s_pm = 2500;
+    }
+    return s_pm;
 }
 
 static int32_t scale_px(int32_t px, int32_t s_pm)
@@ -404,6 +427,27 @@ static void layout_hotseat(smac_ui_layout *out, int32_t W, int32_t H)
     layout_screen_buttons(panel, out->hotseat_btns, SMAC_UI_HOTSEAT_BTN_COUNT, s_pm);
 }
 
+static void layout_mods(smac_ui_layout *out, int32_t W, int32_t H)
+{
+    int32_t s_pm = layout_scale(W, H);
+    smac_ui_rect panel = layout_screen_panel(out, W, H);
+    if (panel.w < 160 || panel.h < 120) return;
+    out->mods_panel = panel;
+    int32_t pad = panel_pad(panel, s_pm);
+    layout_screen_rows(panel, panel.w - 2 * pad, out->mods_rows, SMAC_UI_MODS_VISIBLE_ROWS, s_pm);
+    layout_screen_buttons(panel, out->mods_btns, SMAC_UI_MODS_BTN_COUNT, s_pm);
+}
+
+static void layout_multiplayer(smac_ui_layout *out, int32_t W, int32_t H)
+{
+    int32_t s_pm = layout_scale(W, H);
+    smac_ui_rect panel = layout_screen_panel(out, W, H);
+    if (panel.w < 160 || panel.h < 120) return;
+    out->mp_panel = panel;
+    int32_t pad = panel_pad(panel, s_pm);
+    layout_screen_rows(panel, panel.w - 2 * pad, out->mp_rows, SMAC_UI_MP_VISIBLE_ROWS, s_pm);
+    layout_screen_buttons(panel, out->mp_btns, SMAC_UI_MP_BTN_COUNT, s_pm);
+}
 static void layout_editor(smac_ui_layout *out, int32_t W, int32_t H)
 {
     int32_t s_pm = layout_scale(W, H);
@@ -553,7 +597,7 @@ void smac_ui_compute_layout_for_ui(const smac_ui_state *ui, unsigned vw, unsigne
 
     int32_t W = (int32_t)(vw > 4096u ? 4096u : vw);
     int32_t H = (int32_t)(vh > 4096u ? 4096u : vh);
-    int32_t s_pm = layout_scale(W, H);
+    int32_t s_pm = layout_scale_for_ui(ui, W, H);
     out->hi_res = W > 1024 || H > 768;
     out->top_bar = (smac_ui_rect){0, 0, W, SMAC_UI_TOP_BAR_H};
     int32_t bottom_y = max_i32(0, H - SMAC_UI_BOTTOM_BAR_H);
@@ -728,6 +772,8 @@ void smac_ui_compute_layout_for_ui(const smac_ui_state *ui, unsigned vw, unsigne
     layout_files(out, W, H);
     layout_text_entry(out, W, H);
     layout_hotseat(out, W, H);
+    layout_mods(out, W, H);
+    layout_multiplayer(out, W, H);
     layout_editor(out, W, H);
     layout_title_setup(out, W, H);
 
@@ -852,7 +898,7 @@ const char *smac_ui_menu_label(unsigned idx)
         "Resume", "Save", "Load", "End Turn", "Social Eng.", "Design Workshop",
         "Commlink", "Council", "Unit Orders", "Research", "Datalinks", "Reports",
         "Preferences", "Save/Load Files", "Hotseat Seats", "Scenario Editor",
-        "Corner Market", "Retire", "Quit"
+        "Mods", "Multiplayer", "Corner Market", "Retire", "Quit"
     };
     return idx < SMAC_UI_MENU_COUNT ? labels[idx] : NULL;
 }

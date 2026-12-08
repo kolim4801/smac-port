@@ -72,12 +72,14 @@ static void draw_dialog_header(smac_iso_assets *assets, uint32_t *fb, unsigned v
 }
 
 static const char *const prefs_labels[SMAC_UI_PREFS_ROW_COUNT] = {
-    "Minimap", "Map Grid", "Confirm Actions", "Auto-Save Turn", "Pause End Turn"
+    "Minimap", "Map Grid", "Confirm Actions", "Auto-Save Turn", "Pause End Turn",
+    "Tile Yields", "Colony Radius", "Display Shader", "UI Scale",
+    "Smart AI", "Bugfix Rules", "Pad Prompts"
 };
 
 static const char *const prefs_buttons[SMAC_UI_PREFS_BTN_COUNT] = {"Defaults", "Close"};
 
-static void adjust_pref(smac_ui_state *ui)
+static void adjust_pref(smac_ui_state *ui, int dir)
 {
     switch (ui->prefs_row) {
     case 0: ui->show_minimap = !ui->show_minimap; break;
@@ -97,6 +99,42 @@ static void adjust_pref(smac_ui_state *ui)
         ui->prefs.pause_end_turn = !ui->prefs.pause_end_turn;
         if (!ui->prefs.pause_end_turn) ui->confirm_end_turn = 0;
         break;
+    case 5:
+        ui->prefs.show_yields = !ui->prefs.show_yields;
+        ui->cam.show_yields = ui->prefs.show_yields;
+        break;
+    case 6:
+        ui->prefs.colony_preview = !ui->prefs.colony_preview;
+        ui->cam.colony_preview = ui->prefs.colony_preview;
+        break;
+    case 7:
+        ui->prefs.shader_mode = (uint8_t)((ui->prefs.shader_mode + 3 + (dir < 0 ? -1 : 1)) % 3);
+        break;
+    case 8: {
+        int scales[4] = {100, 125, 150, 200};
+        int idx = 0;
+        for (int i = 0; i < 4; i++) {
+            if (ui->prefs.ui_scale_pct == (uint8_t)scales[i]) {
+                idx = i;
+                break;
+            }
+        }
+        idx = (idx + 4 + (dir < 0 ? -1 : 1)) % 4;
+        ui->prefs.ui_scale_pct = (uint8_t)scales[idx];
+        break;
+    }
+    case 9:
+        ui->prefs.smart_ai = !ui->prefs.smart_ai;
+        ui->pending_smart_ai = ui->prefs.smart_ai;
+        break;
+    case 10:
+        ui->prefs.bugfix_rules = !ui->prefs.bugfix_rules;
+        ui->pending_bugfix_rules = ui->prefs.bugfix_rules;
+        break;
+    case 11:
+        ui->prefs.pad_glyph_style = (uint8_t)((ui->prefs.pad_glyph_style + 3 + (dir < 0 ? -1 : 1)) % 3);
+        ui->pad_glyph_style = ui->prefs.pad_glyph_style;
+        break;
     }
 }
 
@@ -104,10 +142,9 @@ static int prefs_button(smac_ui_state *ui)
 {
     if (ui->prefs_btn_idx == 1) return show_screen(ui, SMAC_UI_SCREEN_MAP);
     ui->show_minimap = 0;
-    ui->prefs = (smac_ui_prefs){.show_grid = 1, .confirm_actions = 1,
-                               .autosave_turn = 0, .pause_end_turn = 0};
-    ui->cam.hide_grid = 0;
-    ui->menu_confirm_retire = ui->orders_confirm_disband = ui->confirm_end_turn = 0;
+    ui->prefs = (smac_ui_prefs){.show_grid = 1, .confirm_actions = 1, .ui_scale_pct = 100};
+    ui->cam.hide_grid = 0; ui->cam.show_yields = 0; ui->cam.colony_preview = 0;
+    ui->pad_glyph_style = 0; ui->pending_smart_ai = 0; ui->pending_bugfix_rules = 0;
     return dialog_status(ui, "Defaults restored");
 }
 
@@ -123,11 +160,12 @@ static int select_pref_pointer(smac_ui_state *ui, const smac_ui_layout *lay,
 {
     int32_t x = (int32_t)ev->x, y = (int32_t)ev->y;
     for (uint8_t row = 0; row < SMAC_UI_PREFS_ROW_COUNT; ++row) {
-        if (smac_ui_rect_contains(&lay->prefs_prev[row], x, y) ||
-            smac_ui_rect_contains(&lay->prefs_next[row], x, y)) {
+        int dir = smac_ui_rect_contains(&lay->prefs_prev[row], x, y) ? -1
+                : smac_ui_rect_contains(&lay->prefs_next[row], x, y) ? 1 : 0;
+        if (dir != 0) {
             ui->prefs_focus_zone = 0;
             ui->prefs_row = row;
-            adjust_pref(ui);
+            adjust_pref(ui, dir);
             return 1;
         }
     }
@@ -167,14 +205,14 @@ int smac_ui_handle_prefs_event(smac_ui_state *ui, const smac_ui_layout *lay,
     case SMAC_CMD_CURSOR_RIGHT:
         clear_pointer(ui);
         if (ui->prefs_focus_zone == 0)
-            adjust_pref(ui);
+            adjust_pref(ui, ev->cmd == SMAC_CMD_CURSOR_LEFT ? -1 : 1);
         else
             ui->prefs_btn_idx ^= 1;
         return 1;
     case SMAC_CMD_SELECT:
         if (ui->cursor_from_pointer) return select_pref_pointer(ui, lay, ev);
         if (ui->prefs_focus_zone == 1) return prefs_button(ui);
-        adjust_pref(ui);
+        adjust_pref(ui, 1);
         return 1;
     default:
         return 0;
@@ -188,16 +226,41 @@ void smac_ui_render_prefs(const smac_ui_state *ui, const smac_ui_layout *lay,
     if (panel.w <= 0 || panel.h <= 0) return;
     draw_dialog_header(assets, fb, vw, vh, panel, "Preferences");
 
-    const unsigned values[SMAC_UI_PREFS_ROW_COUNT] = {
-        ui->show_minimap, ui->prefs.show_grid, ui->prefs.confirm_actions,
-        ui->prefs.autosave_turn, ui->prefs.pause_end_turn
-    };
     for (unsigned row = 0; row < SMAC_UI_PREFS_ROW_COUNT; ++row) {
         smac_ui_rect prev = lay->prefs_prev[row], next = lay->prefs_next[row];
         smac_ui_rect label = {panel.x + 20, prev.y, prev.x - panel.x - 24, prev.h};
         smac_ui_rect value = {prev.x + prev.w, prev.y, next.x - prev.x - prev.w, prev.h};
         int focused = ui->prefs_focus_zone == 0 && ui->prefs_row == row;
-        const char *display = values[row] ? "On" : "Off";
+        char buf[32];
+        const char *display = "";
+
+        if (row < 7) {
+            unsigned val = 0;
+            switch (row) {
+                case 0: val = ui->show_minimap; break;
+                case 1: val = ui->prefs.show_grid; break;
+                case 2: val = ui->prefs.confirm_actions; break;
+                case 3: val = ui->prefs.autosave_turn; break;
+                case 4: val = ui->prefs.pause_end_turn; break;
+                case 5: val = ui->prefs.show_yields; break;
+                case 6: val = ui->prefs.colony_preview; break;
+            }
+            display = val ? "On" : "Off";
+        } else if (row == 7) {
+            const char *modes[] = {"Sharp", "Integer", "CRT"};
+            display = modes[ui->prefs.shader_mode % 3];
+        } else if (row == 8) {
+            snprintf(buf, sizeof buf, "%u%%", (unsigned)(ui->prefs.ui_scale_pct ? ui->prefs.ui_scale_pct : 100));
+            display = buf;
+        } else if (row == 9) {
+            display = ui->prefs.smart_ai ? "PlusAI" : "Classic";
+        } else if (row == 10) {
+            display = ui->prefs.bugfix_rules ? "Community" : "Classic";
+        } else {
+            const char *styles[] = {"Xbox", "PlayStation", "Nintendo"};
+            display = styles[ui->prefs.pad_glyph_style % 3];
+        }
+
         smac_ui_draw_label(assets, fb, vw, vh, label, prefs_labels[row], 0);
         smac_ui_draw_button(assets, fb, vw, vh, prev, "<", focused);
         smac_ui_draw_label(assets, fb, vw, vh, value, display, 1);

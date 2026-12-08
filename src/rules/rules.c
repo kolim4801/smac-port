@@ -1378,6 +1378,154 @@ int smac_rules_load(const smac_vfs *vfs, const char *rules_relpath, smac_rules *
     return 0;
 }
 
+static int roster_has_faction(const smac_rules *r, const char *stem, const char *key)
+{
+    for (size_t i = 0; i < r->faction_count; ++i) {
+        if (smac_txt_ieq(r->factions[i].file_stem, stem) ||
+            smac_txt_ieq(r->factions[i].section_key, key))
+            return 1;
+    }
+    return 0;
+}
+
+static int valid_faction(const smac_rules *r, const smac_faction *row);
+
+static int roster_append(smac_rules *r, smac_faction *cand)
+{
+    if (r->faction_count >= SMAC_RULES_MAX_FACTIONS ||
+        roster_has_faction(r, cand->file_stem, cand->section_key) ||
+        !valid_faction(r, cand)) {
+        smac_faction_free(cand);
+        return 0;
+    }
+    smac_faction *next = realloc(r->factions, (r->faction_count + 1) * sizeof *r->factions);
+    if (!next) {
+        smac_faction_free(cand);
+        return -1;
+    }
+    r->factions = next;
+    r->factions[r->faction_count++] = *cand;
+    memset(cand, 0, sizeof *cand);
+    return 0;
+}
+
+static const char *find_vfs_basename(const smac_vfs *vfs, const char *name)
+{
+    for (size_t i = 0, n = smac_vfs_count(vfs); i < n; ++i) {
+        const char *path = smac_vfs_entry_path(vfs, i);
+        const char *slash = strrchr(path, '/');
+        if (smac_txt_ieq(slash ? slash + 1 : path, name))
+            return path;
+    }
+    return NULL;
+}
+
+int smac_rules_load_faction_roster(smac_rules *r, const smac_vfs *vfs)
+{
+    if (!r || !vfs)
+        return -1;
+
+    if (!r->base_roster_count) r->base_roster_count = r->faction_count;
+
+    const char *alt = find_vfs_basename(vfs, r->is_expansion ? "alpha.txt" : "alphax.txt");
+    if (alt) {
+        uint8_t *buf = NULL;
+        smac_txt_doc doc = {0};
+        if (read_doc(vfs, alt, &buf, &doc) == 0) {
+            const smac_txt_section *sec;
+            const char *tags[] = {"FACTIONS", "NEWFACTIONS"};
+            for (size_t i = 0; i < 2; ++i) {
+                if (lookup_section(&doc, tags[i], i == 0, &sec) == 0 && sec) {
+                    for (size_t j = 0; j < sec->line_count; ++j) {
+                        smac_faction cand = {0};
+                        if (load_faction(vfs, sec->lines[j], &cand) == 0) {
+                            if (roster_append(r, &cand)) {
+                                smac_txt_free(&doc);
+                                free(buf);
+                                return -1;
+                            }
+                        } else {
+                            smac_faction_free(&cand);
+                        }
+                    }
+                }
+            }
+        }
+        smac_txt_free(&doc);
+        free(buf);
+    }
+
+    static const char *skip[] = {
+        "alpha.txt", "alphax.txt", "help.txt", "helpx.txt", "concept.txt",
+        "concepts.txt", "conceptx.txt", "tutor.txt", "script.txt", "scenario.txt",
+        "credits.txt", "readme.txt", "labels.txt", "interlude.txt", "blurbs.txt",
+        "blurbsx.txt", "prefs.txt"
+    };
+    for (size_t i = 0, n = smac_vfs_count(vfs); i < n && r->faction_count < SMAC_RULES_MAX_FACTIONS; ++i) {
+        const char *path = smac_vfs_entry_path(vfs, i);
+        const char *slash = strrchr(path, '/');
+        const char *base = slash ? slash + 1 : path;
+        size_t blen = strlen(base);
+        if (blen < 5 || !smac_txt_ieq(base + blen - 4, ".txt"))
+            continue;
+        int skipped = 0;
+        for (size_t j = 0; j < sizeof skip / sizeof skip[0]; ++j) {
+            if (smac_txt_ieq(base, skip[j])) {
+                skipped = 1;
+                break;
+            }
+        }
+        if (skipped)
+            continue;
+
+        char stem[SMAC_RULES_MAX_ID] = {0};
+        if (blen - 4 >= sizeof stem)
+            continue;
+        memcpy(stem, base, blen - 4);
+
+        if (roster_has_faction(r, stem, stem))
+            continue;
+
+        uint8_t *buf = NULL; size_t len = 0; if (smac_vfs_read_file(vfs, path, SMAC_TXT_MAX_FILE_BYTES, &buf, &len) != 0) { free(buf); continue; }
+
+        smac_txt_doc doc = {0};
+        const smac_txt_section *bases, *sec = NULL;
+        if (smac_txt_parse(buf, len, &doc) == 0 && lookup_section(&doc, "BASES", 1, &bases) == 0) {
+            for (size_t j = 0; j < doc.section_count; ++j) {
+                if (smac_txt_ieq(doc.sections[j].name, stem)) {
+                    sec = &doc.sections[j];
+                    break;
+                }
+            }
+            if (!sec) {
+                for (size_t j = 0; j < doc.section_count; ++j) {
+                    const smac_txt_section *s = &doc.sections[j];
+                    if (s->line_count == SMAC_RULES_FACTION_SECTION_LINES &&
+                        !smac_txt_ieq(s->name, "BASES") && !smac_txt_ieq(s->name, "WATERBASES")) {
+                        sec = s;
+                        break;
+                    }
+                }
+            }
+            if (sec) {
+                smac_faction cand = {0};
+                if (COPY(cand.file_stem, stem) == 0 && COPY(cand.section_key, sec->name) == 0 && parse_faction_doc(&cand, &doc) == 0) {
+                    if (roster_append(r, &cand)) {
+                        smac_txt_free(&doc);
+                        free(buf);
+                        return -1;
+                    }
+                } else {
+                    smac_faction_free(&cand);
+                }
+            }
+        }
+        smac_txt_free(&doc);
+        free(buf);
+    }
+    return 0;
+}
+
 static int valid_preq(const smac_rules *r, const char *id, size_t id_cap, int32_t idx)
 {
     int32_t expected = 0;

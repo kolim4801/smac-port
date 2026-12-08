@@ -31,7 +31,9 @@ typedef enum smac_ui_screen {
     SMAC_UI_SCREEN_HOTSEAT,
     SMAC_UI_SCREEN_EDITOR,
     SMAC_UI_SCREEN_TITLE,
-    SMAC_UI_SCREEN_SETUP
+    SMAC_UI_SCREEN_SETUP,
+    SMAC_UI_SCREEN_MODS,
+    SMAC_UI_SCREEN_MULTIPLAYER
 } smac_ui_screen;
 
 enum {
@@ -60,6 +62,8 @@ enum {
     SMAC_UI_MENU_FILES,
     SMAC_UI_MENU_HOTSEAT,
     SMAC_UI_MENU_EDITOR,
+    SMAC_UI_MENU_MODS,
+    SMAC_UI_MENU_MULTIPLAYER,
     SMAC_UI_MENU_CORNER_MARKET,
     SMAC_UI_MENU_RETIRE,
     SMAC_UI_MENU_QUIT,
@@ -82,6 +86,13 @@ typedef struct smac_ui_prefs {
     uint8_t confirm_actions;
     uint8_t autosave_turn;
     uint8_t pause_end_turn;
+    uint8_t show_yields;
+    uint8_t colony_preview;
+    uint8_t shader_mode;
+    uint8_t ui_scale_pct;
+    uint8_t smart_ai;
+    uint8_t bugfix_rules;
+    uint8_t pad_glyph_style;
 } smac_ui_prefs;
 
 typedef enum smac_ui_text_purpose {
@@ -187,6 +198,24 @@ typedef struct smac_ui_state {
     char editor_last_map_file[48];
     char editor_last_faction_file[48];
     char status_msg[96];
+    uint32_t anim_unit_id;
+    int32_t anim_from_x, anim_from_y, anim_to_x, anim_to_y;
+    uint16_t anim_progress_ms, anim_duration_ms;
+    uint8_t fx_active, fx_is_psi, fx_ticks_left;
+    int32_t fx_from_x, fx_from_y, fx_to_x, fx_to_y;
+    char fx_banner[64];
+    uint8_t radial_open, radial_cursor;
+    uint8_t cheat_sheet_open, pad_glyph_style;
+    uint8_t autosave_slot, screenshot_requested;
+    uint8_t pending_smart_ai, pending_bugfix_rules;
+    uint8_t setup_roster[7];
+    uint8_t mods_focus_zone, mods_cursor, mods_btn_idx, mods_count, mods_apply_requested;
+    uint8_t mods_enabled[16];
+    char mods_names[16][64];
+    char data_dir[256];
+    uint8_t mp_focus_zone, mp_cursor, mp_btn_idx, mp_mode, mp_connected, mp_ready, mp_peer_count;
+    uint16_t mp_port;
+    char mp_host[64], mp_player_name[32], mp_status[96], mp_peers[7][48];
 } smac_ui_state;
 
 void smac_ui_init(smac_ui_state *ui, const smac_world *w, smac_seats *seats_opt,

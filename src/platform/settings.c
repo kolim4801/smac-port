@@ -103,6 +103,10 @@ static void apply(smac_settings *s, const char *sec, const char *key, const char
       apply_bool(val, &s->fullscreen, "video.fullscreen");
     else if (eq_ci(key, "vsync"))
       apply_bool(val, &s->vsync, "video.vsync");
+    else if (eq_ci(key, "shader_mode"))
+      apply_ll(val, 0, 2, &s->shader_mode, "video.shader_mode");
+    else if (eq_ci(key, "ui_scale_pct"))
+      apply_ll(val, 100, 200, &s->ui_scale_pct, "video.ui_scale_pct");
     /* unknown keys ignored: forward compatibility with future versions */
   } else if (eq_ci(sec, "game")) {
     if (eq_ci(key, "tick_hz")) {
@@ -117,7 +121,10 @@ static void apply(smac_settings *s, const char *sec, const char *key, const char
         s->max_catchup = (uint32_t)clamp_i32(x, 1, 60, "game.max_catchup");
       else
         smac_log(SMAC_LOG_WARN, "settings", "game.max_catchup: not an integer (%s) — kept", val);
-    }
+    } else if (eq_ci(key, "smart_ai"))
+      apply_bool(val, &s->smart_ai, "game.smart_ai");
+    else if (eq_ci(key, "bugfix_rules"))
+      apply_bool(val, &s->bugfix_rules, "game.bugfix_rules");
   } else if (eq_ci(sec, "audio")) {
     if (eq_ci(key, "volume"))
       apply_ll(val, 0, 100, &s->audio_volume, "audio.volume");
@@ -227,8 +234,12 @@ void smac_settings_defaults(smac_settings *s)
   s->window_h = 768;
   s->fullscreen = 0;
   s->vsync = 1;
+  s->shader_mode = 0;
+  s->ui_scale_pct = 100;
   s->tick_hz = 60;
   s->max_catchup = 5;
+  s->smart_ai = 0;
+  s->bugfix_rules = 0;
   s->audio_volume = 100;
   memcpy(s->language, "en", 3);
 }

@@ -204,10 +204,14 @@ void smac_ui_init(smac_ui_state *ui, const smac_world *w, smac_seats *seats,
         .screen = SMAC_UI_SCREEN_MAP, .pointer_device = -1, .anim_tick = 0,
         .setup_world_size = 2, .setup_difficulty = 2,
         .cam = {.tile_w = SMAC_ISO_DEFAULT_TILE_W, .tile_h = SMAC_ISO_DEFAULT_TILE_H,
-                .elev_px = SMAC_ISO_DEFAULT_ELEV_PX}};
+                .elev_px = SMAC_ISO_DEFAULT_ELEV_PX, .zoom_step = 2}};
     ui->prefs = (smac_ui_prefs){.show_grid = 1, .confirm_actions = 1, .autosave_turn = 0,
-                              .pause_end_turn = 0};
+                              .pause_end_turn = 0, .ui_scale_pct = 100};
     ui->cam.hide_grid = 0;
+    for (uint8_t i = 0; i < 7; ++i) ui->setup_roster[i] = i;
+    if (w && w->rules && w->rules->faction_count >= 14 && w->rules->is_expansion) {
+        for (uint8_t i = 0; i < 7; ++i) ui->setup_roster[i] = (uint8_t)(7u + i);
+    }
     snapshot_seats(ui, seats);
     if (!w) return;
     if (w->victory_type && !w->game_continued) {
@@ -326,6 +330,18 @@ int smac_ui_end_turn_and_advance(smac_ui_state *ui, smac_world *w, smac_seats *s
     if (smac_world_end_turn(w) != 0) return -1;
     if (ui->prefs.autosave_turn && ui->save_path[0] != '\0')
         (void)smac_ui_do_save(ui, w);
+    else if (ui->prefs.autosave_turn && ui->save_dir[0] != '\0') {
+        char old_path[sizeof ui->save_path], old_msg[sizeof ui->status_msg];
+        memcpy(old_path, ui->save_path, sizeof old_path);
+        memcpy(old_msg, ui->status_msg, sizeof old_msg);
+        ui->autosave_slot = (uint8_t)((ui->autosave_slot % 3u) + 1u);
+        if (snprintf(ui->save_path, sizeof ui->save_path, "%s/autosave_%u.smacsim",
+                     ui->save_dir, (unsigned)ui->autosave_slot) < (int)sizeof ui->save_path) {
+            (void)smac_ui_do_save(ui, w);
+        }
+        memcpy(ui->save_path, old_path, sizeof ui->save_path);
+        memcpy(ui->status_msg, old_msg, sizeof ui->status_msg);
+    }
     if (w->turn != prev_turn && (!w->victory_type || w->game_continued)) {
         if (seats_opt) smac_seats_set_active(seats_opt, 0);
         (void)smac_world_ai_run_native_turn(w, NULL);
@@ -408,7 +424,17 @@ static int activate_tile(smac_ui_state *ui, smac_world *w, smac_seats *seats, in
         if (smac_world_step(w, u->x, u->y, dir, &nx, &ny) || nx != x || ny != y) continue;
         if (smac_ui_open_probe(ui, w, u->id, x, y)) return 1;
         smac_combat_result combat = {0};
+        int32_t fx = u->x, fy = u->y; uint32_t moved_id = u->id;
+        const smac_sim_proto *mp = u->proto_id < w->proto_count ? &w->protos[u->proto_id] : NULL;
+        int is_psi = mp && mp->is_psi_weapon;
         if (!smac_world_move_unit(w, u->id, dir, &combat)) {
+            if (combat.happened) {
+                smac_ui_record_combat_fx(ui, fx, fy, x, y, is_psi,
+                    combat.base_captured ? "BASE CAPTURED" :
+                    !smac_ui_find_unit(w, moved_id) ? "UNIT LOST" : "COMBAT WON");
+            } else {
+                smac_ui_record_move_fx(ui, moved_id, fx, fy, x, y);
+            }
             if (w->victory_type && !w->game_continued) {
                 smac_ui_enter_ending(ui, w, seats);
                 return 1;
@@ -454,14 +480,49 @@ static void pan(smac_iso_camera *cam, const smac_world *w, int32_t dx, int32_t d
     cam->center_x = smac_world_wrap_x(w, (int32_t)(new_x % w->axis_x));
     cam->center_y = (int32_t)new_y;
 }
+static void cycle_setup_roster(smac_ui_state *ui, const smac_rules *r, int dir)
+{
+    if (!ui || !r || !r->faction_count) return;
+    uint8_t slot = ui->setup_faction_idx < 7 ? ui->setup_faction_idx : 0;
+    size_t n = r->faction_count;
+    size_t cand = (ui->setup_roster[slot] + n + (dir < 0 ? n - 1 : 1)) % n;
+    for (size_t i = 0; i < n; ++i) {
+        int taken = 0;
+        for (int j = 0; j < 7 && j < (int)n; ++j) {
+            if (j != slot && ui->setup_roster[j] == cand) { taken = 1; break; }
+        }
+        if (!taken) { ui->setup_roster[slot] = (uint8_t)cand; return; }
+        cand = (cand + n + (dir < 0 ? n - 1 : 1)) % n;
+    }
+}
 static int launch_setup(smac_ui_state *ui, smac_world *w, smac_seats *seats)
 {
     if (!w->rules || ui->setup_faction_idx >= SMAC_UI_SETUP_FACTION_COUNT ||
-        ui->setup_faction_idx >= w->rules->faction_count)
+        ui->setup_roster[ui->setup_faction_idx] >= w->rules->faction_count)
         return status(ui, "Faction unavailable");
     smac_world_gen_opts opts = {.world_size_idx = ui->setup_world_size,
         .difficulty = ui->setup_difficulty, .ocean_level = 1, .erosion_level = 1,
         .cloud_cover = 1, .native_life = 1, .game_rules = SMAC_RULE_DEFAULT_VICTORY};
+    opts.has_faction_roster = (w->rules->faction_count >= 7) ? 1 : 0;
+    for (int i = 0; i < 7; ++i) {
+        opts.faction_roster[i] = (ui->setup_roster[i] < w->rules->faction_count)
+            ? ui->setup_roster[i] : (uint8_t)(i % w->rules->faction_count);
+    }
+    if (opts.has_faction_roster) {
+        for (int i = 0; i < 7; ++i) {
+            for (int j = 0; j < i; ++j) {
+                if (opts.faction_roster[i] == opts.faction_roster[j]) {
+                    for (uint8_t k = 0; k < w->rules->faction_count; ++k) {
+                        int used = 0;
+                        for (int m = 0; m < 7; ++m) {
+                            if (m != i && opts.faction_roster[m] == k) { used = 1; break; }
+                        }
+                        if (!used) { opts.faction_roster[i] = k; break; }
+                    }
+                }
+            }
+        }
+    }
     uint8_t humans = (uint8_t)(1u << (ui->setup_faction_idx + 1));
     if (smac_world_init_generated(w, w->rules, &opts, w->rng.s[0], humans) != 0)
         return status(ui, "World generation failed");
@@ -529,6 +590,12 @@ static int handle_title_setup_event(smac_ui_state *ui, smac_world *w, smac_seats
             ui->setup_focus_zone = (ui->setup_focus_zone + (back ? 3 : 1)) % 4;
         else adjust_setup(ui, back ? -1 : 1);
         return 1;
+    case SMAC_CMD_ZOOM_IN: case SMAC_CMD_ZOOM_OUT:
+        if (!title) {
+            cycle_setup_roster(ui, w->rules, ev->cmd == SMAC_CMD_ZOOM_IN ? 1 : -1);
+            return 1;
+        }
+        return 0;
     case SMAC_CMD_SELECT:
         if (ui->cursor_from_pointer) {
             int32_t x = (int32_t)ev->x, y = (int32_t)ev->y;
@@ -541,8 +608,13 @@ static int handle_title_setup_event(smac_ui_state *ui, smac_world *w, smac_seats
             } else {
                 for (uint8_t i = 0; i < SMAC_UI_SETUP_FACTION_COUNT; ++i) {
                     if (!smac_ui_rect_contains(&lay->setup_faction_cards[i], x, y)) continue;
-                    ui->setup_focus_zone = 0;
-                    ui->setup_faction_idx = i;
+                    if (ui->setup_focus_zone == 0 && ui->setup_faction_idx == i &&
+                        w->rules && w->rules->faction_count > 7) {
+                        cycle_setup_roster(ui, w->rules, 1);
+                    } else {
+                        ui->setup_focus_zone = 0;
+                        ui->setup_faction_idx = i;
+                    }
                     return 1;
                 }
                 const smac_ui_rect *arrows[] = {&lay->setup_world_prev, &lay->setup_world_next,
@@ -576,6 +648,71 @@ static int handle_title_setup_event(smac_ui_state *ui, smac_world *w, smac_seats
     }
 }
 
+static int ci_contains(const char *s, const char *sub) {
+    if (!s || !sub) return 0;
+    size_t sub_len = strlen(sub);
+    if (!sub_len) return 1;
+    for (; *s; s++) {
+        size_t i = 0;
+        for (; i < sub_len && s[i]; i++) {
+            char c1 = s[i], c2 = sub[i];
+            if (c1 >= 'A' && c1 <= 'Z') c1 = (char)(c1 + ('a' - 'A'));
+            if (c2 >= 'A' && c2 <= 'Z') c2 = (char)(c2 + ('a' - 'A'));
+            if (c1 != c2) break;
+        }
+        if (i == sub_len) return 1;
+    }
+    return 0;
+}
+
+static int apply_radial_order(smac_ui_state *ui, smac_world *w) {
+    uint32_t uid = ui->selected_unit_id;
+    if (!uid) return status(ui, "No selected unit");
+    switch (ui->radial_cursor % 8u) {
+    case 0:
+        smac_ui_select_next_unit(ui, w);
+        return 1;
+    case 1:
+        return smac_world_set_unit_order(w, uid, SMAC_ORDER_HOLD) ? status(ui, "Order failed") : status(ui, "Hold");
+    case 2:
+        return smac_world_ai_automate_unit(w, uid) ? status(ui, "Cannot automate") : status(ui, "Automated");
+    case 3:
+    case 4:
+    case 5:
+        if (w->rules && w->rules->terrain) {
+            uint8_t slot_idx = (uint8_t)(ui->radial_cursor % 8u);
+            const char *target_sub = slot_idx == 3 ? "road" : (slot_idx == 4 ? "farm" : "mine");
+            const char *alt_sub = slot_idx == 4 ? "kelp" : NULL;
+            for (uint32_t slot = 0; slot < w->rules->terrain_count; slot++) {
+                const char *name = w->rules->terrain[slot].name;
+                const char *sea_name = w->rules->terrain[slot].sea_name;
+                int match = (name && (ci_contains(name, target_sub) || (alt_sub && ci_contains(name, alt_sub)))) ||
+                            (sea_name && (ci_contains(sea_name, target_sub) || (alt_sub && ci_contains(sea_name, alt_sub))));
+                if (match && smac_world_can_terraform(w, uid, (uint8_t)slot)) {
+                    return smac_world_start_terraform(w, uid, (uint8_t)slot);
+                }
+            }
+        }
+        return status(ui, "Cannot terraform");
+    case 6: {
+        uint32_t bid = 0;
+        if (!smac_world_found_base(w, uid, NULL, &bid)) {
+            ui->selected_unit_id = 0;
+            return status(ui, "Base founded");
+        }
+        return status(ui, "Cannot found base");
+    }
+    case 7:
+        if (!smac_world_disband_unit(w, uid)) {
+            ui->selected_unit_id = 0;
+            return status(ui, "Unit disbanded");
+        }
+        return status(ui, "Cannot disband");
+    default:
+        return 0;
+    }
+}
+
 static int handle_active_screen_event(smac_ui_state *ui, smac_world *w, smac_seats *seats,
                                       const smac_input_event *ev, const smac_device *dev) {
     if (ev->cmd == SMAC_CMD_CURSOR || (dev && dev->kind == SMAC_DEV_TOUCH &&
@@ -594,6 +731,8 @@ static int handle_active_screen_event(smac_ui_state *ui, smac_world *w, smac_sea
         return smac_ui_handle_ending_event(ui, w, seats, &lay, ev);
     if (ui->screen == SMAC_UI_SCREEN_TITLE || ui->screen == SMAC_UI_SCREEN_SETUP)
         return handle_title_setup_event(ui, w, seats, &lay, ev);
+    if (ui->screen == SMAC_UI_SCREEN_MODS) return smac_ui_handle_mods_event(ui, w, seats, &lay, ev);
+    if (ui->screen == SMAC_UI_SCREEN_MULTIPLAYER) return smac_ui_handle_multiplayer_event(ui, w, seats, &lay, ev);
     if (!live_human(w, w->active_faction)) return 0;
     if (ui->screen == SMAC_UI_SCREEN_BASE) return smac_ui_handle_base_event(ui, w, &lay, ev);
     if (ui->screen == SMAC_UI_SCREEN_MENU) return smac_ui_handle_menu_event(ui, w, seats, &lay, ev);
@@ -625,6 +764,28 @@ static int handle_active_screen_event(smac_ui_state *ui, smac_world *w, smac_sea
         return smac_ui_handle_editor_event(ui, w, seats, &lay, ev);
     if (ui->screen == SMAC_UI_SCREEN_MAP && ui->editor_paint_mode)
         return smac_ui_handle_editor_map_event(ui, w, seats, &lay, ev);
+    if (ui->cheat_sheet_open && (ev->cmd == SMAC_CMD_CANCEL || ev->cmd == SMAC_CMD_NAV_BACK)) {
+        ui->cheat_sheet_open = 0;
+        return 1;
+    }
+    if (ui->radial_open) {
+        if (ev->cmd == SMAC_CMD_CURSOR_UP || ev->cmd == SMAC_CMD_CURSOR_LEFT) {
+            ui->radial_cursor = (uint8_t)((ui->radial_cursor + 7u) % 8u);
+            return 1;
+        }
+        if (ev->cmd == SMAC_CMD_CURSOR_DOWN || ev->cmd == SMAC_CMD_CURSOR_RIGHT) {
+            ui->radial_cursor = (uint8_t)((ui->radial_cursor + 1u) % 8u);
+            return 1;
+        }
+        if (ev->cmd == SMAC_CMD_SELECT) {
+            ui->radial_open = 0;
+            return apply_radial_order(ui, w);
+        }
+        if (ev->cmd == SMAC_CMD_CANCEL || ev->cmd == SMAC_CMD_NAV_BACK || ev->cmd == SMAC_CMD_MENU) {
+            ui->radial_open = 0;
+            return 1;
+        }
+    }
     switch (ev->cmd) {
     case SMAC_CMD_MENU: return bar_action(ui, w, seats, SMAC_UI_BAR_MENU);
     case SMAC_CMD_MAP_TOGGLE: ui->show_minimap = !ui->show_minimap; return 1;
@@ -639,12 +800,19 @@ static int handle_active_screen_event(smac_ui_state *ui, smac_world *w, smac_sea
     case SMAC_CMD_PAN: pan(&ui->cam, w, (int32_t)ev->dx, (int32_t)ev->dy); return 1;
     case SMAC_CMD_ZOOM: case SMAC_CMD_ZOOM_IN: case SMAC_CMD_ZOOM_OUT: {
         float width = ui->cam.tile_w;
-        if (ev->cmd == SMAC_CMD_ZOOM) width *= ev->zoom;
-        else width += ev->cmd == SMAC_CMD_ZOOM_IN ? 16 : -16;
-        ui->cam.tile_w = !(width >= 32) ? 32 : width > 128 ? 128 : (uint16_t)width;
-        ui->cam.tile_h = ui->cam.tile_w / 2;
-        ui->cam.elev_px = ui->cam.tile_w / 8;
-        return 1;
+        if (ev->cmd == SMAC_CMD_ZOOM) {
+            width *= ev->zoom;
+            ui->cam.tile_w = !(width >= 32) ? 32 : width > 128 ? 128 : (uint16_t)width;
+            ui->cam.tile_h = ui->cam.tile_w / 2;
+            ui->cam.elev_px = ui->cam.tile_w / 8;
+            return 1;
+        } else {
+            int step = (int)ui->cam.zoom_step + (ev->cmd == SMAC_CMD_ZOOM_IN ? 1 : -1);
+            if (step < 0) step = 0;
+            if (step > 4) step = 4;
+            smac_ui_set_zoom_step(&ui->cam, (uint8_t)step);
+            return 1;
+        }
     }
     case SMAC_CMD_CONTEXT:
         ui->cursor_from_pointer = 0;

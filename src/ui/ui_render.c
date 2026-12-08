@@ -29,6 +29,60 @@ static uint32_t scale_rgba(uint32_t rgba, unsigned pct)
     return (r << 24) | (g << 16) | (b << 8) | (rgba & 0xFFu);
 }
 
+void smac_ui_apply_shader_fb(uint32_t *fb, unsigned vw, unsigned vh, uint8_t shader_mode)
+{
+    if (!fb || !vw || !vh || shader_mode == 0u) return;
+    if (shader_mode == 1u) {
+        for (size_t i = 0; i < (size_t)vw * vh; ++i) {
+            uint32_t c = fb[i];
+            uint32_t r = (c >> 24) & 0xFFu;
+            uint32_t g = (c >> 16) & 0xFFu;
+            uint32_t b = (c >> 8) & 0xFFu;
+            r = r < 128u ? (r * 90u / 100u) : (r + (255u - r) * 10u / 100u);
+            g = g < 128u ? (g * 90u / 100u) : (g + (255u - g) * 10u / 100u);
+            b = b < 128u ? (b * 90u / 100u) : (b + (255u - b) * 10u / 100u);
+            fb[i] = (r << 24) | (g << 16) | (b << 8) | 0xFFu;
+        }
+    } else if (shader_mode == 2u) {
+        for (unsigned y = 0; y < vh; ++y) {
+            for (unsigned x = 0; x < vw; ++x) {
+                uint32_t *px = &fb[y * vw + x];
+                if ((y & 1u)) {
+                    *px = scale_rgba(*px, 78);
+                } else if ((x % 3u) == 0u) {
+                    *px = scale_rgba(*px, 94);
+                }
+                *px = (*px & 0xFFFFFF00u) | 0xFFu;
+            }
+        }
+    }
+}
+
+void smac_ui_record_move_fx(smac_ui_state *ui, uint32_t unit_id, int32_t fx, int32_t fy, int32_t tx, int32_t ty)
+{
+    if (!ui) return;
+    ui->anim_unit_id = unit_id;
+    ui->anim_from_x = fx;
+    ui->anim_from_y = fy;
+    ui->anim_to_x = tx;
+    ui->anim_to_y = ty;
+    ui->anim_progress_ms = 0;
+    ui->anim_duration_ms = 180;
+}
+
+void smac_ui_record_combat_fx(smac_ui_state *ui, int32_t fx, int32_t fy, int32_t tx, int32_t ty, int is_psi, const char *banner)
+{
+    if (!ui) return;
+    ui->fx_active = 1;
+    ui->fx_is_psi = is_psi ? 1 : 0;
+    ui->fx_ticks_left = 14;
+    ui->fx_from_x = fx;
+    ui->fx_from_y = fy;
+    ui->fx_to_x = tx;
+    ui->fx_to_y = ty;
+    snprintf(ui->fx_banner, sizeof(ui->fx_banner), "%s", banner ? banner : "");
+}
+
 void smac_ui_draw_panel(uint32_t *fb, unsigned vw, unsigned vh, smac_ui_rect r,
                        uint32_t bg_rgba, uint32_t border_rgba)
 {
@@ -1827,28 +1881,49 @@ static void draw_setup(canvas c, const smac_ui_layout *lay, const smac_ui_state 
     if (c.assets && c.assets->pickfac_bg.rgba)
         smac_iso_blit_sprite(c.fb, c.vw, c.vh, &c.assets->pickfac_bg,
             p.x + p.w - 20 - header_w, p.y + 6, (uint32_t)header_w, (uint32_t)header_h);
+    char header_txt[64];
+    snprintf(header_txt, sizeof header_txt, "START GAME - SELECT FACTION%s",
+             (w->rules && w->rules->faction_count > 7) ? " (48 loaded - Click active to swap)" : "");
     draw_label_ex(c.assets, SMAC_ISO_FONT_BOLD, c.fb, c.vw, c.vh,
         (smac_ui_rect){p.x + 20, p.y + 6, p.w - 40 - header_w, header_h},
-        "START GAME - SELECT FACTION", 1, ink);
+        header_txt, 1, ink);
     unsigned selected = ui->setup_faction_idx < SMAC_UI_SETUP_FACTION_COUNT
         ? ui->setup_faction_idx : 0;
     for (unsigned i = 0; i < SMAC_UI_SETUP_FACTION_COUNT; ++i) {
         smac_ui_rect r = lay->setup_faction_cards[i];
-        const smac_faction *fac = smac_world_faction_rules(w, (uint8_t)(i + 1));
+        size_t ridx = (w->rules && ui->setup_roster[i] < w->rules->faction_count) ? ui->setup_roster[i] : i;
+        const smac_faction *fac = (w->rules && ridx < w->rules->faction_count) ? &w->rules->factions[ridx] : smac_world_faction_rules(w, (uint8_t)(i + 1));
+        int art_idx = (int)(i + 1);
+        if (c.assets && fac) {
+            for (int k = 1; k < 8; ++k) {
+                if (w->factions[k].active && strcmp(w->factions[k].file_stem, fac->file_stem) == 0) {
+                    art_idx = k; break;
+                }
+            }
+        }
         panel(c, r, selected == i ? 0x26445CFFu : button_bg,
               selected == i && ui->setup_focus_zone == 0 ? focus : 0x314E2CFFu);
         int32_t size = r.h - 8;
         int32_t max_size = smac_ui_scale_px(40, c.vw, c.vh);
         if (size > max_size) size = max_size;
         if (c.assets && size > 0)
-            smac_iso_blit_sprite(c.fb, c.vw, c.vh, &c.assets->faction_art[i + 1].logo,
+            smac_iso_blit_sprite(c.fb, c.vw, c.vh, &c.assets->faction_art[art_idx].logo,
                 r.x + 4, r.y + 4, (uint32_t)size, (uint32_t)size);
         smac_ui_rect text = {r.x + size + 12, r.y, r.w - size - 16, r.h};
         smac_ui_draw_label_color(c.assets, c.fb, c.vw, c.vh, text, fac ? (fac->formal_name[0] ? fac->formal_name : fac->file_stem) : "Unavailable", 0, selected == i ? ink : 0xB8CAD8FFu);
     }
-    const smac_faction *fac = smac_world_faction_rules(w, (uint8_t)(selected + 1));
+    size_t ridx = (w->rules && ui->setup_roster[selected] < w->rules->faction_count) ? ui->setup_roster[selected] : selected;
+    const smac_faction *fac = (w->rules && ridx < w->rules->faction_count) ? &w->rules->factions[ridx] : smac_world_faction_rules(w, (uint8_t)(selected + 1));
+    int art_idx = (int)(selected + 1);
+    if (c.assets && fac) {
+        for (int k = 1; k < 8; ++k) {
+            if (w->factions[k].active && strcmp(w->factions[k].file_stem, fac->file_stem) == 0) {
+                art_idx = k; break;
+            }
+        }
+    }
     if (c.assets) {
-        const smac_iso_faction_art *art = &c.assets->faction_art[selected + 1];
+        const smac_iso_faction_art *art = &c.assets->faction_art[art_idx];
         draw_setup_sprite(c, lay->setup_portrait, &art->portrait_diplo);
         draw_setup_sprite(c, lay->setup_logo, &art->logo);
     } else {
@@ -1905,11 +1980,95 @@ static void draw_setup(canvas c, const smac_ui_layout *lay, const smac_ui_state 
     button(c, lay->setup_btns[1], "Back", ui->setup_focus_zone == 3 && ui->setup_btn_idx == 1);
 }
 
+static void draw_unit_fx(canvas c, const smac_ui_layout *lay, const smac_ui_state *ui, const smac_world *w, const smac_iso_camera *cam, uint8_t map_viewer)
+{
+    int32_t max_y = lay->has_console ? lay->bottom_bar.y : (int32_t)c.vh;
+    if (ui->anim_unit_id && ui->anim_duration_ms > 0 && ui->anim_progress_ms < ui->anim_duration_ms) {
+        int32_t x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+        if (smac_iso_tile_to_screen(w, cam, map_viewer, ui->anim_from_x, ui->anim_from_y, c.vw, c.vh, &x0, &y0) == 0 &&
+            smac_iso_tile_to_screen(w, cam, map_viewer, ui->anim_to_x, ui->anim_to_y, c.vw, c.vh, &x1, &y1) == 0) {
+            float t = (float)ui->anim_progress_ms / (float)ui->anim_duration_ms;
+            int32_t sx = x0 + (int32_t)((float)(x1 - x0) * t);
+            int32_t sy = y0 + (int32_t)((float)(y1 - y0) * t);
+            if (sy < max_y) smac_ui_draw_panel(c.fb, c.vw, c.vh, (smac_ui_rect){sx-3, sy-3, 6, 6}, 0xFFFFFFFFu, 0xFFFFFFFFu);
+        }
+    }
+    if (ui->fx_active && ui->fx_ticks_left > 0) {
+        int32_t x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+        if (smac_iso_tile_to_screen(w, cam, map_viewer, ui->fx_from_x, ui->fx_from_y, c.vw, c.vh, &x0, &y0) == 0 &&
+            smac_iso_tile_to_screen(w, cam, map_viewer, ui->fx_to_x, ui->fx_to_y, c.vw, c.vh, &x1, &y1) == 0) {
+            if (y0 < max_y && y1 < max_y) {
+                 uint32_t col = ui->fx_is_psi ? 0xD060FFFFu : 0xFF7040FFu;
+                 int32_t dx = x1 - x0, dy = y1 - y0, steps = (abs(dx) > abs(dy) ? abs(dx) : abs(dy)) / 2 + 1;
+                 for (int i = 0; i <= steps; ++i) {
+                     int32_t sx = x0 + dx * i / steps, sy = y0 + dy * i / steps;
+                     if (sx >= 0 && sx < (int32_t)c.vw && sy >= 0 && sy < max_y) c.fb[sy * c.vw + sx] = col;
+                 }
+            }
+        }
+        if (ui->fx_banner[0]) {
+            smac_ui_rect r = {(int32_t)c.vw/2 - 60, 20, 120, 30};
+            smac_ui_draw_panel(c.fb, c.vw, c.vh, r, 0x202836FFu, 0x586579FFu);
+            draw_label_ex(c.assets, SMAC_ISO_FONT_BOLD, c.fb, c.vw, c.vh, r, ui->fx_banner, 1, 0xEDF4FFFFu);
+        }
+    }
+}
+
+static void draw_radial_menu(canvas c, const smac_ui_layout *lay, const smac_ui_state *ui)
+{
+    if (!(ui->radial_open && ui->screen == SMAC_UI_SCREEN_MAP)) return;
+    int32_t cy = (lay->has_console ? lay->bottom_bar.y : (int32_t)c.vh) / 2, cx = (int32_t)c.vw / 2;
+    static const int32_t dx[] = {0, 57, 80, 57, 0, -57, -80, -57}, dy[] = {-80, -57, 0, 57, 80, 57, 0, -57};
+    static const char *opts[] = {"Wait", "Fortify", "Auto", "Road", "Farm", "Mine", "Found", "Disband"};
+    for (int i = 0; i < 8; ++i) {
+        smac_ui_rect r = {cx + dx[i] - 30, cy + dy[i] - 15, 60, 30};
+        uint32_t col = ((unsigned)i == (ui->radial_cursor % 8u)) ? 0x48D0F0FFu : 0x1C2A3AFFu;
+        smac_ui_draw_panel(c.fb, c.vw, c.vh, r, col, 0x3A5872FFu);
+        draw_label_ex(c.assets, 0, c.fb, c.vw, c.vh, r, opts[i], 1, 0xEDF4FFFFu);
+    }
+}
+
+static void draw_cheat_sheet(canvas c, const smac_ui_state *ui)
+{
+    if (!ui->cheat_sheet_open) return;
+    smac_ui_rect r = {(int32_t)c.vw/2 - 150, (int32_t)c.vh/2 - 100, 300, 200};
+    smac_ui_draw_panel(c.fb, c.vw, c.vh, r, 0x1C2A3AFFu, 0x3A5872FFu);
+    const char *style = ui->prefs.pad_glyph_style == 0 ? "Xbox" : ui->prefs.pad_glyph_style == 1 ? "PlayStation" : "Nintendo";
+    draw_label_ex(c.assets, SMAC_ISO_FONT_BOLD, c.fb, c.vw, c.vh, (smac_ui_rect){r.x, r.y+10, r.w, 20}, style, 1, 0xEDF4FFFFu);
+    const char *b_k[7], *b_v[7];
+    b_k[0] = "D-Pad / L-Stick"; b_v[0] = "Move Cursor";
+    if (ui->prefs.pad_glyph_style == 0) {
+        b_k[1] = "A"; b_v[1] = "Select / Act"; b_k[2] = "B"; b_v[2] = "Cancel / Back";
+        b_k[3] = "X"; b_v[3] = "Radial Orders"; b_k[4] = "Y"; b_v[4] = "Next Unit / Context";
+        b_k[5] = "LB / RB"; b_v[5] = "Zoom - / +";
+    } else if (ui->prefs.pad_glyph_style == 1) {
+        b_k[1] = "Cross"; b_v[1] = "Select / Act"; b_k[2] = "Circle"; b_v[2] = "Cancel / Back";
+        b_k[3] = "Square"; b_v[3] = "Radial Orders"; b_k[4] = "Tri"; b_v[4] = "Next Unit / Context";
+        b_k[5] = "L1 / R1"; b_v[5] = "Zoom - / +";
+    } else {
+        b_k[1] = "B"; b_v[1] = "Select / Act"; b_k[2] = "A"; b_v[2] = "Cancel / Back";
+        b_k[3] = "Y"; b_v[3] = "Radial Orders"; b_k[4] = "X"; b_v[4] = "Next Unit / Context";
+        b_k[5] = "L / R"; b_v[5] = "Zoom - / +";
+    }
+    b_k[6] = "Start"; b_v[6] = "Game Menu  |  Back/Select: Toggle Help";
+    for (int i = 0; i < 7; ++i) {
+        char buf[128];
+        if (i == 6) {
+             snprintf(buf, sizeof(buf), "Start: Game Menu  |  Back/Select: Toggle Help");
+        } else {
+             snprintf(buf, sizeof(buf), "%s : %s", b_k[i], b_v[i]);
+        }
+        draw_label_ex(c.assets, 0, c.fb, c.vw, c.vh, (smac_ui_rect){r.x, r.y + 34 + i * 20, r.w, 18}, buf, 1, 0xEDF4FFFFu);
+    }
+}
+
+
 int smac_ui_render(smac_ui_state *ui, const smac_world *w, smac_iso_assets *assets,
                    uint32_t *fb, unsigned vw, unsigned vh)
 {
     if (!ui || !w || !assets || !fb || vw == 0 || vh == 0) return -1;
     if (vw > SIZE_MAX / sizeof *fb / vh) return -1;
+    int ret = 0;
     smac_ui_layout lay;
     ui->console_bezel_w = (assets->console_bezel.rgba && assets->console_bezel.w &&
                            assets->console_bezel.h) ? assets->console_bezel.w : 0;
@@ -1918,100 +2077,109 @@ int smac_ui_render(smac_ui_state *ui, const smac_world *w, smac_iso_assets *asse
     canvas c = {assets, fb, vw, vh};
     if (ui->screen == SMAC_UI_SCREEN_TITLE) {
         draw_title(c, &lay, ui, w);
-        return 0;
-    }
-    if (ui->screen == SMAC_UI_SCREEN_SETUP) {
+    } else if (ui->screen == SMAC_UI_SCREEN_SETUP) {
         draw_setup(c, &lay, ui, w);
-        return 0;
-    }
-    int reconnect = ui->screen == SMAC_UI_SCREEN_RECONNECT;
-    uint8_t id = (ui->screen == SMAC_UI_SCREEN_HANDOVER || reconnect)
-                     ? ui->pending_faction : ui->viewer_faction;
-    uint8_t map_viewer = (ui->reveal_map || (ui->editor_omniscient &&
-                          (ui->screen == SMAC_UI_SCREEN_EDITOR || ui->editor_paint_mode))) ? 0 : id;
-    const smac_sim_faction *f = id < SMAC_SIM_MAX_FACTIONS ? &w->factions[id] : NULL;
-    if (ui->screen == SMAC_UI_SCREEN_ENDING) {
-        for (size_t i = 0; i < (size_t)vw * vh; ++i) fb[i] = 0x141A24FFu;
-        draw_ending(c, &lay, ui, w, id);
-        return 0;
-    }
-    if (ui->screen == SMAC_UI_SCREEN_HANDOVER || reconnect) {
-        for (size_t i = 0; i < (size_t)vw * vh; ++i) fb[i] = 0x141A24FFu;
-        smac_ui_rect p = lay.handover_panel;
-        char s[SMAC_RULES_MAX_NAME + 24];
-        snprintf(s, sizeof s, "%s  Seat %u", f && f->formal_name[0] ? f->formal_name : "Player",
-                 f ? (unsigned)f->hotseat_seat : 0u);
-        smac_ui_draw_popup_chrome(c.assets, c.fb, c.vw, c.vh, p);
-        label(c, (smac_ui_rect){p.x, p.y + 12, p.w, 24},
-              reconnect ? "DEVICE DISCONNECTED" : "HOTSEAT HANDOVER", 1);
-        label(c, (smac_ui_rect){p.x, p.y + 46, p.w, 24}, s, 1);
-        label(c, (smac_ui_rect){p.x, p.y + 80, p.w, 24},
-              reconnect ? "Reconnect device and press SELECT" : "Confirm to begin turn", 1);
-        button(c, lay.handover_ready_btn, reconnect ? "RECONNECT" : "READY", 0);
-        return 0;
-    }
-    smac_iso_camera cam = ui->cam;
-    cam.hide_grid = !ui->prefs.show_grid;
-    cam.view_h = (lay.has_console && lay.bottom_bar.y > 0) ? (uint16_t)lay.bottom_bar.y : 0;
-    cam.anim_tick = ui->anim_tick;
-    if (smac_iso_render_world(w, assets, &cam, map_viewer, ui->cursor_x, ui->cursor_y, fb, vw, vh))
-        return -1;
-    if (lay.has_console && assets->console_bezel.rgba) {
-        draw_console(c, &lay, ui, w, f, id, map_viewer);
     } else {
-        draw_bars(c, &lay, ui, w, f);
-        if (ui->show_minimap) draw_minimap(c, lay.minimap, w, map_viewer, &cam, vh, edge);
-    }
-    if (ui->screen == SMAC_UI_SCREEN_BASE) {
-        const smac_sim_base *b = smac_ui_find_base(w, ui->open_base_id);
-        if (b && b->faction_id == id) draw_base(c, &lay, ui, w, b);
-    } else if (ui->screen == SMAC_UI_SCREEN_SOCIO) {
-        smac_ui_render_socio(ui, w, &lay, assets, fb, vw, vh);
-    } else if (ui->screen == SMAC_UI_SCREEN_WORKSHOP) {
-        smac_ui_render_workshop(ui, w, &lay, assets, fb, vw, vh);
-    } else if (ui->screen == SMAC_UI_SCREEN_DIPLO) {
-        smac_ui_render_diplo(ui, w, &lay, assets, fb, vw, vh);
-    } else if (ui->screen == SMAC_UI_SCREEN_COUNCIL) {
-        smac_ui_render_council(ui, w, &lay, assets, fb, vw, vh);
-    } else if (ui->screen == SMAC_UI_SCREEN_ORDERS) {
-        smac_ui_render_orders(ui, w, &lay, assets, fb, vw, vh);
-    } else if (ui->screen == SMAC_UI_SCREEN_PROBE) {
-        smac_ui_render_probe(ui, w, &lay, assets, fb, vw, vh);
-    } else if (ui->screen == SMAC_UI_SCREEN_RESEARCH) {
-        smac_ui_render_research(ui, w, &lay, assets, fb, vw, vh);
-    } else if (ui->screen == SMAC_UI_SCREEN_DATALINKS) {
-        smac_ui_render_datalinks(ui, w, &lay, assets, fb, vw, vh);
-    } else if (ui->screen == SMAC_UI_SCREEN_REPORTS) {
-        smac_ui_render_reports(ui, w, &lay, assets, fb, vw, vh);
-    } else if (ui->screen == SMAC_UI_SCREEN_PREFS) {
-        smac_ui_render_prefs(ui, &lay, assets, fb, vw, vh);
-    } else if (ui->screen == SMAC_UI_SCREEN_TEXT_ENTRY) {
-        smac_ui_render_text_entry(ui, &lay, assets, fb, vw, vh);
-    } else if (ui->screen == SMAC_UI_SCREEN_FILES) {
-        smac_ui_render_files(ui, &lay, assets, fb, vw, vh);
-    } else if (ui->screen == SMAC_UI_SCREEN_HOTSEAT) {
-        smac_ui_render_hotseat(ui, &lay, assets, fb, vw, vh);
-    } else if (ui->screen == SMAC_UI_SCREEN_EDITOR) {
-        smac_ui_render_editor(ui, w, &lay, assets, fb, vw, vh);
-    } else if (ui->screen == SMAC_UI_SCREEN_MENU) {
-        smac_ui_rect p = lay.menu_panel;
-        smac_ui_draw_popup_chrome(c.assets, c.fb, c.vw, c.vh, p);
-        draw_label_ex(c.assets, SMAC_ISO_FONT_TITLE, c.fb, c.vw, c.vh,
-                      (smac_ui_rect){p.x, p.y + 1, p.w, lay.menu_items[0].y - p.y - 1},
-                      "GAME MENU", 1, 0x90B4E4FFu);
-        for (unsigned i = 0; i < SMAC_UI_MENU_COUNT; ++i) {
-            const char *menu_label = smac_ui_menu_label(i);
-            char buf[48];
-            if (i == SMAC_UI_MENU_RETIRE && ui->menu_confirm_retire) {
-                menu_label = "Confirm Retire?";
-            } else if (i == SMAC_UI_MENU_END_TURN && ui->confirm_end_turn) {
-                menu_label = "Confirm End Turn";
-            } else if (i == SMAC_UI_MENU_CORNER_MARKET && smac_world_can_corner_market(w, id)) {
-                snprintf(buf, sizeof buf, "Corner Market (%" PRId32 ")", smac_world_corner_market_cost(w, id));
-                menu_label = buf;
+        int reconnect = ui->screen == SMAC_UI_SCREEN_RECONNECT;
+        uint8_t id = (ui->screen == SMAC_UI_SCREEN_HANDOVER || reconnect)
+                         ? ui->pending_faction : ui->viewer_faction;
+        uint8_t map_viewer = (ui->reveal_map || (ui->editor_omniscient &&
+                              (ui->screen == SMAC_UI_SCREEN_EDITOR || ui->editor_paint_mode))) ? 0 : id;
+        const smac_sim_faction *f = id < SMAC_SIM_MAX_FACTIONS ? &w->factions[id] : NULL;
+        if (ui->screen == SMAC_UI_SCREEN_ENDING) {
+            for (size_t i = 0; i < (size_t)vw * vh; ++i) fb[i] = 0x141A24FFu;
+            draw_ending(c, &lay, ui, w, id);
+        } else if (ui->screen == SMAC_UI_SCREEN_HANDOVER || reconnect) {
+            for (size_t i = 0; i < (size_t)vw * vh; ++i) fb[i] = 0x141A24FFu;
+            smac_ui_rect p = lay.handover_panel;
+            char s[SMAC_RULES_MAX_NAME + 24];
+            snprintf(s, sizeof s, "%s  Seat %u", f && f->formal_name[0] ? f->formal_name : "Player",
+                     f ? (unsigned)f->hotseat_seat : 0u);
+            smac_ui_draw_popup_chrome(c.assets, c.fb, c.vw, c.vh, p);
+            label(c, (smac_ui_rect){p.x, p.y + 12, p.w, 24},
+                  reconnect ? "DEVICE DISCONNECTED" : "HOTSEAT HANDOVER", 1);
+            label(c, (smac_ui_rect){p.x, p.y + 46, p.w, 24}, s, 1);
+            label(c, (smac_ui_rect){p.x, p.y + 80, p.w, 24},
+                  reconnect ? "Reconnect device and press SELECT" : "Confirm to begin turn", 1);
+            button(c, lay.handover_ready_btn, reconnect ? "RECONNECT" : "READY", 0);
+        } else {
+            smac_iso_camera cam = ui->cam;
+            cam.hide_grid = !ui->prefs.show_grid;
+            cam.view_h = (lay.has_console && lay.bottom_bar.y > 0) ? (uint16_t)lay.bottom_bar.y : 0;
+            cam.anim_tick = ui->anim_tick;
+            cam.show_yields = ui->prefs.show_yields;
+            cam.colony_preview = ui->prefs.colony_preview;
+            if (smac_iso_render_world(w, assets, &cam, map_viewer, ui->cursor_x, ui->cursor_y, fb, vw, vh))
+                ret = -1;
+            if (ret == 0) {
+                draw_unit_fx(c, &lay, ui, w, &cam, map_viewer);
+                if (lay.has_console && assets->console_bezel.rgba) {
+                    draw_console(c, &lay, ui, w, f, id, map_viewer);
+                } else {
+                    draw_bars(c, &lay, ui, w, f);
+                    if (ui->show_minimap) draw_minimap(c, lay.minimap, w, map_viewer, &cam, vh, edge);
+                }
+                if (ui->screen == SMAC_UI_SCREEN_BASE) {
+                    const smac_sim_base *b = smac_ui_find_base(w, ui->open_base_id);
+                    if (b && b->faction_id == id) draw_base(c, &lay, ui, w, b);
+                } else if (ui->screen == SMAC_UI_SCREEN_SOCIO) {
+                    smac_ui_render_socio(ui, w, &lay, assets, fb, vw, vh);
+                } else if (ui->screen == SMAC_UI_SCREEN_WORKSHOP) {
+                    smac_ui_render_workshop(ui, w, &lay, assets, fb, vw, vh);
+                } else if (ui->screen == SMAC_UI_SCREEN_DIPLO) {
+                    smac_ui_render_diplo(ui, w, &lay, assets, fb, vw, vh);
+                } else if (ui->screen == SMAC_UI_SCREEN_COUNCIL) {
+                    smac_ui_render_council(ui, w, &lay, assets, fb, vw, vh);
+                } else if (ui->screen == SMAC_UI_SCREEN_ORDERS) {
+                    smac_ui_render_orders(ui, w, &lay, assets, fb, vw, vh);
+                } else if (ui->screen == SMAC_UI_SCREEN_PROBE) {
+                    smac_ui_render_probe(ui, w, &lay, assets, fb, vw, vh);
+                } else if (ui->screen == SMAC_UI_SCREEN_RESEARCH) {
+                    smac_ui_render_research(ui, w, &lay, assets, fb, vw, vh);
+                } else if (ui->screen == SMAC_UI_SCREEN_DATALINKS) {
+                    smac_ui_render_datalinks(ui, w, &lay, assets, fb, vw, vh);
+                } else if (ui->screen == SMAC_UI_SCREEN_REPORTS) {
+                    smac_ui_render_reports(ui, w, &lay, assets, fb, vw, vh);
+                } else if (ui->screen == SMAC_UI_SCREEN_PREFS) {
+                    smac_ui_render_prefs(ui, &lay, assets, fb, vw, vh);
+                } else if (ui->screen == SMAC_UI_SCREEN_TEXT_ENTRY) {
+                    smac_ui_render_text_entry(ui, &lay, assets, fb, vw, vh);
+                } else if (ui->screen == SMAC_UI_SCREEN_FILES) {
+                    smac_ui_render_files(ui, &lay, assets, fb, vw, vh);
+                } else if (ui->screen == SMAC_UI_SCREEN_HOTSEAT) {
+                    smac_ui_render_hotseat(ui, &lay, assets, fb, vw, vh);
+                } else if (ui->screen == SMAC_UI_SCREEN_EDITOR) {
+                    smac_ui_render_editor(ui, w, &lay, assets, fb, vw, vh);
+                } else if (ui->screen == SMAC_UI_SCREEN_MODS) {
+                    smac_ui_render_mods(ui, &lay, assets, fb, vw, vh);
+                } else if (ui->screen == SMAC_UI_SCREEN_MULTIPLAYER) {
+                    smac_ui_render_multiplayer(ui, &lay, assets, fb, vw, vh);
+                } else if (ui->screen == SMAC_UI_SCREEN_MENU) {
+                    smac_ui_rect p = lay.menu_panel;
+                    smac_ui_draw_popup_chrome(c.assets, c.fb, c.vw, c.vh, p);
+                    draw_label_ex(c.assets, SMAC_ISO_FONT_TITLE, c.fb, c.vw, c.vh,
+                                  (smac_ui_rect){p.x, p.y + 1, p.w, lay.menu_items[0].y - p.y - 1},
+                                  "GAME MENU", 1, 0x90B4E4FFu);
+                    for (unsigned i = 0; i < SMAC_UI_MENU_COUNT; ++i) {
+                        const char *menu_label = smac_ui_menu_label(i);
+                        char buf[48];
+                        if (i == SMAC_UI_MENU_RETIRE && ui->menu_confirm_retire) {
+                            menu_label = "Confirm Retire?";
+                        } else if (i == SMAC_UI_MENU_END_TURN && ui->confirm_end_turn) {
+                            menu_label = "Confirm End Turn";
+                        } else if (i == SMAC_UI_MENU_CORNER_MARKET && smac_world_can_corner_market(w, id)) {
+                            snprintf(buf, sizeof buf, "Corner Market (%" PRId32 ")", smac_world_corner_market_cost(w, id));
+                            menu_label = buf;
+                        }
+                        button(c, lay.menu_items[i], menu_label, ui->menu_cursor == i);
+                    }
+                }
+                if (ui->radial_open && ui->screen == SMAC_UI_SCREEN_MAP) draw_radial_menu(c, &lay, ui);
+                if (ui->cheat_sheet_open) draw_cheat_sheet(c, ui);
             }
-            button(c, lay.menu_items[i], menu_label, ui->menu_cursor == i);
         }
     }
-    return 0;
+    smac_ui_apply_shader_fb(fb, vw, vh, ui->prefs.shader_mode);
+    return ret;
 }
+

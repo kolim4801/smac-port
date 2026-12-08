@@ -29,8 +29,12 @@ enum {
     SMAC_UI_REP_TAB_COUNT = 4,
     SMAC_UI_REP_VISIBLE_ROWS = 8,
     SMAC_UI_REP_BTN_COUNT = 6,
-    SMAC_UI_PREFS_ROW_COUNT = 5,
+    SMAC_UI_PREFS_ROW_COUNT = 12,
     SMAC_UI_PREFS_BTN_COUNT = 2,
+    SMAC_UI_MODS_VISIBLE_ROWS = 8,
+    SMAC_UI_MODS_BTN_COUNT = 5,
+    SMAC_UI_MP_VISIBLE_ROWS = 6,
+    SMAC_UI_MP_BTN_COUNT = 6,
     SMAC_UI_FILES_VISIBLE_ROWS = 8,
     SMAC_UI_FILES_BTN_COUNT = 6,
     SMAC_UI_HOTSEAT_VISIBLE_ROWS = 8,
@@ -106,6 +110,8 @@ typedef struct smac_ui_layout {
     smac_ui_rect prefs_btns[SMAC_UI_PREFS_BTN_COUNT];
     smac_ui_rect files_panel, files_rows[SMAC_UI_FILES_VISIBLE_ROWS], files_btns[SMAC_UI_FILES_BTN_COUNT];
     smac_ui_rect hotseat_panel, hotseat_rows[SMAC_UI_HOTSEAT_VISIBLE_ROWS], hotseat_btns[SMAC_UI_HOTSEAT_BTN_COUNT];
+    smac_ui_rect mods_panel, mods_rows[SMAC_UI_MODS_VISIBLE_ROWS], mods_btns[SMAC_UI_MODS_BTN_COUNT];
+    smac_ui_rect mp_panel, mp_rows[SMAC_UI_MP_VISIBLE_ROWS], mp_btns[SMAC_UI_MP_BTN_COUNT];
     smac_ui_rect editor_panel, editor_tabs[SMAC_UI_EDITOR_TAB_COUNT];
     smac_ui_rect editor_prev[SMAC_UI_EDITOR_ROW_COUNT], editor_next[SMAC_UI_EDITOR_ROW_COUNT];
     smac_ui_rect editor_btns[SMAC_UI_EDITOR_BTN_COUNT];
@@ -278,5 +284,16 @@ void smac_ui_render_editor(const smac_ui_state *ui, const smac_world *w,
 int smac_ui_editor_submit_text(smac_ui_state *ui, smac_world *w, smac_seats *seats_opt);
 void smac_ui_editor_free_buffers(smac_ui_state *ui);
 void smac_ui_editor_scrub(smac_ui_state *ui);
+
+void smac_ui_apply_shader_fb(uint32_t *fb, unsigned vw, unsigned vh, uint8_t shader_mode);
+void smac_ui_record_move_fx(smac_ui_state *ui, uint32_t unit_id, int32_t fx, int32_t fy, int32_t tx, int32_t ty);
+void smac_ui_record_combat_fx(smac_ui_state *ui, int32_t fx, int32_t fy, int32_t tx, int32_t ty, int is_psi, const char *banner);
+void smac_ui_set_zoom_step(smac_iso_camera *cam, uint8_t step);
+void smac_ui_open_mods(smac_ui_state *ui);
+int smac_ui_handle_mods_event(smac_ui_state *ui, smac_world *w, smac_seats *seats_opt, const smac_ui_layout *lay, const smac_input_event *ev);
+void smac_ui_render_mods(const smac_ui_state *ui, const smac_ui_layout *lay, smac_iso_assets *assets, uint32_t *fb, unsigned vw, unsigned vh);
+void smac_ui_open_multiplayer(smac_ui_state *ui);
+int smac_ui_handle_multiplayer_event(smac_ui_state *ui, smac_world *w, smac_seats *seats_opt, const smac_ui_layout *lay, const smac_input_event *ev);
+void smac_ui_render_multiplayer(const smac_ui_state *ui, const smac_ui_layout *lay, smac_iso_assets *assets, uint32_t *fb, unsigned vw, unsigned vh);
 
 #endif

@@ -392,3 +392,12 @@ add_test(NAME parity_matrix COMMAND test_parity_matrix)
 set_tests_properties(parity_matrix PROPERTIES
   TIMEOUT 180
   ENVIRONMENT "SDL_VIDEODRIVER=offscreen;SDL_AUDIODRIVER=dummy;ASAN_OPTIONS=detect_leaks=0")
+
+add_executable(test_qol_mods test_qol_mods.c)
+target_include_directories(test_qol_mods PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_compile_definitions(test_qol_mods PRIVATE
+  SMAC_TEST_SCRATCH_DIR="${CMAKE_CURRENT_BINARY_DIR}")
+target_link_libraries(test_qol_mods PRIVATE
+  smac_ui smac_sim smac_render smac_audio smac_rules smac_fmt smac_vfs smac_input smac_core m)
+add_test(NAME qol_mods COMMAND test_qol_mods)
+set_tests_properties(qol_mods PROPERTIES TIMEOUT 180)

@@ -150,4 +150,7 @@ void smac_sim_on_project_completed(smac_world *w, uint8_t fac, uint16_t fac_id);
 void smac_sim_on_diplomatic_victory(smac_world *w, uint8_t winner);
 void smac_sim_advance_victory_round(smac_world *w);
 
+int smac_sim_init_from_map_roster(smac_world *w, const smac_rules *r,
+                                  const smac_map *map, uint64_t seed,
+                                  uint8_t mask, const uint8_t roster_opt[7]);
 #endif

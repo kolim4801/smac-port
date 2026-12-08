@@ -315,7 +315,7 @@ static void audit_all_screens_and_commands(void)
     CHECK(fb);
 
     /* Exercise every single smac_ui_screen (0..21). */
-    for (int scr = SMAC_UI_SCREEN_MAP; scr <= SMAC_UI_SCREEN_SETUP; ++scr) {
+    for (int scr = SMAC_UI_SCREEN_MAP; scr <= SMAC_UI_SCREEN_MULTIPLAYER; ++scr) {
         ui.screen = SMAC_UI_SCREEN_MAP;
         ui.viewer_faction = 1;
         ui.selected_unit_id = u_form;
@@ -392,6 +392,12 @@ static void audit_all_screens_and_commands(void)
             break;
         case SMAC_UI_SCREEN_SETUP:
             ui.screen = SMAC_UI_SCREEN_SETUP;
+            break;
+        case SMAC_UI_SCREEN_MODS:
+            smac_ui_open_mods(&ui);
+            break;
+        case SMAC_UI_SCREEN_MULTIPLAYER:
+            smac_ui_open_multiplayer(&ui);
             break;
         }
         CHECK(ui.screen == (smac_ui_screen)scr);

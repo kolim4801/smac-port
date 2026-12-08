@@ -470,22 +470,35 @@ static void seed_faction_tried_masks(smac_world *w)
     }
 }
 
-int smac_world_init_from_map(smac_world *w, const smac_rules *r, const smac_map *map,
-                             uint64_t seed, uint8_t mask)
+int smac_sim_init_from_map_roster(smac_world *w, const smac_rules *r, const smac_map *map, uint64_t seed, uint8_t mask, const uint8_t roster_opt[7])
 {
     smac_world tmp = {0};
     uint8_t seat = 0;
     uint8_t active_mask = 0;
+    const smac_faction *selected[7] = {0};
     if (!w || !smac_sim_valid_rules_ptrs(r) || !map || !map->tiles || !map->tile_count || !r->chassis_count ||
         !r->unit_count || !r->faction_count || !validate_human_mask(mask)) return -1;
+    if (roster_opt) {
+        for (size_t k = 0; k < 7 && k < r->faction_count; ++k) {
+            if (roster_opt[k] >= r->faction_count) return -1;
+            for (size_t j = 0; j < k; ++j)
+                if (roster_opt[j] == roster_opt[k]) return -1;
+            selected[k] = &r->factions[roster_opt[k]];
+        }
+    } else {
+        size_t orig = r->base_roster_count ? r->base_roster_count : r->faction_count;
+        size_t faction_offset = (r->is_expansion && orig > SMAC_SIM_MAX_FACTIONS - 1) ? orig - (SMAC_SIM_MAX_FACTIONS - 1) : 0;
+        for (uint8_t f = 1; f < SMAC_SIM_MAX_FACTIONS; ++f) {
+            if (faction_offset + f <= r->faction_count)
+                selected[f - 1] = &r->factions[faction_offset + f - 1];
+        }
+    }
     init_common(&tmp, r, seed);
     tmp.turn = 1;
     tmp.year = 2101;
     if (copy_map_into_world(&tmp, map) || smac_sim_populate_protos_from_rules(&tmp, r)) goto fail;
-    size_t faction_offset = (r->is_expansion && r->faction_count > SMAC_SIM_MAX_FACTIONS - 1)
-        ? r->faction_count - (SMAC_SIM_MAX_FACTIONS - 1) : 0;
-    for (uint8_t f = 1; f < SMAC_SIM_MAX_FACTIONS && faction_offset + f <= r->faction_count; ++f) {
-        const smac_faction *p = &r->factions[faction_offset + f - 1];
+    for (uint8_t f = 1; f < SMAC_SIM_MAX_FACTIONS && selected[f - 1]; ++f) {
+        const smac_faction *p = selected[f - 1];
         activate(&tmp, f, mask, &seat, p->file_stem,
                  p->formal_name, (int)sizeof(p->formal_name) - 1,
                  p->leader_name, (int)sizeof(p->leader_name) - 1);
@@ -498,13 +511,13 @@ int smac_world_init_from_map(smac_world *w, const smac_rules *r, const smac_map 
         active_mask |= (uint8_t)(1u << f);
     }
     if ((mask & ~active_mask) != 0) goto fail;
-    for (uint8_t f = 1; f < SMAC_SIM_MAX_FACTIONS && faction_offset + f <= r->faction_count; ++f) {
-        const smac_faction *p = &r->factions[faction_offset + f - 1];
+    for (uint8_t f = 1; f < SMAC_SIM_MAX_FACTIONS && selected[f - 1]; ++f) {
+        const smac_faction *p = selected[f - 1];
         grant_bonus_starting_techs(&tmp, f, p);
         if (spawn_start(&tmp, f)) goto fail;
     }
-    for (uint8_t f = 1; f < SMAC_SIM_MAX_FACTIONS && faction_offset + f <= r->faction_count; ++f) {
-        const smac_faction *p = &r->factions[faction_offset + f - 1];
+    for (uint8_t f = 1; f < SMAC_SIM_MAX_FACTIONS && selected[f - 1]; ++f) {
+        const smac_faction *p = selected[f - 1];
         uint8_t other = 1;
         for (size_t m = 0; m < p->mod_count && m < SMAC_RULES_MAX_MODS; ++m) {
             if (!ci_eq_n(p->mods[m].kind, sizeof(p->mods[m].kind), "COMMFREQ", 8))
@@ -530,6 +543,12 @@ int smac_world_init_from_map(smac_world *w, const smac_rules *r, const smac_map 
 fail:
     smac_world_free(&tmp);
     return -1;
+}
+
+int smac_world_init_from_map(smac_world *w, const smac_rules *r, const smac_map *map,
+                             uint64_t seed, uint8_t mask)
+{
+    return smac_sim_init_from_map_roster(w, r, map, seed, mask, NULL);
 }
 
 static int imported_base_is_coastal(const smac_world *w, int32_t x, int32_t y)
