@@ -100,9 +100,9 @@ Binaries staged in `/root/smac-vim1s/` on the board (`smacport` static musl,
 | Determinism (L0-5) | `./smacport --replay 300` (×2) | `replay=300 digest=bd2acc471cbbc983 ok` both runs — MATCH, digest identical to the qemu/cgroup reference (cross-arch, endianness-stable hash) |
 | KMSDRM/HDMI test pattern | path B, `--render gles2 --ticks 60` | gles2 @ 1024x768 presented on `card1-HDMI-A-1`, rc=0 |
 
-## 5. L4-14 cross-build, QEMU, and MSI Claw status (2026-12-07)
+## 5. Historical L4-14 cross-build, QEMU, and MSI Claw status (2026-12-07)
 
-Physical VIM1S board was `[OFFLINE]` via `aio-remote status` during L4-14 verification; no live post-L4-13 VIM1S board numbers are fabricated. Status is recorded strictly as verified:
+Physical VIM1S board was `[OFFLINE]` via `aio-remote status` during historical L4-14 verification; no live post-L4-13 VIM1S board numbers are fabricated. Status is recorded strictly as verified:
 
 | Target | Command / Scope | Verified Result | Status |
 |---|---|---|---|
@@ -115,11 +115,23 @@ Per §7, budgets are measured on the cgroup-limited ARM64 proxy from L2, confirm
 this board at the L4 gate, and become regression gates (`perf-check`) afterwards
 (family precedent).
 
-## 6. L5-07 sustained hardware status (2026-12-07)
+## 6. v0.2.1 Physical VIM1S Hardware Smoke & ARM64 Results (2026-12-08)
 
-Sustained VIM1S thermal and memory drift telemetry remains **Pending physical VIM1S power-on**:
-`aio-remote status` confirmed `vim1s` is `[OFFLINE]`. These checks are blocked until
-the physical board is powered on; no sustained VIM1S hardware metrics are reported.
-Section 5 records the verified L4-14 ARM64 cross-build, `qemu-aarch64` verification,
-and MSI Claw handheld checks; those results do not establish sustained VIM1S thermal
-or memory drift acceptance.
+Physical VIM1S hardware (`vim1s`) is `[ONLINE]` (`Linux vim1s-console 7.0.0+ #3 SMP PREEMPT aarch64`, 1935 MB RAM, `/run/wayland-0` active with `/mnt/programs` glibc + Panfrost Wayland/GLES2 runtime).
+
+Exact verified v0.2.1 runs via `/mnt/programs/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1`:
+
+| Check | Command / Scope | Result | Status |
+|---|---|---|---|
+| Version check | `--version` | `0.2.1` | Verified |
+| Headless ticks | `--headless --ticks 60` | `ticks=60`, exit 0 | Verified |
+| Headless replay | `--headless --replay 300` | `replay=300 digest=bd2acc471cbbc983 ok` | Verified |
+| Smart AI + Bugfix rules | `--headless --ticks 1 --smart-ai --bugfix-rules` | `ticks=1`, exit 0 | Verified |
+| Live Panfrost Wayland GLES2 | `--render gles2 --ticks 60` with `WAYLAND_DISPLAY=wayland-0 SDL_VIDEODRIVER=wayland SDL_RENDER_DRIVER=opengles2` | `[INFO] render: backend gles2 @ 1024x768, test pattern`, `ticks=60`, zero GL/EGL errors, exit 0 | Verified |
+| Telemetry | Pre vs Post-smoke thermal & memory | `thermal_zone0`: `43.8 C` (`43800`) -> `44.3 C` (`44300`); `free -m`: `72 -> 106 MB` used (`1760 -> 1716 MB` available) of `1935 MB` total | Verified |
+
+`qemu-aarch64` (`QEMU_LD_PREFIX=/srv/storage/sysroots/vim1s`): `--version` `0.2.1`, `--headless --replay 60` (`bd2acc471cbbc983`), and `47/47` non-display/non-perf CTests (`-E "render|platform|perf_l2|check_clean|visual_parity|parity_matrix"`) PASS in `7.82s` (`visual_parity`/`parity_matrix` fail in user-mode qemu only due to SDL window creation).
+
+## 7. Sustained hardware status
+
+While `v0.2.1` physical VIM1S hardware smoke checks are **Verified**, the separate 60-minute sustained thermal/memory soak (`L4-14`/`L5-07`) has not been run and remains **Open**.

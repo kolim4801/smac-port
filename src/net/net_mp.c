@@ -78,7 +78,11 @@ int smac_net_i_wouldblock(void) {
     int err = WSAGetLastError();
     return (err == WSAEWOULDBLOCK || err == WSAEINPROGRESS);
 #else
-    return (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINPROGRESS);
+    return (errno == EAGAIN ||
+#if defined(EWOULDBLOCK) && EWOULDBLOCK != EAGAIN
+            errno == EWOULDBLOCK ||
+#endif
+            errno == EINPROGRESS);
 #endif
 }
 
@@ -126,6 +130,7 @@ int smac_net_i_poll1(intptr_t fd, int want_read, int want_write, int timeout_ms,
     pfd.revents = 0;
 
     int r = poll(&pfd, 1, timeout_ms);
+    if (r < 0 && errno == EINTR) return 0;
     if (r < 0) {
         if (out_err) *out_err = 1;
         return -1;
@@ -277,6 +282,10 @@ int smac_net_i_pump_rx(intptr_t fd, uint8_t **buf, size_t *len, size_t *cap) {
     if (!buf || !len || !cap) return 0;
     if (fd == SMAC_SOCK_BAD) return 0;
 
+    const size_t max_rx_cap = (size_t)SMAC_NET_HEADER_BYTES + (size_t)SMAC_NET_MAX_PAYLOAD + 4096u;
+    const size_t max_per_call = 256u * 1024u;
+    size_t total_recvd = 0;
+
     uint8_t tmp[4096];
     for (;;) {
         ssize_t recvd = recv((smac_sys_sock)fd, (char *)tmp, sizeof(tmp), 0);
@@ -291,7 +300,7 @@ int smac_net_i_pump_rx(intptr_t fd, uint8_t **buf, size_t *len, size_t *cap) {
         }
 
         size_t r = (size_t)recvd;
-        if (*len > SIZE_MAX - r) return 0;
+        if (*len > SIZE_MAX - r || *len + r > max_rx_cap) return 0;
         size_t needed = *len + r;
 
         if (needed > *cap) {
@@ -311,6 +320,8 @@ int smac_net_i_pump_rx(intptr_t fd, uint8_t **buf, size_t *len, size_t *cap) {
 
         memcpy(*buf + *len, tmp, r);
         *len = needed;
+        total_recvd += r;
+        if (total_recvd >= max_per_call) return 1;
     }
 }
 

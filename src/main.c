@@ -156,6 +156,8 @@ static void on_tick(void *user, uint32_t index)
                  (unsigned)a->session.ui.anim_tick) < (int)sizeof(path)) {
       if (smac_session_write_ppm(&a->session, path) == 0)
         snprintf(a->session.ui.status_msg, sizeof a->session.ui.status_msg, "Screenshot saved");
+      else
+        snprintf(a->session.ui.status_msg, sizeof a->session.ui.status_msg, "Screenshot failed");
     }
   }
   if (a->has_session && a->audio_dev != 0) {
@@ -512,22 +514,34 @@ int main(int argc, char **argv)
       continue;
     }
     if (strcmp(argv[i], "--player-name") == 0) {
-        if (++i >= argc) return 2;
+        if (++i >= argc) {
+            fprintf(stderr, "smacport: --player-name needs a value\n");
+            return 2;
+        }
         mp_player_name = argv[i];
         continue;
     }
     if (strcmp(argv[i], "--pbem-export") == 0) {
-        if (++i >= argc) return 2;
+        if (++i >= argc) {
+            fprintf(stderr, "smacport: --pbem-export needs a path\n");
+            return 2;
+        }
         pbem_export_path = argv[i];
         continue;
     }
     if (strcmp(argv[i], "--pbem-import") == 0) {
-        if (++i >= argc) return 2;
+        if (++i >= argc) {
+            fprintf(stderr, "smacport: --pbem-import needs a path\n");
+            return 2;
+        }
         pbem_import_path = argv[i];
         continue;
     }
     if (strcmp(argv[i], "--pbem-pass") == 0) {
-        if (++i >= argc) return 2;
+        if (++i >= argc) {
+            fprintf(stderr, "smacport: --pbem-pass needs a password\n");
+            return 2;
+        }
         pbem_pass = argv[i];
         continue;
     }
@@ -551,6 +565,14 @@ int main(int argc, char **argv)
     if (strcmp(argv[i], "--random-events") == 0) {
       scfg.gen_opts.game_rules |= SMAC_RULE_RANDOM_EVENTS;
       has_gen_opt = 1;
+      continue;
+    }
+    if (strcmp(argv[i], "--smart-ai") == 0) {
+      smart_ai = 1;
+      continue;
+    }
+    if (strcmp(argv[i], "--bugfix-rules") == 0) {
+      bugfix_rules = 1;
       continue;
     }
     if (i + 1 >= argc) {
@@ -625,14 +647,6 @@ int main(int argc, char **argv)
         return 2;
       }
       scfg.use_expansion = strcmp(v, "smax") == 0;
-      continue;
-    }
-    if (strcmp(argv[i], "--smart-ai") == 0) {
-      smart_ai = 1;
-      continue;
-    }
-    if (strcmp(argv[i], "--bugfix-rules") == 0) {
-      bugfix_rules = 1;
       continue;
     }
     if (strcmp(argv[i], "--screen") == 0) {
@@ -830,28 +844,40 @@ int main(int argc, char **argv)
     a.has_session = 1;
 
     if (pbem_import_path) {
-      uint8_t *buf;
-      size_t len;
+      uint8_t *buf = NULL;
+      size_t len = 0;
       smac_pbem_header hdr;
       if (smac_pbem_load_file(pbem_import_path, &buf, &len) == 0 &&
           smac_pbem_import(buf, len, pbem_pass, &a.session.rules, &a.session.world, &hdr) == 0) {
         free(buf);
+        a.session.ui.open_base_id = 0;
+        a.session.ui.selected_unit_id = 0;
+        smac_ui_scrub_drafts(&a.session.ui);
         a.session.ui.viewer_faction = a.session.world.active_faction;
+        (void)smac_ui_select_next_unit(&a.session.ui, &a.session.world);
+        if (a.session.ui.selected_unit_id == 0 &&
+            a.session.world.axis_x > 0 && a.session.world.axis_y > 0) {
+          smac_ui_center_on(&a.session.ui, &a.session.world,
+                            (int32_t)(a.session.world.axis_x / 2),
+                            (int32_t)(a.session.world.axis_y / 2));
+        }
         smac_log(SMAC_LOG_INFO, "main", "pbem: imported turn %u", (unsigned)a.session.world.turn);
       } else {
+        free(buf);
         rc = 1;
         goto cleanup;
       }
     }
     if (pbem_export_path) {
-      uint8_t *buf;
-      size_t len;
+      uint8_t *buf = NULL;
+      size_t len = 0;
       uint8_t next_fac = (uint8_t)((a.session.world.active_faction % 7u) + 1u);
       if (smac_pbem_export(&a.session.world, next_fac, mp_player_name[0] ? mp_player_name : NULL, pbem_pass, &buf, &len) == 0 &&
           smac_pbem_save_file(pbem_export_path, buf, len) == 0) {
         free(buf);
         smac_log(SMAC_LOG_INFO, "main", "pbem: exported turn %u", (unsigned)a.session.world.turn);
       } else {
+        free(buf);
         rc = 1;
         goto cleanup;
       }

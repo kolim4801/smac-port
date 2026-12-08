@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #ifndef SMAC_TEST_SCRATCH_DIR
 #define SMAC_TEST_SCRATCH_DIR "."
@@ -231,10 +232,67 @@ static void test_pbem_file_roundtrip(void) {
     smac_world_free(&w);
 }
 
+static void test_pbem_guards_and_fallback(void) {
+    smac_world w = {0};
+    setup(&w, 77);
+
+    uint8_t *dummy_buf = (uint8_t *)(uintptr_t)0x1234;
+    size_t dummy_len = 999;
+
+    /* NULL pointer guards for smac_pbem_export */
+    CHECK(smac_pbem_export(NULL, 0, NULL, NULL, &dummy_buf, &dummy_len) != 0);
+    CHECK(smac_pbem_export(&w, 0, NULL, NULL, NULL, &dummy_len) != 0);
+    CHECK(smac_pbem_export(&w, 0, NULL, NULL, &dummy_buf, NULL) != 0);
+
+    char missing_path[640];
+    snprintf(missing_path, sizeof missing_path, "%s/no_such_file_12345.smacpbem", SMAC_TEST_SCRATCH_DIR);
+
+    /* NULL pointer guards for smac_pbem_load_file */
+    CHECK(smac_pbem_load_file(NULL, &dummy_buf, &dummy_len) != 0);
+    CHECK(smac_pbem_load_file(missing_path, NULL, &dummy_len) != 0);
+    CHECK(smac_pbem_load_file(missing_path, &dummy_buf, NULL) != 0);
+
+    /* Verify smac_pbem_load_file sets *out_buf = NULL and *out_len = 0 on missing path */
+    uint8_t *buf = (uint8_t *)(uintptr_t)0x1234;
+    size_t len = 999;
+    CHECK(smac_pbem_load_file(missing_path, &buf, &len) != 0);
+    CHECK(buf == NULL);
+    CHECK(len == 0);
+
+    /* Verify smac_pbem_load_file sets *out_buf = NULL and *out_len = 0 on truncated/tiny temp file */
+    char tiny_path[640];
+    snprintf(tiny_path, sizeof tiny_path, "%s/test_tiny.smacpbem", SMAC_TEST_SCRATCH_DIR);
+    FILE *f = fopen(tiny_path, "wb");
+    CHECK(f != NULL);
+    const char tiny_data[] = "tiny";
+    CHECK(fwrite(tiny_data, 1, sizeof(tiny_data), f) == sizeof(tiny_data));
+    fclose(f);
+
+    buf = (uint8_t *)(uintptr_t)0x1234;
+    len = 999;
+    CHECK(smac_pbem_load_file(tiny_path, &buf, &len) != 0);
+    CHECK(buf == NULL);
+    CHECK(len == 0);
+    unlink(tiny_path);
+
+    /* Leader name empty fallback to "Commander" */
+    w.factions[0].leader_name[0] = '\0';
+    buf = NULL;
+    len = 0;
+    CHECK(smac_pbem_export(&w, 0, NULL, NULL, &buf, &len) == 0);
+    smac_pbem_header hdr = {0};
+    CHECK(smac_pbem_peek(buf, len, &hdr) == 0);
+    CHECK(strcmp(hdr.next_player_name, "Commander") == 0);
+
+    free(buf);
+    smac_world_free(&w);
+}
+
 int main(void) {
     test_pbem_plain_roundtrip();
     test_pbem_passphrase_and_tamper();
     test_pbem_file_roundtrip();
+    test_pbem_guards_and_fallback();
     printf("All PBEM tests passed successfully.\n");
     return 0;
 }

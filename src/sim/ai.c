@@ -192,6 +192,10 @@ static inline void ai_manage_alloc(smac_world *w, uint8_t fac)
     if (w->smart_ai) {
         if (f->energy_credits < 25) econ += 30;
         else if (f->energy_credits >= 100 && psych == 0 && econ >= 20) econ -= 10;
+        if (econ < 0) econ = 0;
+        if (econ > rest) econ = rest;
+        if (econ > cap) econ = cap;
+        if (rest - econ > cap) econ = rest - cap;
         labs = rest - econ;
     }
     if (econ != f->alloc_econ || psych != f->alloc_psych || labs != f->alloc_labs)
@@ -258,6 +262,14 @@ static inline void ai_maybe_design_proto(smac_world *w, uint8_t fac, smac_ai_tur
             if (w->bases[i].alive && w->bases[i].faction_id == fac) {
                 const smac_sim_tile *t = smac_world_tile_at_const(w, w->bases[i].x, w->bases[i].y);
                 if (t && t->altitude_level <= SMAC_MAP_SEA_LEVEL_MAX) sea_base = 1;
+                for (smac_dir d = SMAC_DIR_N; d < SMAC_DIR_COUNT && !sea_base; ++d) {
+                    int32_t sx = 0, sy = 0;
+                    if (!smac_world_step(w, w->bases[i].x, w->bases[i].y, d, &sx, &sy) &&
+                        (sx != w->bases[i].x || sy != w->bases[i].y)) {
+                        const smac_sim_tile *st = smac_world_tile_at_const(w, sx, sy);
+                        if (st && st->altitude_level <= SMAC_MAP_SEA_LEVEL_MAX) sea_base = 1;
+                    }
+                }
             }
         int created = 0;
         for (size_t i = 0; i < r->chassis_count && created < 1; ++i) {

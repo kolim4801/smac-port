@@ -46,7 +46,7 @@ void smac_ui_apply_shader_fb(uint32_t *fb, unsigned vw, unsigned vh, uint8_t sha
     } else if (shader_mode == 2u) {
         for (unsigned y = 0; y < vh; ++y) {
             for (unsigned x = 0; x < vw; ++x) {
-                uint32_t *px = &fb[y * vw + x];
+                uint32_t *px = &fb[(size_t)y * vw + x];
                 if ((y & 1u)) {
                     *px = scale_rgba(*px, 78);
                 } else if ((x % 3u) == 0u) {
@@ -1881,9 +1881,14 @@ static void draw_setup(canvas c, const smac_ui_layout *lay, const smac_ui_state 
     if (c.assets && c.assets->pickfac_bg.rgba)
         smac_iso_blit_sprite(c.fb, c.vw, c.vh, &c.assets->pickfac_bg,
             p.x + p.w - 20 - header_w, p.y + 6, (uint32_t)header_w, (uint32_t)header_h);
-    char header_txt[64];
-    snprintf(header_txt, sizeof header_txt, "START GAME - SELECT FACTION%s",
-             (w->rules && w->rules->faction_count > 7) ? " (48 loaded - Click active to swap)" : "");
+    char header_txt[96];
+    if (w->rules && w->rules->faction_count > 7) {
+        snprintf(header_txt, sizeof header_txt,
+                 "START GAME - SELECT FACTION (%zu loaded - Click active to swap)",
+                 w->rules->faction_count);
+    } else {
+        snprintf(header_txt, sizeof header_txt, "START GAME - SELECT FACTION");
+    }
     draw_label_ex(c.assets, SMAC_ISO_FONT_BOLD, c.fb, c.vw, c.vh,
         (smac_ui_rect){p.x + 20, p.y + 6, p.w - 40 - header_w, header_h},
         header_txt, 1, ink);
@@ -2002,7 +2007,7 @@ static void draw_unit_fx(canvas c, const smac_ui_layout *lay, const smac_ui_stat
                  int32_t dx = x1 - x0, dy = y1 - y0, steps = (abs(dx) > abs(dy) ? abs(dx) : abs(dy)) / 2 + 1;
                  for (int i = 0; i <= steps; ++i) {
                      int32_t sx = x0 + dx * i / steps, sy = y0 + dy * i / steps;
-                     if (sx >= 0 && sx < (int32_t)c.vw && sy >= 0 && sy < max_y) c.fb[sy * c.vw + sx] = col;
+                     if (sx >= 0 && sx < (int32_t)c.vw && sy >= 0 && sy < max_y && sy < (int32_t)c.vh) c.fb[(size_t)sy * c.vw + (size_t)sx] = col;
                  }
             }
         }
@@ -2050,11 +2055,11 @@ static void draw_cheat_sheet(canvas c, const smac_ui_state *ui)
         b_k[3] = "Y"; b_v[3] = "Radial Orders"; b_k[4] = "X"; b_v[4] = "Next Unit / Context";
         b_k[5] = "L / R"; b_v[5] = "Zoom - / +";
     }
-    b_k[6] = "Start"; b_v[6] = "Game Menu  |  Back/Select: Toggle Help";
+    b_k[6] = "Start"; b_v[6] = "Game Menu  |  R3 / F1: Toggle Help";
     for (int i = 0; i < 7; ++i) {
         char buf[128];
         if (i == 6) {
-             snprintf(buf, sizeof(buf), "Start: Game Menu  |  Back/Select: Toggle Help");
+             snprintf(buf, sizeof(buf), "Start: Game Menu  |  R3 / F1: Toggle Help");
         } else {
              snprintf(buf, sizeof(buf), "%s : %s", b_k[i], b_v[i]);
         }

@@ -5,15 +5,10 @@ Crossfire** expansion, targeting **Linux (x86_64/ARM64), Windows x64 (`mingw-w64
 and macOS arm64 (`sdl2-compat`)**. Pure C11 and SDL2, with CMake/Ninja. Minimum
 Linux hardware target: **Khadas VIM1S**, using GLES2 or software rendering.
 
-**Status (2026-12-08 — v0.2.0).** All 10 core C11 modules (`core`, `platform`,
+**Status (2026-12-08 — v0.2.1).** All 10 core C11 modules (`core`, `platform`,
 `render`, `input`, `vfs`, `fmt`, `rules`, `sim`, `ui`, `audio`) plus the companion
 `smac_net` static library (`pbem`, `net_mp`, `net_client`, `net_host`) are implemented.
-Verification covers Linux x86_64 Release & ASan (`56/56` CTest PASS, `--replay 60`
-`bd2acc471cbbc983`), Linux ARM64 cross-build with `qemu-aarch64` (`--replay 60` and
-`components`, `smart_ai`, `pbem`, `net_mp`, `vfs`, `qol_mods`), Windows x64 `x86_64-w64-mingw32-gcc`
-clean cross-build (`SDL2.dll` + Windows system DLLs only), macOS arm64 AppleClang
-(`49/49` portable CTest PASS + `--replay 60`), and MSI Claw `1920x1200@120Hz` Wayland/GLES2
-handheld testing.
+Verification covers Linux x86_64 (`56/56` Release & ASan CTest PASS, synthetic and `SMAC_OWNER_DIR` owner corpus), Linux ARM64 (`47/47` non-display/non-perf `qemu-aarch64` CTest PASS + physical VIM1S Panfrost Wayland GLES2 & `--replay 300` smoke PASS), Windows x64 `x86_64-w64-mingw32-gcc` `0`-warning Release build (`-DSMAC_BUILD_TESTS=OFF`, `SDL2.dll` + system DLLs only), macOS arm64 `AppleClang 21.0` `0`-warning build (`49/49` portable CTest PASS + `--replay 60` `bd2acc471cbbc983`), and MSI Claw `1920x1200@120Hz` Wayland/GLES2 handheld testing.
 
 **Scope qualification:** local hotseat (up to 6 humans mixed with AI), lossless
 plaintext legacy v86 `.sav`/`.SC` interchange, passworded `.smacpbem` PBEM turns
@@ -22,13 +17,11 @@ UDP `7745` discovery/relay (`--host`/`--join`) with turn-sync hash verification.
 **No central matchmaker server, no split-screen, no 7th human.** Any parity claim
 must carry this qualification; unqualified “full parity” is not claimed.
 
-**Hardware acceptance:** `L4-14` and `L5-07` physical VIM1S workload and sustained
-thermal/memory telemetry remain **Pending physical VIM1S power-on** (`vim1s`
-`[OFFLINE]`). Earlier `L0-6` VIM1S KMSDRM/replay bring-up, ARM64 `qemu-aarch64`
-verification and MSI Claw Wayland/GLES2 checks are complete; they do not close
-the pending physical-board gates. See [VIM1S evidence](docs/VIM1S.md).
+**Hardware acceptance:** Verified physical VIM1S hardware smoke checks (v0.2.1) (`Linux vim1s-console 7.0.0+ #3 aarch64`, `/mnt/programs` Wayland/GLES2 Panfrost `backend gles2 @ 1024x768`, `--replay 300` `bd2acc471cbbc983`, `43.8 C -> 44.3 C`, `72 -> 106 MB` of `1935 MB` RAM). The 60-minute sustained thermal/memory soak under `L4-14`/`L5-07` has not been run yet and remains **Open**. See [VIM1S evidence](docs/VIM1S.md).
 
-## v0.2.0 Enhancements (Opt-In, Classic 1999 Defaults = 0)
+## v0.2.1 Hardening & Enhancements (Opt-In, Classic 1999 Defaults = 0)
+
+- **v0.2.1 Hardening:** Strict-aliasing & fd guards in `net_*`, `BYE` + trailing frame exit, bounded RX/chat caps, `EWOULDBLOCK`/`EINTR` handling, portable VFS `overlay_count` & case-collision fixes, SmartAI alloc/coastal-hull/borehole fixes, 21-tile base colony preview, rolling autosave/`Mods/` sorting & load-order + scroll, Windows save-path support, `gcc -fanalyzer` / `clang --analyze` cleanup, and new regression tests.
 
 - **Map & UI QoL:** PRACX-style tile yield overlay (`Y`), bordered colony preview
   (`Alt+B`), extended zoom (`0.5x..4x`), camera smoothing, CRT/LCD display shaders

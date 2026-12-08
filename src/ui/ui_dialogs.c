@@ -232,7 +232,7 @@ void smac_ui_render_prefs(const smac_ui_state *ui, const smac_ui_layout *lay,
         smac_ui_rect value = {prev.x + prev.w, prev.y, next.x - prev.x - prev.w, prev.h};
         int focused = ui->prefs_focus_zone == 0 && ui->prefs_row == row;
         char buf[32];
-        const char *display = "";
+        const char *display;
 
         if (row < 7) {
             unsigned val = 0;
@@ -516,7 +516,7 @@ static void free_save_list(save_list *list)
 static int is_save_filename(const char *name, size_t len)
 {
     return name && name[0] != '.' && len >= 6 && len < 48 &&
-           !strchr(name, '/') && strcmp(name + len - 5, ".smac") == 0;
+           !strchr(name, '/') && !strchr(name, '\\') && strcmp(name + len - 5, ".smac") == 0;
 }
 
 static int collect_save_files(const smac_ui_state *ui, save_list *out)

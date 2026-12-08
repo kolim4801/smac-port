@@ -245,8 +245,14 @@ int smac_ui_set_save_path(smac_ui_state *ui, const char *path) {
     memcpy(ui->save_path, path, n + 1);
     if (ui->save_dir[0] == '\0') {
         const char *slash = strrchr(path, '/');
+        const char *bslash = strrchr(path, '\\');
+        if (bslash && (!slash || bslash > slash)) slash = bslash;
         if (slash) {
             size_t parent_len = slash == path ? 1 : (size_t)(slash - path);
+            if (parent_len == 2 && path[1] == ':' &&
+                ((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z'))) {
+                parent_len = 3;
+            }
             if (parent_len < sizeof ui->save_dir) {
                 memcpy(ui->save_dir, path, parent_len);
                 ui->save_dir[parent_len] = '\0';
@@ -331,7 +337,7 @@ int smac_ui_end_turn_and_advance(smac_ui_state *ui, smac_world *w, smac_seats *s
     if (smac_world_end_turn(w) != 0) return -1;
     if (ui->prefs.autosave_turn && ui->save_path[0] != '\0')
         (void)smac_ui_do_save(ui, w);
-    else if (ui->prefs.autosave_turn && ui->save_dir[0] != '\0') {
+    if (ui->prefs.autosave_turn && ui->save_dir[0] != '\0') {
         char old_path[sizeof ui->save_path], old_msg[sizeof ui->status_msg];
         memcpy(old_path, ui->save_path, sizeof old_path);
         memcpy(old_msg, ui->status_msg, sizeof old_msg);
@@ -692,7 +698,7 @@ static int apply_radial_order(smac_ui_state *ui, smac_world *w) {
                 int match = (name && (ci_contains(name, target_sub) || (alt_sub && ci_contains(name, alt_sub)))) ||
                             (sea_name && (ci_contains(sea_name, target_sub) || (alt_sub && ci_contains(sea_name, alt_sub))));
                 if (match && smac_world_can_terraform(w, uid, (uint8_t)slot)) {
-                    return smac_world_start_terraform(w, uid, (uint8_t)slot);
+                    return smac_world_start_terraform(w, uid, (uint8_t)slot) == 0 ? status(ui, "Terraforming started") : status(ui, "Cannot terraform");
                 }
             }
         }
@@ -979,8 +985,7 @@ int smac_ui_handle_event(smac_ui_state *ui, smac_world *w, smac_seats *seats, co
                 smac_ui_sync_ending(ui, w);
             } else {
                 uint8_t screen = ui->reconnect_return_screen;
-                ui->screen = (screen <= SMAC_UI_SCREEN_EDITOR ||
-                              screen == SMAC_UI_SCREEN_TITLE || screen == SMAC_UI_SCREEN_SETUP) &&
+                ui->screen = screen <= SMAC_UI_SCREEN_MULTIPLAYER &&
                              screen != SMAC_UI_SCREEN_HANDOVER && screen != SMAC_UI_SCREEN_RECONNECT
                                  ? (smac_ui_screen)screen : SMAC_UI_SCREEN_MAP;
             }
@@ -990,8 +995,7 @@ int smac_ui_handle_event(smac_ui_state *ui, smac_world *w, smac_seats *seats, co
                 smac_ui_sync_ending(ui, w);
             } else {
                 uint8_t screen = ui->reconnect_return_screen;
-                ui->screen = (screen <= SMAC_UI_SCREEN_EDITOR ||
-                              screen == SMAC_UI_SCREEN_TITLE || screen == SMAC_UI_SCREEN_SETUP) &&
+                ui->screen = screen <= SMAC_UI_SCREEN_MULTIPLAYER &&
                              screen != SMAC_UI_SCREEN_HANDOVER && screen != SMAC_UI_SCREEN_RECONNECT
                                  ? (smac_ui_screen)screen : SMAC_UI_SCREEN_MAP;
                 if (ui->screen != SMAC_UI_SCREEN_BASE) ui->open_base_id = 0;

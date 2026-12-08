@@ -43,6 +43,10 @@ static void scan_mods_dir(const char *root, smac_ui_state *ui) {
     closedir(d);
 }
 
+static int cmp_mod_name(const void *a, const void *b) {
+    return strcmp((const char *)a, (const char *)b);
+}
+
 void smac_ui_open_mods(smac_ui_state *ui) {
     ui->mods_focus_zone = 0;
     ui->mods_cursor = 0;
@@ -56,25 +60,40 @@ void smac_ui_open_mods(smac_ui_state *ui) {
 
     scan_mods_dir(ui->data_dir, ui);
     scan_mods_dir(ui->save_dir, ui);
+    if (ui->mods_count > 1) {
+        qsort(ui->mods_names, ui->mods_count, sizeof ui->mods_names[0], cmp_mod_name);
+    }
 
     if (ui->save_dir[0] != '\0') {
-        char cfg_path[320];
+        char cfg_path[640];
         int n = snprintf(cfg_path, sizeof cfg_path, "%s/mods.cfg", ui->save_dir);
         if (n > 0 && (size_t)n < sizeof cfg_path) {
             FILE *f = fopen(cfg_path, "r");
             if (f) {
-                char line[64];
+                char line[128];
+                int next_slot = 0;
                 while (fgets(line, sizeof line, f)) {
                     size_t len = strlen(line);
                     while (len > 0 && (line[len - 1] == '\r' || line[len - 1] == '\n')) {
                         line[--len] = '\0';
                     }
                     if (len == 0) continue;
-                    for (int i = 0; i < ui->mods_count; ++i) {
+                    int found = -1;
+                    for (int i = next_slot; i < ui->mods_count; ++i) {
                         if (strcmp(ui->mods_names[i], line) == 0) {
-                            ui->mods_enabled[i] = 1;
+                            found = i;
                             break;
                         }
+                    }
+                    if (found >= 0) {
+                        if (found > next_slot) {
+                            char tmp[64];
+                            memcpy(tmp, ui->mods_names[found], 64);
+                            memmove(&ui->mods_names[next_slot + 1], &ui->mods_names[next_slot], (size_t)(found - next_slot) * 64u);
+                            memcpy(ui->mods_names[next_slot], tmp, 64);
+                        }
+                        ui->mods_enabled[next_slot] = 1;
+                        next_slot++;
                     }
                 }
                 fclose(f);
@@ -84,21 +103,38 @@ void smac_ui_open_mods(smac_ui_state *ui) {
 }
 
 static void save_mods_cfg(smac_ui_state *ui) {
-    if (ui->save_dir[0] == '\0') return;
-    char cfg_path[320];
+    if (ui->save_dir[0] == '\0') {
+        snprintf(ui->status_msg, sizeof ui->status_msg, "No save directory for mods.cfg");
+        return;
+    }
+    char cfg_path[640];
     int n = snprintf(cfg_path, sizeof cfg_path, "%s/mods.cfg", ui->save_dir);
-    if (n <= 0 || (size_t)n >= sizeof cfg_path) return;
+    if (n <= 0 || (size_t)n >= sizeof cfg_path) {
+        snprintf(ui->status_msg, sizeof ui->status_msg, "Failed to save mods.cfg");
+        return;
+    }
 
     FILE *f = fopen(cfg_path, "w");
-    if (f) {
-        for (int i = 0; i < ui->mods_count; ++i) {
-            if (ui->mods_enabled[i]) {
-                fprintf(f, "%s\n", ui->mods_names[i]);
+    if (!f) {
+        snprintf(ui->status_msg, sizeof ui->status_msg, "Failed to save mods.cfg");
+        return;
+    }
+    int err = 0;
+    for (int i = 0; i < ui->mods_count; ++i) {
+        if (ui->mods_enabled[i]) {
+            if (fprintf(f, "%s\n", ui->mods_names[i]) < 0) {
+                err = 1;
+                break;
             }
         }
-        fclose(f);
+    }
+    int bad = err || ferror(f);
+    if (fclose(f) != 0) bad = 1;
+    if (!bad) {
         ui->mods_apply_requested = 1;
-        snprintf(ui->status_msg, sizeof ui->status_msg, "Mod stack saved");
+        snprintf(ui->status_msg, sizeof ui->status_msg, "Mod stack saved (applied on launch)");
+    } else {
+        snprintf(ui->status_msg, sizeof ui->status_msg, "Failed to save mods.cfg");
     }
 }
 
@@ -134,12 +170,14 @@ int smac_ui_handle_mods_event(smac_ui_state *ui, smac_world *w, smac_seats *seat
     }
 
     if (ev->cmd == SMAC_CMD_SELECT) {
+        int scroll = ui->mods_cursor >= SMAC_UI_MODS_VISIBLE_ROWS ? (int)ui->mods_cursor - SMAC_UI_MODS_VISIBLE_ROWS + 1 : 0;
         if (ui->cursor_from_pointer) {
             for (int i = 0; i < SMAC_UI_MODS_VISIBLE_ROWS; ++i) {
-                if (i < ui->mods_count && smac_ui_rect_contains(&lay->mods_rows[i], (int32_t)ev->x, (int32_t)ev->y)) {
+                int idx = scroll + i;
+                if (idx < ui->mods_count && smac_ui_rect_contains(&lay->mods_rows[i], (int32_t)ev->x, (int32_t)ev->y)) {
                     ui->mods_focus_zone = 0;
-                    ui->mods_cursor = (uint8_t)i;
-                    ui->mods_enabled[i] ^= 1;
+                    ui->mods_cursor = (uint8_t)idx;
+                    ui->mods_enabled[idx] ^= 1;
                     return 1;
                 }
             }
@@ -152,14 +190,14 @@ int smac_ui_handle_mods_event(smac_ui_state *ui, smac_world *w, smac_seats *seat
             }
         } else {
             if (ui->mods_focus_zone == 0) {
-                if (ui->mods_count > 0) ui->mods_enabled[ui->mods_cursor] ^= 1;
+                if (ui->mods_count > 0 && ui->mods_cursor < ui->mods_count) ui->mods_enabled[ui->mods_cursor] ^= 1;
             } else {
 execute_btn:;
                 int act = ui->mods_btn_idx;
                 if (act == 0) { /* Toggle */
-                    if (ui->mods_count > 0) ui->mods_enabled[ui->mods_cursor] ^= 1;
+                    if (ui->mods_count > 0 && ui->mods_cursor < ui->mods_count) ui->mods_enabled[ui->mods_cursor] ^= 1;
                 } else if (act == 1) { /* Up */
-                    if (ui->mods_cursor > 0) {
+                    if (ui->mods_count > 0 && ui->mods_cursor > 0 && ui->mods_cursor < ui->mods_count) {
                         char tmp[64];
                         uint8_t tmpe = ui->mods_enabled[ui->mods_cursor];
                         memcpy(tmp, ui->mods_names[ui->mods_cursor], 64);
@@ -170,7 +208,7 @@ execute_btn:;
                         ui->mods_cursor--;
                     }
                 } else if (act == 2) { /* Down */
-                    if (ui->mods_cursor < ui->mods_count - 1) {
+                    if (ui->mods_count > 0 && (int)ui->mods_cursor < (int)ui->mods_count - 1) {
                         char tmp[64];
                         uint8_t tmpe = ui->mods_enabled[ui->mods_cursor];
                         memcpy(tmp, ui->mods_names[ui->mods_cursor], 64);
@@ -203,15 +241,17 @@ void smac_ui_render_mods(const smac_ui_state *ui, const smac_ui_layout *lay,
                            smac_ui_text_height(assets, SMAC_ISO_FONT_UI, vw, vh, 16)};
     smac_ui_draw_label_color(assets, fb, vw, vh, header, "Mod Overlays", 0, 0x8EAAD8FFu);
 
+    int scroll = ui->mods_cursor >= SMAC_UI_MODS_VISIBLE_ROWS ? (int)ui->mods_cursor - SMAC_UI_MODS_VISIBLE_ROWS + 1 : 0;
     for (int i = 0; i < SMAC_UI_MODS_VISIBLE_ROWS; ++i) {
+        int idx = scroll + i;
         char buf[128];
         if (ui->mods_count == 0) {
             if (i == 0) {
                 smac_ui_draw_button(assets, fb, vw, vh, lay->mods_rows[i], "No Mods/ folders found", 0);
             }
-        } else if (i < ui->mods_count) {
-            snprintf(buf, sizeof buf, "[%s] %s", ui->mods_enabled[i] ? "X" : " ", ui->mods_names[i]);
-            int focused = (ui->mods_focus_zone == 0 && ui->mods_cursor == i);
+        } else if (idx < ui->mods_count) {
+            snprintf(buf, sizeof buf, "[%s] %s", ui->mods_enabled[idx] ? "X" : " ", ui->mods_names[idx]);
+            int focused = (ui->mods_focus_zone == 0 && ui->mods_cursor == idx);
             smac_ui_draw_button(assets, fb, vw, vh, lay->mods_rows[i], buf, focused);
         }
     }

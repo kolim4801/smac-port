@@ -147,7 +147,7 @@ static void init_test_rules(smac_rules *r)
     r->terrain = calloc(SMAC_RULES_TERRAIN_SLOTS, sizeof(*r->terrain));
     CHECK(r->terrain);
     for (size_t i = 0; i < SMAC_RULES_TERRAIN_SLOTS; ++i) {
-        snprintf(r->terrain[i].name, sizeof(r->terrain[i].name), "Order %zu", i);
+        snprintf(r->terrain[i].name, sizeof(r->terrain[i].name), "Build Road %zu", i);
         snprintf(r->terrain[i].sea_name, sizeof(r->terrain[i].sea_name), "Sea Order %zu", i);
         snprintf(r->terrain[i].order_str, sizeof(r->terrain[i].order_str), "Ordering %zu", i);
         snprintf(r->terrain[i].letter, sizeof(r->terrain[i].letter), "%c", (int)('a' + i));
@@ -445,10 +445,163 @@ static void test_prefs_autosave_and_48_roster(void)
     recursive_rm(root);
 }
 
+static void test_windows_save_path(void)
+{
+    smac_ui_state ui;
+    memset(&ui, 0, sizeof(ui));
+    CHECK(smac_ui_set_save_path(&ui, "C:\\saves\\x.smac") == 0);
+    CHECK(strcmp(ui.save_dir, "C:\\saves") == 0);
+}
+
+static void test_radial_terraform_order(void)
+{
+    smac_rules rules;
+    init_test_rules(&rules);
+
+    smac_world w;
+    memset(&w, 0, sizeof(w));
+    smac_world_gen_opts opts = {
+        .axis_x = 32, .axis_y = 64, .ocean_level = 1, .erosion_level = 1,
+        .cloud_cover = 1, .native_life = 0, .difficulty = 2,
+        .has_faction_roster = 1, .faction_roster = {0, 1, 2, 3, 4, 5, 6}
+    };
+    CHECK(smac_world_init_generated(&w, &rules, &opts, 456ULL, 0x02u) == 0);
+
+    smac_seats seats;
+    smac_seats_init(&seats);
+    int dev = smac_seats_register(&seats, SMAC_DEV_MOUSE_KB, "Mouse+KB", SMAC_SEAT_MOUSE_INSTANCE);
+    CHECK(dev >= 0);
+    CHECK(smac_seats_adopt(&seats, dev, 1) == 0);
+    CHECK(smac_seats_set_active(&seats, 1) == 0);
+
+    smac_ui_state ui;
+    memset(&ui, 0, sizeof(ui));
+    smac_ui_init(&ui, &w, &seats, 1024, 768);
+
+    uint32_t former_id = 0;
+    int32_t fx = w.units[0].x;
+    int32_t fy = w.units[0].y;
+    smac_sim_tile *ft = smac_world_tile_at(&w, fx, fy);
+    CHECK(ft != NULL);
+    ft->altitude_level = 4;
+    ft->rockiness = 0;
+    ft->items &= ~(SMAC_ITEM_BASE | SMAC_ITEM_FARM | SMAC_ITEM_ROAD | SMAC_ITEM_BOREHOLE | SMAC_ITEM_FUNGUS | SMAC_ITEM_MONOLITH);
+    CHECK(smac_editor_spawn_unit(&w, w.active_faction, 3, fx, fy, 1, &former_id) == 0);
+
+    ui.selected_unit_id = former_id;
+    ui.radial_open = 1;
+    ui.radial_cursor = 3;
+
+    smac_input_event ev = {
+        .device = dev,
+        .player = 1,
+        .epoch = seats.epoch,
+        .instance = SMAC_SEAT_MOUSE_INSTANCE,
+        .generation = seats.dev[dev].generation,
+        .cmd = SMAC_CMD_SELECT
+    };
+
+    int res = smac_ui_handle_event(&ui, &w, &seats, &ev);
+    CHECK(res == 1);
+    CHECK(strstr(ui.status_msg, "Terraforming started") != NULL);
+
+    smac_ui_free(&ui);
+    smac_world_free(&w);
+    smac_rules_free(&rules);
+}
+
+static void test_mod_overlay_discovery_and_persistence(void)
+{
+    char root[256];
+    snprintf(root, sizeof(root), "%s/modsdisc-XXXXXX", SMAC_TEST_SCRATCH_DIR);
+    CHECK(mkdtemp(root) != NULL);
+
+    char mods_dir[512], saves_dir[512];
+    snprintf(mods_dir, sizeof(mods_dir), "%s/Mods", root);
+    snprintf(saves_dir, sizeof(saves_dir), "%s/saves", root);
+    mkdir(mods_dir, 0700);
+    mkdir(saves_dir, 0700);
+
+    static const char *const mod_names[10] = {
+        "mod_j_z", "mod_i_y", "mod_h_x", "mod_g_w", "mod_f_v",
+        "mod_e_u", "mod_d_t", "mod_c_s", "mod_b_r", "mod_a_q"
+    };
+    for (int i = 0; i < 10; ++i) {
+        char mod_path[640];
+        snprintf(mod_path, sizeof(mod_path), "%s/%s", mods_dir, mod_names[i]);
+        mkdir(mod_path, 0700);
+    }
+
+    smac_ui_state ui;
+    memset(&ui, 0, sizeof(ui));
+    snprintf(ui.data_dir, sizeof(ui.data_dir), "%s", root);
+    smac_ui_set_save_dir(&ui, saves_dir);
+
+    smac_ui_open_mods(&ui);
+    CHECK(ui.mods_count == 10);
+
+    CHECK(strcmp(ui.mods_names[0], "mod_a_q") == 0);
+    CHECK(strcmp(ui.mods_names[1], "mod_b_r") == 0);
+    CHECK(strcmp(ui.mods_names[8], "mod_i_y") == 0);
+    CHECK(strcmp(ui.mods_names[9], "mod_j_z") == 0);
+
+    smac_ui_layout lay;
+    smac_ui_compute_layout_for_ui(&ui, 1024, 768, &lay);
+
+    smac_input_event ev = {0};
+
+    ev.cmd = SMAC_CMD_CURSOR_DOWN;
+    for (int i = 0; i < 9; ++i) {
+        smac_ui_handle_mods_event(&ui, NULL, NULL, &lay, &ev);
+    }
+    CHECK(ui.mods_cursor == 9);
+
+    ev.cmd = SMAC_CMD_SELECT;
+    smac_ui_handle_mods_event(&ui, NULL, NULL, &lay, &ev);
+    CHECK(ui.mods_enabled[9] == 1);
+
+    ev.cmd = SMAC_CMD_CONTEXT;
+    smac_ui_handle_mods_event(&ui, NULL, NULL, &lay, &ev);
+    CHECK(ui.mods_focus_zone == 1);
+
+    ev.cmd = SMAC_CMD_CURSOR_DOWN;
+    smac_ui_handle_mods_event(&ui, NULL, NULL, &lay, &ev);
+    CHECK(ui.mods_btn_idx == 1);
+
+    ev.cmd = SMAC_CMD_SELECT;
+    smac_ui_handle_mods_event(&ui, NULL, NULL, &lay, &ev);
+    CHECK(ui.mods_cursor == 8);
+    CHECK(ui.mods_enabled[8] == 1);
+    CHECK(strcmp(ui.mods_names[8], "mod_j_z") == 0);
+
+    ev.cmd = SMAC_CMD_CURSOR_DOWN;
+    smac_ui_handle_mods_event(&ui, NULL, NULL, &lay, &ev);
+    smac_ui_handle_mods_event(&ui, NULL, NULL, &lay, &ev);
+    CHECK(ui.mods_btn_idx == 3);
+
+    ev.cmd = SMAC_CMD_SELECT;
+    smac_ui_handle_mods_event(&ui, NULL, NULL, &lay, &ev);
+    CHECK(ui.mods_apply_requested == 1);
+
+    smac_ui_open_mods(&ui);
+    CHECK(ui.mods_count == 10);
+    CHECK(ui.mods_enabled[0] == 1);
+    CHECK(strcmp(ui.mods_names[0], "mod_j_z") == 0);
+    CHECK(ui.mods_enabled[1] == 0);
+    CHECK(strcmp(ui.mods_names[1], "mod_a_q") == 0);
+    CHECK(strcmp(ui.mods_names[9], "mod_i_y") == 0);
+
+    smac_ui_free(&ui);
+    recursive_rm(root);
+}
+
 int main(void)
 {
     test_zoom_and_shader();
     test_multi_overlay_and_mods_ui();
     test_prefs_autosave_and_48_roster();
+    test_windows_save_path();
+    test_radial_terraform_order();
+    test_mod_overlay_discovery_and_persistence();
     return 0;
 }

@@ -44,7 +44,10 @@ int smac_net_host_start(smac_net_host *h, uint16_t port, const char *host_name, 
     if (smac_net_init() != 0) return -1;
 
     smac_sys_sock sfd = socket(AF_INET, SOCK_STREAM, 0);
-    if (sfd == (smac_sys_sock)SMAC_SOCK_BAD) return -1;
+    if (sfd == (smac_sys_sock)SMAC_SOCK_BAD) {
+        smac_net_shutdown();
+        return -1;
+    }
 
     int opt = 1;
     (void)setsockopt(sfd, SOL_SOCKET, SO_REUSEADDR, (const char *)&opt, sizeof opt);
@@ -52,6 +55,7 @@ int smac_net_host_start(smac_net_host *h, uint16_t port, const char *host_name, 
     if (smac_net_i_nonblock(sfd) != 0) {
         intptr_t cfd = (intptr_t)sfd;
         smac_net_i_close(&cfd);
+        smac_net_shutdown();
         return -1;
     }
 
@@ -65,6 +69,7 @@ int smac_net_host_start(smac_net_host *h, uint16_t port, const char *host_name, 
         listen(sfd, 16) != 0) {
         intptr_t cfd = (intptr_t)sfd;
         smac_net_i_close(&cfd);
+        smac_net_shutdown();
         return -1;
     }
 
@@ -72,6 +77,7 @@ int smac_net_host_start(smac_net_host *h, uint16_t port, const char *host_name, 
     if (getsockname(sfd, (struct sockaddr *)&bind_addr, &slen) != 0) {
         intptr_t cfd = (intptr_t)sfd;
         smac_net_i_close(&cfd);
+        smac_net_shutdown();
         return -1;
     }
 
@@ -182,6 +188,9 @@ int smac_net_host_poll(smac_net_host *h, int timeout_ms) {
         memset(&udp_dest, 0, sizeof udp_dest);
         udp_dest.sin_family = AF_INET;
         udp_dest.sin_port = htons(SMAC_NET_DISCOVER_PORT);
+        udp_dest.sin_addr.s_addr = htonl(INADDR_BROADCAST);
+        (void)sendto((smac_sys_sock)h->udp_fd, (const char *)beacon, sizeof beacon, 0,
+                     (struct sockaddr *)&udp_dest, sizeof udp_dest);
         udp_dest.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
         (void)sendto((smac_sys_sock)h->udp_fd, (const char *)beacon, sizeof beacon, 0,
                      (struct sockaddr *)&udp_dest, sizeof udp_dest);
@@ -191,7 +200,7 @@ int smac_net_host_poll(smac_net_host *h, int timeout_ms) {
     for (int i = 0; i < SMAC_NET_MAX_PEERS; ++i) {
         if (h->peers[i].fd == SMAC_SOCK_BAD) continue;
 
-        (void)smac_net_i_flush_tx(h->peers[i].fd, &h->peers[i].tx_buf, &h->peers[i].tx_len);
+        int tx_ok = smac_net_i_flush_tx(h->peers[i].fd, &h->peers[i].tx_buf, &h->peers[i].tx_len);
         int eof = !smac_net_i_pump_rx(h->peers[i].fd, &h->peers[i].rx_buf, &h->peers[i].rx_len, &h->peers[i].rx_cap);
 
         smac_net_parsed_frame pf;
@@ -223,23 +232,31 @@ int smac_net_host_poll(smac_net_host *h, int timeout_ms) {
                                             0, 0, 0, welcome_p, 33);
                 (void)smac_net_i_flush_tx(h->peers[i].fd, &h->peers[i].tx_buf, &h->peers[i].tx_len);
             } else if (pf.msg_type == SMAC_NET_MSG_READY) {
-                h->peers[i].info.ready = (pf.payload_len >= 1 && payload[0]) ? 1u : 0u;
-                host_relay_others(h, i, pf.msg_type, pf.slot, pf.fid, pf.flags,
-                                  pf.turn, pf.world_hash, payload, pf.payload_len);
+                if (h->peers[i].info.active) {
+                    h->peers[i].info.ready = (pf.payload_len >= 1 && payload[0]) ? 1u : 0u;
+                    host_relay_others(h, i, pf.msg_type, h->peers[i].info.slot, h->peers[i].info.faction_id, pf.flags,
+                                      pf.turn, pf.world_hash, payload, pf.payload_len);
+                }
             } else if (pf.msg_type == SMAC_NET_MSG_CHAT) {
-                size_t clen = pf.payload_len < 127 ? pf.payload_len : 127;
-                if (clen > 0) memcpy(h->last_chat, payload, clen);
-                h->last_chat[clen] = '\0';
-                host_relay_others(h, i, pf.msg_type, pf.slot, pf.fid, pf.flags,
-                                  pf.turn, pf.world_hash, payload, pf.payload_len);
+                if (h->peers[i].info.active) {
+                    size_t clen = pf.payload_len < 127 ? pf.payload_len : 127;
+                    if (clen > 0) memcpy(h->last_chat, payload, clen);
+                    h->last_chat[clen] = '\0';
+                    host_relay_others(h, i, pf.msg_type, h->peers[i].info.slot, h->peers[i].info.faction_id, pf.flags,
+                                      pf.turn, pf.world_hash, payload, pf.payload_len);
+                }
             } else if (pf.msg_type == SMAC_NET_MSG_START_GAME) {
-                h->started = 1;
-                host_relay_others(h, i, pf.msg_type, pf.slot, pf.fid, pf.flags,
-                                  pf.turn, pf.world_hash, payload, pf.payload_len);
+                if (h->peers[i].info.active) {
+                    h->started = 1;
+                    host_relay_others(h, i, pf.msg_type, h->peers[i].info.slot, h->peers[i].info.faction_id, pf.flags,
+                                      pf.turn, pf.world_hash, payload, pf.payload_len);
+                }
             } else if (pf.msg_type == SMAC_NET_MSG_TURN_SYNC) {
-                ++h->sync_count;
-                host_relay_others(h, i, pf.msg_type, pf.slot, pf.fid, pf.flags,
-                                  pf.turn, pf.world_hash, payload, pf.payload_len);
+                if (h->peers[i].info.active) {
+                    ++h->sync_count;
+                    host_relay_others(h, i, pf.msg_type, h->peers[i].info.slot, h->peers[i].info.faction_id, pf.flags,
+                                      pf.turn, pf.world_hash, payload, pf.payload_len);
+                }
             } else if (pf.msg_type == SMAC_NET_MSG_PING) {
                 (void)smac_net_i_append_frame(&h->peers[i].tx_buf, &h->peers[i].tx_len, &h->peers[i].tx_cap,
                                             SMAC_NET_MSG_PONG, h->next_seq++,
@@ -265,7 +282,7 @@ int smac_net_host_poll(smac_net_host *h, int timeout_ms) {
             total_frames++;
         }
 
-        if (drop_me || peek < 0 || eof) {
+        if (!tx_ok || drop_me || peek < 0 || eof) {
             host_drop_peer(h, i);
         }
     }
@@ -285,6 +302,10 @@ int smac_net_host_broadcast_turn(smac_net_host *h, const smac_world *w) {
     uint8_t *buf = NULL;
     size_t len = 0;
     if (smac_world_save_native(w, &buf, &len) != 0) return -1;
+    if (len > (size_t)SMAC_NET_MAX_PAYLOAD) {
+        free(buf);
+        return -1;
+    }
 
     uint64_t hash = smac_world_hash(w);
     host_relay_others(h, -1, SMAC_NET_MSG_TURN_SYNC, 0, 0, 0, w->turn, hash, buf, (uint32_t)len);
@@ -295,9 +316,11 @@ int smac_net_host_broadcast_turn(smac_net_host *h, const smac_world *w) {
 
 int smac_net_host_broadcast_chat(smac_net_host *h, const char *msg) {
     if (!h || !h->running || !msg) return -1;
-    snprintf(h->last_chat, sizeof h->last_chat, "%s", msg);
+    size_t len = strlen(msg);
+    if (len > 127) len = 127;
+    snprintf(h->last_chat, sizeof h->last_chat, "%.*s", (int)len, msg);
     host_relay_others(h, -1, SMAC_NET_MSG_CHAT, 0, 0, 0, 0, 0,
-                      (const uint8_t *)msg, (uint32_t)strlen(msg));
+                      (const uint8_t *)msg, (uint32_t)len);
     return 0;
 }
 
@@ -311,6 +334,9 @@ void smac_net_host_stop(smac_net_host *h) {
         if (h->peers[i].fd != SMAC_SOCK_BAD || h->peers[i].rx_buf || h->peers[i].tx_buf) {
             host_drop_peer(h, i);
         }
+    }
+    if (h->running) {
+        smac_net_shutdown();
     }
     memset(h, 0, sizeof *h);
     h->listen_fd = SMAC_SOCK_BAD;

@@ -310,8 +310,8 @@ int smac_world_save_native(const smac_world *w, uint8_t **out_buf, size_t *out_l
         scalar(&stream, 4, (uint32_t)w->scenario.param_a);
         scalar(&stream, 4, (uint32_t)w->scenario.param_b);
     }
-    scalar(&stream, 1, w->smart_ai);
-    scalar(&stream, 1, w->bugfix_rules);
+    scalar(&stream, 1, w->smart_ai ? 1u : 0u);
+    scalar(&stream, 1, w->bugfix_rules ? 1u : 0u);
     scalar(&stream, CHECKSUM_BYTES, checksum(buf, stream.pos));
     *out_buf = buf;
     *out_len = len;

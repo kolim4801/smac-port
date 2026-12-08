@@ -236,6 +236,10 @@ int smac_ui_do_load(smac_ui_state *ui, smac_world *w, smac_seats *seats_opt)
     ui->base_spec_slot = 0;
     smac_ui_scrub_drafts(ui);
     ui->cursor_from_pointer = 0;
+    ui->prefs.smart_ai = w->smart_ai;
+    ui->prefs.bugfix_rules = w->bugfix_rules;
+    ui->pending_smart_ai = w->smart_ai;
+    ui->pending_bugfix_rules = w->bugfix_rules;
     if (w->victory_type && !w->game_continued) {
         ui->viewer_faction = 0;
         smac_ui_enter_ending(ui, w, seats_opt);
@@ -261,6 +265,9 @@ int smac_ui_do_load(smac_ui_state *ui, smac_world *w, smac_seats *seats_opt)
     ui->pending_faction = 0;
     if (seats_opt) smac_seats_set_active(seats_opt, w->factions[f].hotseat_seat);
     smac_ui_select_next_unit(ui, w);
+    if (ui->selected_unit_id == 0 && w->axis_x > 0 && w->axis_y > 0) {
+        smac_ui_center_on(ui, w, (int32_t)(w->axis_x / 2), (int32_t)(w->axis_y / 2));
+    }
     (void)smac_ui_sync_seats(ui, w, seats_opt);
     return set_status(ui, "Checkpoint loaded");
 }

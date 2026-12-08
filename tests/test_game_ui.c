@@ -1377,6 +1377,10 @@ static void test_l3_screens_research_datalinks_reports_prefs_text_files(void)
         }
         CHECK(smac_world_hash(&f.world) != saved && access(auto_path, F_OK) == 0);
         CHECK(unlink(auto_path) == 0);
+        char roll_path[sizeof dir_tmpl + sizeof "/autosave_1.smacsim"];
+        len = snprintf(roll_path, sizeof roll_path, "%s/autosave_1.smacsim", dir_tmpl);
+        CHECK(len > 0 && (size_t)len < sizeof roll_path && access(roll_path, F_OK) == 0);
+        CHECK(unlink(roll_path) == 0);
         CHECK(!smac_ui_set_save_path(&f.ui, NULL));
 
         OPEN_MENU(FILES);

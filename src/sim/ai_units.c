@@ -211,12 +211,11 @@ static int pick_tile_terraform(const smac_world *w, const smac_sim_unit *u, int3
     int sea = t->altitude_level <= SMAC_MAP_SEA_LEVEL_MAX;
     int total_y = yield.nutrients + yield.minerals + yield.energy;
     const struct { const char *land, *sea; int wanted; } priorities[] = {
-        {"road", "road", !(items & SMAC_ITEM_ROAD) &&
-         (!w->smart_ai || terraform_site_value(w, u->faction_id, x, y))},
+        {"road", "road", !(items & SMAC_ITEM_ROAD) && terraform_site_value(w, u->faction_id, x, y)},
         {"remove fungus", "remove fungus", (items & SMAC_ITEM_FUNGUS) &&
          smac_world_faction_social(w, u->faction_id, SMAC_SOCIO_PLANET) < 2},
         {"borehole", "kelp", w->smart_ai && !sea && !(items & SMAC_ITEM_BOREHOLE) &&
-         t->rockiness <= 1 && !t->altitude_level}, /* flat */
+         t->rockiness == 0},
         {"condenser", "kelp", w->smart_ai && !sea && !(items & SMAC_ITEM_CONDENSER) &&
          !(items & SMAC_ITEM_FOREST) && yield.nutrients < 2},
         {"farm", "kelp", !(items & SMAC_ITEM_FARM) && yield.nutrients < 2},
@@ -269,7 +268,7 @@ static inline void automate_former(smac_world *w, uint32_t unit_id, smac_ai_turn
                     v->x == x && v->y == y && v->order >= SMAC_ORDER_TERRAFORM_BASE) busy = 1;
             }
             const smac_sim_tile *t = smac_world_tile_at_const(w, x, y);
-            int score = (w->smart_ai ? 4 : 1) * terraform_site_value(w, u->faction_id, x, y) +
+            int score = (w->smart_ai ? 6 : 4) * terraform_site_value(w, u->faction_id, x, y) +
                         ((t->items & SMAC_ITEM_BASE_RADIUS) ? 4 : 0) - dist;
             if (!busy && score > best && pick_tile_terraform(w, u, x, y) >= 0) {
                 best = score;

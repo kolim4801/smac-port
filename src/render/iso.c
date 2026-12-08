@@ -1023,7 +1023,7 @@ int smac_iso_render_world(const smac_world *w, smac_iso_assets *assets, const sm
                 for (size_t bi = 0; bi < w->base_count && !overlap; ++bi) {
                     const smac_sim_base *b = &w->bases[bi];
                     if (!b->alive) continue;
-                    if (abs(ty - b->y) > 2) continue;
+                    if (abs(ty - b->y) > 4) continue;
                     for (uint32_t bslot = 0; bslot < SMAC_SIM_BASE_RADIUS_TILES; ++bslot) {
                         int32_t bdx = 0, bdy = 0;
                         if (smac_world_base_radius_offset(bslot, &bdx, &bdy) != 0) continue;

@@ -3,9 +3,17 @@
 #include "ui/internal.h"
 #include "fmt/txt.h"
 
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+
+static int is_abs_path(const char *p)
+{
+    if (!p) return 0;
+    return p[0] == '/' || (isalpha((unsigned char)p[0]) && p[1] == ':' && (p[2] == '/' || p[2] == '\\'));
+}
 
 static const uint64_t BASE_RULES_HASH = 0xe1161c9015027a4dULL;
 static const uint64_t EXP_RULES_HASH = 0x1685918632c7e40fULL;
@@ -82,9 +90,12 @@ static int resolve_overlay_root(const smac_session_cfg *cfg, char *buf,
         *out = cfg->overlay_dir;
         return 0;
     }
-    if (!cfg->scenario_rel || !*cfg->scenario_rel || cfg->scenario_rel[0] == '/')
+    if (!cfg->scenario_rel || !*cfg->scenario_rel || is_abs_path(cfg->scenario_rel))
         return 0;
-    const char *slash = strrchr(cfg->scenario_rel, '/');
+    const char *s1 = strrchr(cfg->scenario_rel, '/');
+    const char *s2 = strrchr(cfg->scenario_rel, '\\');
+    const char *slash = s1;
+    if (s2 && (!slash || s2 > slash)) slash = s2;
     if (!slash || slash == cfg->scenario_rel) return 0;
 
     size_t base_len = strlen(cfg->data_dir);
@@ -201,7 +212,7 @@ static int load_world(smac_session *s, const smac_session_cfg *cfg)
     }
 
     if (scenario && *scenario) {
-        int rc = *scenario == '/'
+        int rc = is_abs_path(scenario)
             ? read_external_file(scenario, SMAC_SAV_MAX_FILE_BYTES, &buf, &len)
             : smac_vfs_read_file(s->vfs, scenario, SMAC_SAV_MAX_FILE_BYTES, &buf, &len);
         if (rc != 0) return -1;
@@ -458,11 +469,100 @@ int smac_session_open(smac_session *s, const smac_session_cfg *cfg, smac_seats *
     if (cfg->overlay_dir_count > 0 && cfg->overlay_dirs) {
         tmp.vfs = smac_vfs_open_overlays(cfg->data_dir, cfg->overlay_dirs, cfg->overlay_dir_count);
     } else {
-        char overlay_buf[1024];
-        const char *overlay_root = NULL;
-        if (resolve_overlay_root(cfg, overlay_buf, sizeof(overlay_buf), &overlay_root) != 0)
-            goto fail;
-        tmp.vfs = smac_vfs_open(cfg->data_dir, overlay_root);
+        size_t mod_overlay_count = 0;
+        char mod_dirs[SMAC_VFS_MAX_OVERLAYS][1280];
+        const char *mod_ptrs[SMAC_VFS_MAX_OVERLAYS];
+
+        if ((!cfg->overlay_dir || !*cfg->overlay_dir) && cfg->save_path && *cfg->save_path) {
+            const char *s1 = strrchr(cfg->save_path, '/');
+            const char *s2 = strrchr(cfg->save_path, '\\');
+            const char *sep = s1;
+            if (s2 && (!sep || s2 > sep)) sep = s2;
+
+            if (sep) {
+                char save_dir[256];
+                size_t dir_len = 0;
+                if (sep == cfg->save_path) {
+                    dir_len = 1;
+                } else if (sep == cfg->save_path + 2 && isalpha((unsigned char)cfg->save_path[0]) && cfg->save_path[1] == ':') {
+                    dir_len = 3;
+                } else {
+                    dir_len = (size_t)(sep - cfg->save_path);
+                }
+                if (dir_len < sizeof(save_dir)) {
+                    memcpy(save_dir, cfg->save_path, dir_len);
+                    save_dir[dir_len] = '\0';
+                } else {
+                    save_dir[0] = '\0';
+                    dir_len = 0;
+                }
+
+                if (dir_len > 0) {
+                    char mods_cfg_path[512];
+                    int n = (save_dir[dir_len - 1] == '/' || save_dir[dir_len - 1] == '\\')
+                        ? snprintf(mods_cfg_path, sizeof(mods_cfg_path), "%smods.cfg", save_dir)
+                        : snprintf(mods_cfg_path, sizeof(mods_cfg_path), "%s/mods.cfg", save_dir);
+
+                    if (n >= 0 && (size_t)n < sizeof(mods_cfg_path)) {
+                        FILE *f = fopen(mods_cfg_path, "r");
+                        if (f) {
+                            char line[128];
+                            while (fgets(line, sizeof(line), f) && mod_overlay_count < SMAC_VFS_MAX_OVERLAYS) {
+                                char *start = line;
+                                while (*start && isspace((unsigned char)*start)) start++;
+                                char *end = start + strlen(start);
+                                while (end > start && isspace((unsigned char)end[-1])) end--;
+                                *end = '\0';
+
+                                if (!*start || strcmp(start, ".") == 0 || strcmp(start, "..") == 0 ||
+                                    strchr(start, '/') || strchr(start, '\\'))
+                                    continue;
+
+                                char cand[1280];
+                                struct stat st;
+                                int ok = 0;
+
+                                size_t dlen = strlen(cfg->data_dir);
+                                int cn = (dlen > 0 && (cfg->data_dir[dlen - 1] == '/' || cfg->data_dir[dlen - 1] == '\\'))
+                                    ? snprintf(cand, sizeof(cand), "%sMods/%s", cfg->data_dir, start)
+                                    : snprintf(cand, sizeof(cand), "%s/Mods/%s", cfg->data_dir, start);
+
+                                if (cn >= 0 && (size_t)cn < sizeof(cand) && stat(cand, &st) == 0 && S_ISDIR(st.st_mode)) {
+                                    ok = 1;
+                                } else {
+                                    cn = (save_dir[dir_len - 1] == '/' || save_dir[dir_len - 1] == '\\')
+                                        ? snprintf(cand, sizeof(cand), "%sMods/%s", save_dir, start)
+                                        : snprintf(cand, sizeof(cand), "%s/Mods/%s", save_dir, start);
+
+                                    if (cn >= 0 && (size_t)cn < sizeof(cand) && stat(cand, &st) == 0 && S_ISDIR(st.st_mode)) {
+                                        ok = 1;
+                                    }
+                                }
+
+                                if (ok) {
+                                    int mn = snprintf(mod_dirs[mod_overlay_count], sizeof(mod_dirs[mod_overlay_count]), "%s", cand);
+                                    if (mn >= 0 && (size_t)mn < sizeof(mod_dirs[mod_overlay_count])) {
+                                        mod_ptrs[mod_overlay_count] = mod_dirs[mod_overlay_count];
+                                        mod_overlay_count++;
+                                    }
+                                }
+                            }
+                            fclose(f);
+                        }
+                    }
+                }
+            }
+        }
+
+        if (mod_overlay_count > 0) {
+            tmp.vfs = smac_vfs_open_overlays(cfg->data_dir, mod_ptrs, mod_overlay_count);
+        } else {
+            char overlay_buf[1024];
+            const char *overlay_root = NULL;
+            if (resolve_overlay_root(cfg, overlay_buf, sizeof(overlay_buf), &overlay_root) != 0)
+                goto fail;
+            tmp.vfs = smac_vfs_open(cfg->data_dir, overlay_root);
+        }
     }
     if (!tmp.vfs) goto fail;
 
@@ -474,8 +574,8 @@ int smac_session_open(smac_session *s, const smac_session_cfg *cfg, smac_seats *
     (void)smac_rules_load_faction_roster(&tmp.rules, tmp.vfs);
     if (load_world(&tmp, cfg) != 0)
         goto fail;
-    tmp.world.smart_ai = cfg->smart_ai ? 1u : 0u;
-    tmp.world.bugfix_rules = cfg->bugfix_rules ? 1u : 0u;
+    if (cfg->smart_ai) tmp.world.smart_ai = 1u;
+    if (cfg->bugfix_rules) tmp.world.bugfix_rules = 1u;
 
     load_assets(&tmp, cfg);
     if (load_optional_script(tmp.vfs, SCENARIO_TXT_HASH, &tmp.scenario_script) != 0 ||
@@ -512,6 +612,8 @@ int smac_session_open(smac_session *s, const smac_session_cfg *cfg, smac_seats *
     tmp.ui.setup_world_size = cfg->use_worldgen ? cfg->gen_opts.world_size_idx : 2;
     tmp.ui.setup_difficulty = cfg->use_worldgen ? cfg->gen_opts.difficulty
         : tmp.world.factions[tmp.world.active_faction].difficulty;
+    if (cfg->save_path && *cfg->save_path &&
+        smac_ui_set_save_path(&tmp.ui, cfg->save_path) != 0) goto fail;
     if (apply_start_screen(&tmp, cfg) != 0) goto fail;
     if (tmp.world.scenario.active && tmp.ui.screen == SMAC_UI_SCREEN_MAP) {
         const smac_dialog_entry *intro = smac_dialog_script_find_scenario_msg(
@@ -524,8 +626,6 @@ int smac_session_open(smac_session *s, const smac_session_cfg *cfg, smac_seats *
                                     sizeof(tmp.ui.status_msg));
         }
     }
-    if (cfg->save_path && *cfg->save_path &&
-        smac_ui_set_save_path(&tmp.ui, cfg->save_path) != 0) goto fail;
 
     smac_audio_init(&tmp.audio, tmp.vfs,
                     (cfg->has_seed ? cfg->seed : UINT64_C(0x534d4143)) ^ UINT64_C(0xA0D10));

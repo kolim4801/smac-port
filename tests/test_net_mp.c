@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
+#include "net/net_internal.h"
 #include "net/net_mp.h"
 #include "sim/world.h"
 #include "sim/internal.h"
@@ -253,6 +254,181 @@ static void test_host_two_clients_turn_sync_and_desync(void) {
     smac_world_free(&c2_world);
 }
 
+static uint16_t get_closed_port(void) {
+    smac_sys_sock s = socket(AF_INET, SOCK_STREAM, 0);
+    if (s == (smac_sys_sock)SMAC_SOCK_BAD) return 59999;
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof addr);
+    addr.sin_family = AF_INET;
+    addr.sin_port = 0;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (bind(s, (struct sockaddr *)&addr, sizeof addr) != 0) {
+        intptr_t cfd = (intptr_t)s;
+        smac_net_i_close(&cfd);
+        return 59999;
+    }
+    socklen_t len = sizeof addr;
+    if (getsockname(s, (struct sockaddr *)&addr, &len) != 0) {
+        intptr_t cfd = (intptr_t)s;
+        smac_net_i_close(&cfd);
+        return 59999;
+    }
+    uint16_t port = ntohs(addr.sin_port);
+    intptr_t cfd = (intptr_t)s;
+    smac_net_i_close(&cfd);
+    return port;
+}
+
+static void test_unused_refused_port_connect_cleanup(void) {
+    uint16_t port = get_closed_port();
+    smac_net_client c = {0};
+    int res = smac_net_client_connect(&c, "127.0.0.1", port, "Tester", 1);
+    if (res == 0) {
+        for (int i = 0; i < 10; ++i) {
+            smac_net_client_poll(&c, NULL, NULL, 5);
+        }
+    }
+    smac_net_client_disconnect(&c);
+    CHECK(c.fd == SMAC_SOCK_BAD);
+    CHECK(!c.connected);
+    CHECK(!c.connecting);
+}
+
+static void test_unauthenticated_pre_hello_frames_ignored(void) {
+    smac_net_host host = {0};
+    CHECK(smac_net_host_start(&host, 0, "TestHost", 0) == 0);
+    uint16_t port = smac_net_host_port(&host);
+    CHECK(port != 0);
+
+    smac_net_client auth_c = {0};
+    CHECK(smac_net_client_connect(&auth_c, "127.0.0.1", port, "AuthUser", 1) == 0);
+
+    for (int i = 0; i < 50; ++i) {
+        if (auth_c.connected && auth_c.slot >= 1) break;
+        smac_net_host_poll(&host, 5);
+        smac_net_client_poll(&auth_c, NULL, NULL, 5);
+    }
+    CHECK(auth_c.connected);
+
+    smac_sys_sock raw_s = socket(AF_INET, SOCK_STREAM, 0);
+    CHECK(raw_s != (smac_sys_sock)SMAC_SOCK_BAD);
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof addr);
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(port);
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    CHECK(connect(raw_s, (struct sockaddr *)&addr, sizeof addr) == 0);
+
+    uint8_t *tx = NULL;
+    size_t tx_len = 0, tx_cap = 0;
+    const char *bad_chat = "UnauthPreHelloChat";
+    CHECK(smac_net_i_append_frame(&tx, &tx_len, &tx_cap, SMAC_NET_MSG_CHAT, 1, 0, 0, 0, 0, 0,
+                                  (const uint8_t *)bad_chat, (uint32_t)strlen(bad_chat)) == 0);
+    CHECK(smac_net_i_append_frame(&tx, &tx_len, &tx_cap, SMAC_NET_MSG_TURN_SYNC, 2, 0, 0, 0, 1,
+                                  0xDEADBEEFULL, NULL, 0) == 0);
+    CHECK(send(raw_s, (const char *)tx, (int)tx_len, 0) == (ssize_t)tx_len);
+    free(tx);
+
+    for (int i = 0; i < 20; ++i) {
+        smac_net_host_poll(&host, 5);
+        smac_net_client_poll(&auth_c, NULL, NULL, 5);
+    }
+
+    CHECK(strcmp(host.last_chat, bad_chat) != 0);
+    CHECK(strcmp(auth_c.last_chat, bad_chat) != 0);
+    CHECK(host.running);
+
+    intptr_t raw_fd = (intptr_t)raw_s;
+    smac_net_i_close(&raw_fd);
+
+    smac_net_client_disconnect(&auth_c);
+    smac_net_host_stop(&host);
+}
+
+static void test_bye_followed_by_welcome_in_same_stream(void) {
+    smac_sys_sock listen_s = socket(AF_INET, SOCK_STREAM, 0);
+    CHECK(listen_s != (smac_sys_sock)SMAC_SOCK_BAD);
+
+    int reuse = 1;
+    setsockopt(listen_s, SOL_SOCKET, SO_REUSEADDR, (const char *)&reuse, sizeof reuse);
+
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof addr);
+    addr.sin_family = AF_INET;
+    addr.sin_port = 0;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    CHECK(bind(listen_s, (struct sockaddr *)&addr, sizeof addr) == 0);
+    CHECK(listen(listen_s, 1) == 0);
+
+    socklen_t alen = sizeof addr;
+    CHECK(getsockname(listen_s, (struct sockaddr *)&addr, &alen) == 0);
+    uint16_t lport = ntohs(addr.sin_port);
+
+    smac_net_client c = {0};
+    CHECK(smac_net_client_connect(&c, "127.0.0.1", lport, "TestClient", 1) == 0);
+
+    smac_sys_sock conn_s = accept(listen_s, NULL, NULL);
+    CHECK(conn_s != (smac_sys_sock)SMAC_SOCK_BAD);
+
+    uint8_t *tx = NULL;
+    size_t tx_len = 0, tx_cap = 0;
+    CHECK(smac_net_i_append_frame(&tx, &tx_len, &tx_cap, SMAC_NET_MSG_BYE, 1, 0, 0, 0, 0, 0, NULL, 0) == 0);
+    uint8_t welcome_p[33];
+    memset(welcome_p, 0, sizeof welcome_p);
+    welcome_p[0] = 1;
+    CHECK(smac_net_i_append_frame(&tx, &tx_len, &tx_cap, SMAC_NET_MSG_WELCOME, 2, 1, 1, 0, 0, 0, welcome_p, 33) == 0);
+
+    CHECK(send(conn_s, (const char *)tx, (int)tx_len, 0) == (ssize_t)tx_len);
+    free(tx);
+
+    for (int i = 0; i < 20; ++i) {
+        smac_net_client_poll(&c, NULL, NULL, 5);
+    }
+
+    CHECK(c.connected == 0);
+
+    intptr_t f1 = (intptr_t)conn_s;
+    intptr_t f2 = (intptr_t)listen_s;
+    smac_net_i_close(&f1);
+    smac_net_i_close(&f2);
+    smac_net_client_disconnect(&c);
+}
+
+static void test_chat_length_cap(void) {
+    smac_net_host host = {0};
+    CHECK(smac_net_host_start(&host, 0, "Host", 0) == 0);
+    uint16_t port = smac_net_host_port(&host);
+    CHECK(port != 0);
+
+    smac_net_client c1 = {0};
+    CHECK(smac_net_client_connect(&c1, "127.0.0.1", port, "Client1", 1) == 0);
+
+    for (int i = 0; i < 50; ++i) {
+        if (c1.connected && c1.slot >= 1) break;
+        smac_net_host_poll(&host, 5);
+        smac_net_client_poll(&c1, NULL, NULL, 5);
+    }
+    CHECK(c1.connected);
+
+    char long_msg[201];
+    memset(long_msg, 'A', 200);
+    long_msg[200] = '\0';
+
+    CHECK(smac_net_host_broadcast_chat(&host, long_msg) == 0);
+
+    for (int i = 0; i < 50; ++i) {
+        if (strlen(c1.last_chat) == 127) break;
+        smac_net_host_poll(&host, 5);
+        smac_net_client_poll(&c1, NULL, NULL, 5);
+    }
+
+    CHECK(strlen(c1.last_chat) == 127);
+    CHECK(strlen(host.last_chat) == 127);
+
+    smac_net_client_disconnect(&c1);
+    smac_net_host_stop(&host);
+}
+
 int main(void) {
     CHECK(smac_net_init() == 0);
 
@@ -264,6 +440,10 @@ int main(void) {
     smac_net_discover_stop(&z_disc);
 
     test_host_two_clients_turn_sync_and_desync();
+    test_unused_refused_port_connect_cleanup();
+    test_unauthenticated_pre_hello_frames_ignored();
+    test_bye_followed_by_welcome_in_same_stream();
+    test_chat_length_cap();
 
     smac_net_shutdown();
     return 0;

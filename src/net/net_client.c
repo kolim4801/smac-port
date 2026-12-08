@@ -30,6 +30,7 @@ int smac_net_client_connect(smac_net_client *c, const char *host, uint16_t port,
         snprintf(port_str, sizeof port_str, "%u", (unsigned int)port);
         if (getaddrinfo(host, port_str, &hints, &res) != 0 || !res) {
             if (res) freeaddrinfo(res);
+            smac_net_shutdown();
             return -1;
         }
         struct sockaddr_in *sin = (struct sockaddr_in *)res->ai_addr;
@@ -38,11 +39,16 @@ int smac_net_client_connect(smac_net_client *c, const char *host, uint16_t port,
     }
 
     smac_sys_sock sock = socket(AF_INET, SOCK_STREAM, 0);
-    if (sock == (smac_sys_sock)SMAC_SOCK_BAD) return -1;
+    if (sock == (smac_sys_sock)SMAC_SOCK_BAD) {
+        smac_net_shutdown();
+        return -1;
+    }
 
     if (smac_net_i_nonblock(sock) != 0 ||
         smac_net_i_nodelay(sock) != 0) {
-        smac_net_i_close((intptr_t *)&sock);
+        intptr_t cfd = (intptr_t)sock;
+        smac_net_i_close(&cfd);
+        smac_net_shutdown();
         return -1;
     }
     smac_net_i_nosigpipe(sock);
@@ -64,6 +70,8 @@ int smac_net_client_connect(smac_net_client *c, const char *host, uint16_t port,
         smac_net_i_close(&c->fd);
         free(c->tx_buf);
         c->tx_buf = NULL;
+        c->player_name[0] = '\0';
+        smac_net_shutdown();
         return -1;
     }
 
@@ -77,6 +85,8 @@ int smac_net_client_connect(smac_net_client *c, const char *host, uint16_t port,
         smac_net_i_close(&c->fd);
         free(c->tx_buf);
         c->tx_buf = NULL;
+        c->player_name[0] = '\0';
+        smac_net_shutdown();
         return -1;
     }
 
@@ -110,12 +120,16 @@ int smac_net_client_poll(smac_net_client *c, const smac_rules *rules_opt,
 
     if (c->connected) {
         if (can_write && c->tx_len > 0) {
-            (void)smac_net_i_flush_tx(c->fd, &c->tx_buf, &c->tx_len);
+            if (!smac_net_i_flush_tx(c->fd, &c->tx_buf, &c->tx_len)) eof = 1;
         }
         if (can_read) {
-            eof = !smac_net_i_pump_rx(c->fd, &c->rx_buf, &c->rx_len, &c->rx_cap);
+            if (!smac_net_i_pump_rx(c->fd, &c->rx_buf, &c->rx_len, &c->rx_cap)) eof = 1;
+        }
+        if (c->connected && has_err && !can_read) {
+            eof = 1;
         }
 
+        int got_bye = 0;
         smac_net_parsed_frame pf;
         const uint8_t *payload = NULL;
         int peek;
@@ -158,6 +172,7 @@ int smac_net_client_poll(smac_net_client *c, const smac_rules *rules_opt,
                     break;
                 case SMAC_NET_MSG_BYE:
                     c->connected = 0;
+                    got_bye = 1;
                     break;
                 default:
                     break;
@@ -169,6 +184,7 @@ int smac_net_client_poll(smac_net_client *c, const smac_rules *rules_opt,
                 memmove(c->rx_buf, c->rx_buf + consumed, c->rx_len);
             }
             processed++;
+            if (got_bye) break;
         }
 
         if (peek < 0) {
@@ -178,9 +194,9 @@ int smac_net_client_poll(smac_net_client *c, const smac_rules *rules_opt,
         }
     }
 
-    if (eof && processed == 0) {
+    if (eof) {
         c->connected = 0;
-        return -1;
+        if (processed == 0) return -1;
     }
 
     return processed;
@@ -222,6 +238,7 @@ int smac_net_client_send_turn(smac_net_client *c, const smac_world *w) {
     if (smac_world_save_native(w, &buf, &len) != 0) {
         return -1;
     }
+    if (len > (size_t)SMAC_NET_MAX_PAYLOAD) { free(buf); return -1; }
     uint64_t hash = smac_world_hash(w);
     int res = smac_net_i_append_frame(&c->tx_buf, &c->tx_len, &c->tx_cap,
                                       SMAC_NET_MSG_TURN_SYNC, c->next_seq++,
@@ -250,13 +267,15 @@ int smac_net_client_send_raw_turn(smac_net_client *c, uint32_t turn,
 void smac_net_client_disconnect(smac_net_client *c) {
     if (!c) return;
 
-    if (c->fd != SMAC_SOCK_BAD && (c->connected || c->connecting)) {
-        (void)smac_net_i_append_frame(&c->tx_buf, &c->tx_len, &c->tx_cap,
-                                      SMAC_NET_MSG_BYE, c->next_seq++,
-                                      c->slot, c->faction_id, 0, 0, 0, NULL, 0);
-        (void)smac_net_i_flush_tx(c->fd, &c->tx_buf, &c->tx_len);
-        smac_net_i_close(&c->fd);
-    } else if (c->fd != SMAC_SOCK_BAD) {
+    int initialized = (c->connected || c->connecting || c->player_name[0] != '\0');
+
+    if (initialized && c->fd != SMAC_SOCK_BAD) {
+        if (c->connected || c->connecting) {
+            (void)smac_net_i_append_frame(&c->tx_buf, &c->tx_len, &c->tx_cap,
+                                          SMAC_NET_MSG_BYE, c->next_seq++,
+                                          c->slot, c->faction_id, 0, 0, 0, NULL, 0);
+            (void)smac_net_i_flush_tx(c->fd, &c->tx_buf, &c->tx_len);
+        }
         smac_net_i_close(&c->fd);
     }
 
@@ -264,6 +283,8 @@ void smac_net_client_disconnect(smac_net_client *c) {
     free(c->tx_buf);
     memset(c, 0, sizeof *c);
     c->fd = SMAC_SOCK_BAD;
+
+    if (initialized) smac_net_shutdown();
 }
 
 int smac_net_discover_start(smac_net_discover *d) {
@@ -274,7 +295,10 @@ int smac_net_discover_start(smac_net_discover *d) {
     d->udp_fd = SMAC_SOCK_BAD;
 
     smac_sys_sock sock = socket(AF_INET, SOCK_DGRAM, 0);
-    if (sock == (smac_sys_sock)SMAC_SOCK_BAD) return -1;
+    if (sock == (smac_sys_sock)SMAC_SOCK_BAD) {
+        smac_net_shutdown();
+        return -1;
+    }
 
     int reuse = 1;
     setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, (const char *)&reuse, sizeof reuse);
@@ -289,12 +313,16 @@ int smac_net_discover_start(smac_net_discover *d) {
     addr.sin_addr.s_addr = htonl(INADDR_ANY);
 
     if (bind(sock, (struct sockaddr *)&addr, sizeof addr) != 0) {
-        smac_net_i_close((intptr_t *)&sock);
+        intptr_t cfd = (intptr_t)sock;
+        smac_net_i_close(&cfd);
+        smac_net_shutdown();
         return -1;
     }
 
     if (smac_net_i_nonblock(sock) != 0) {
-        smac_net_i_close((intptr_t *)&sock);
+        intptr_t cfd = (intptr_t)sock;
+        smac_net_i_close(&cfd);
+        smac_net_shutdown();
         return -1;
     }
 
@@ -328,7 +356,9 @@ int smac_net_discover_poll(smac_net_discover *d, int timeout_ms) {
                 uint16_t port = smac_net_i_read_u16_le(buf + 8);
                 uint8_t peer_count = buf[10];
                 uint8_t max_peers = buf[11];
-                const char *session = (const char *)(buf + 12);
+                char session[33];
+                memcpy(session, buf + 12, 32);
+                session[32] = '\0';
 
                 int idx = -1;
                 for (size_t i = 0; i < d->count; i++) {
@@ -363,8 +393,11 @@ int smac_net_discover_poll(smac_net_discover *d, int timeout_ms) {
 
 void smac_net_discover_stop(smac_net_discover *d) {
     if (!d) return;
-    if (d->udp_fd != SMAC_SOCK_BAD) {
-        smac_net_i_close(&d->udp_fd);
+    if (d->active) {
+        if (d->udp_fd != SMAC_SOCK_BAD) {
+            smac_net_i_close(&d->udp_fd);
+        }
+        smac_net_shutdown();
     }
     memset(d, 0, sizeof *d);
     d->udp_fd = SMAC_SOCK_BAD;

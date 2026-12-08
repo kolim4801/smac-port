@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* vfs_portable: core containers, OS helpers, scan, and open/close. */
 #if !defined(_WIN32)
-#define _POSIX_C_SOURCE 200809L
+#define _XOPEN_SOURCE 700
 #endif
 
 #include "vfs/vfs.h"
@@ -944,7 +944,7 @@ static int vfs_scan_dir(const char *abs_root, uint64_t root_dev,
   if (depth > (size_t)VFS_MAX_DEPTH)
     return -1;
 
-  char search_path[MAX_PATH];
+  char search_path[4096];
   if (vfs_join_path(search_path, sizeof(search_path), cur_dir, "*") != 0)
     return -1;
 
@@ -1098,8 +1098,8 @@ smac_vfs *smac_vfs_open_overlays(const char *base_root,
       smac_vfs_close(vfs);
       return NULL;
     }
+    vfs->overlay_count = k;
   }
-  vfs->overlay_count = overlay_count;
 
   vfs_scan_budget budget = {0};
   vfs_list base_list = {0};
@@ -1175,7 +1175,7 @@ void smac_vfs_close(smac_vfs *vfs)
 {
   if (vfs == NULL)
     return;
-  for (size_t i = 0u; i <= vfs->overlay_count && i < 1u + (size_t)SMAC_VFS_MAX_OVERLAYS; i++) {
+  for (size_t i = 0u; i < 1u + (size_t)SMAC_VFS_MAX_OVERLAYS; i++) {
     free(vfs->root_paths[i]);
   }
   vfs_free_entries(vfs->entries, vfs->count);
@@ -1364,7 +1364,7 @@ static int vfs_read_manifest_buf(const char *path, uint8_t **out_buf, size_t *ou
 
   struct stat st;
   if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) ||
-      (uint64_t)st.st_size > (uint64_t)VFS_MAX_MANIFEST_BYTES) {
+      st.st_size < 0 || (uint64_t)st.st_size > (uint64_t)VFS_MAX_MANIFEST_BYTES) {
     close(fd);
     return -1;
   }
@@ -1379,6 +1379,7 @@ static int vfs_read_manifest_buf(const char *path, uint8_t **out_buf, size_t *ou
   size_t read_bytes = 0u;
   while (read_bytes < sz) {
     ssize_t r = read(fd, buf + read_bytes, sz - read_bytes);
+    if (r < 0 && errno == EINTR) continue;
     if (r <= 0) {
       free(buf);
       close(fd);
@@ -1674,7 +1675,19 @@ static int vfs_count_extra_dir(const smac_vfs *vfs, uint64_t root_dev,
       vfs_strset_free(&dirent_names);
       return -1;
     }
-    if (vfs_strset_insert(&dirent_names, name) < 0) {
+    size_t dlen = strlen(name);
+    char dlow[VFS_PATH_CAP];
+    if (dlen == 0u || dlen >= sizeof dlow) {
+      closedir(d);
+      vfs_strset_free(&dirent_names);
+      return -1;
+    }
+    for (size_t i = 0u; i < dlen; i++) {
+      dlow[i] = ascii_lower(name[i]);
+    }
+    dlow[dlen] = '\0';
+
+    if (vfs_strset_insert(&dirent_names, dlow) != 0) {
       closedir(d);
       vfs_strset_free(&dirent_names);
       return -1;
@@ -1803,7 +1816,7 @@ static int vfs_count_extra_dir(const smac_vfs *vfs, uint64_t root_dev,
   }
   closedir(d);
 #else
-  char search_pattern[VFS_PATH_CAP];
+  char search_pattern[4096];
   if (vfs_join_path(search_pattern, sizeof search_pattern, cur_dir, "*") != 0) {
     vfs_strset_free(&dirent_names);
     return -1;
@@ -1829,7 +1842,18 @@ static int vfs_count_extra_dir(const smac_vfs *vfs, uint64_t root_dev,
       vfs_strset_free(&dirent_names);
       return -1;
     }
-    if (vfs_strset_insert(&dirent_names, name) < 0) {
+    size_t dlen = strlen(name);
+    char dlow[VFS_PATH_CAP];
+    if (dlen == 0u || dlen >= sizeof dlow) {
+      FindClose(hFind);
+      vfs_strset_free(&dirent_names);
+      return -1;
+    }
+    for (size_t i = 0u; i < dlen; i++) {
+      dlow[i] = ascii_lower(name[i]);
+    }
+    dlow[dlen] = '\0';
+    if (vfs_strset_insert(&dirent_names, dlow) != 0) {
       FindClose(hFind);
       vfs_strset_free(&dirent_names);
       return -1;

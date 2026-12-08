@@ -38,9 +38,15 @@ int smac_pbem_export(const smac_world *w, uint8_t next_faction,
                      const char *next_player_name_opt,
                      const char *passphrase_opt,
                      uint8_t **out_buf, size_t *out_len) {
+    if (!w || !out_buf || !out_len) return -1;
+    *out_buf = NULL;
+    *out_len = 0;
+
+    uint64_t whash = smac_world_hash(w);
     size_t payload_len = 0;
     uint8_t *payload = NULL;
     if (smac_world_save_native(w, &payload, &payload_len) != 0) return -1;
+    if (payload_len == 0 || payload_len > (size_t)SMAC_SIM_MAX_NATIVE_BYTES) { free(payload); return -1; }
 
     *out_len = SMAC_PBEM_HEADER_BYTES + payload_len;
     *out_buf = malloc(*out_len);
@@ -60,9 +66,9 @@ int smac_pbem_export(const smac_world *w, uint8_t next_faction,
     buf[24] = w->active_faction;
     buf[25] = next_faction;
 
-    const char *name = next_player_name_opt;
-    if (!name && next_faction < 8) name = w->factions[next_faction].leader_name;
-    if (!name) name = "Commander";
+    const char *name = (next_player_name_opt && *next_player_name_opt) ? next_player_name_opt : NULL;
+    if (!name && next_faction < 8 && w->factions[next_faction].leader_name[0]) name = w->factions[next_faction].leader_name;
+    if (!name || !*name) name = "Commander";
     strncpy((char*)(buf + 28), name, 31);
     buf[28 + 31] = '\0';
 
@@ -73,7 +79,7 @@ int smac_pbem_export(const smac_world *w, uint8_t next_faction,
         write_u32le(salt_input, w->turn);
         write_u32le(salt_input + 4, w->year);
         salt_input[8] = next_faction;
-        write_u64le(salt_input + 9, smac_world_hash(w));
+        write_u64le(salt_input + 9, whash);
         smac_sha256_update(&ctx, salt_input, 17);
         smac_sha256_update(&ctx, (const uint8_t*)passphrase_opt, strlen(passphrase_opt));
         uint8_t digest[SMAC_SHA256_DIGEST_SIZE];
@@ -87,7 +93,7 @@ int smac_pbem_export(const smac_world *w, uint8_t next_faction,
 
     smac_sha256_buf(payload, payload_len, buf + 108);
     write_u64le(buf + 140, payload_len);
-    write_u64le(buf + 148, smac_world_hash(w));
+    write_u64le(buf + 148, whash);
 
     memcpy(buf + SMAC_PBEM_HEADER_BYTES, payload, payload_len);
     free(payload);
@@ -127,6 +133,7 @@ int smac_pbem_import(const uint8_t *buf, size_t len,
                      const smac_rules *rules,
                      smac_world *out_world,
                      smac_pbem_header *out_hdr_opt) {
+    if (!buf || !rules || !out_world) return -1;
     smac_pbem_header hdr;
     if (smac_pbem_peek(buf, len, &hdr) != 0) return -1;
 
@@ -161,25 +168,32 @@ int smac_pbem_import(const uint8_t *buf, size_t len,
 }
 
 int smac_pbem_save_file(const char *path, const uint8_t *buf, size_t len) {
+    if (!path || (!buf && len > 0)) return -1;
     FILE *f = fopen(path, "wb");
     if (!f) return -1;
     size_t wrote = fwrite(buf, 1, len, f);
-    fclose(f);
-    return (wrote == len) ? 0 : -1;
+    int close_rc = fclose(f);
+    return (wrote == len && close_rc == 0) ? 0 : -1;
 }
 
 int smac_pbem_load_file(const char *path, uint8_t **out_buf, size_t *out_len) {
+    if (!path || !out_buf || !out_len) return -1;
+    *out_buf = NULL;
+    *out_len = 0;
     FILE *f = fopen(path, "rb");
     if (!f) return -1;
-    fseek(f, 0, SEEK_END);
+    if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return -1; }
     long size = ftell(f);
-    rewind(f);
-    if (size < SMAC_PBEM_HEADER_BYTES || size > 1024 * 1024 * 32) { fclose(f); return -1; }
-    *out_buf = malloc(size);
+    if (size < SMAC_PBEM_HEADER_BYTES || (uint64_t)size > (uint64_t)SMAC_PBEM_HEADER_BYTES + (uint64_t)SMAC_SIM_MAX_NATIVE_BYTES) {
+        fclose(f);
+        return -1;
+    }
+    if (fseek(f, 0, SEEK_SET) != 0) { fclose(f); return -1; }
+    *out_buf = malloc((size_t)size);
     if (!*out_buf) { fclose(f); return -1; }
-    size_t read = fread(*out_buf, 1, size, f);
+    size_t read = fread(*out_buf, 1, (size_t)size, f);
     fclose(f);
-    if (read != (size_t)size) { free(*out_buf); return -1; }
-    *out_len = size;
+    if (read != (size_t)size) { free(*out_buf); *out_buf = NULL; return -1; }
+    *out_len = (size_t)size;
     return 0;
 }

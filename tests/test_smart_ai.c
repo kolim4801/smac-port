@@ -60,13 +60,14 @@ static smac_citizen citizens[2] = {
     {.singular="Worker", .is_specialist=0, .preq_idx=SMAC_PREQ_NONE, .obsolete_idx=-1},
     {.singular="Doctor", .is_specialist=1, .psych=2, .preq_idx=SMAC_PREQ_NONE, .obsolete_idx=-1}
 };
-static smac_terrain_order terrain[12] = {
+static smac_terrain_order terrain[15] = {
     [0]={"Farm", .turns=2, .preq_idx=SMAC_PREQ_NONE, .sea_preq_idx=SMAC_PREQ_NONE},
     [2]={"Mine", .turns=2, .preq_idx=SMAC_PREQ_NONE, .sea_preq_idx=SMAC_PREQ_NONE},
     [3]={"Solar Collector", .turns=2, .preq_idx=SMAC_PREQ_NONE, .sea_preq_idx=SMAC_PREQ_NONE},
     [4]={"Forest", .turns=2, .preq_idx=SMAC_PREQ_NONE, .sea_preq_idx=SMAC_PREQ_NONE},
     [5]={"Road", .turns=1, .preq_idx=SMAC_PREQ_NONE, .sea_preq_idx=SMAC_PREQ_DISABLE},
-    [6]={"Sensor", .turns=1, .preq_idx=SMAC_PREQ_NONE, .sea_preq_idx=SMAC_PREQ_DISABLE}
+    [6]={"Sensor", .turns=1, .preq_idx=SMAC_PREQ_NONE, .sea_preq_idx=SMAC_PREQ_DISABLE},
+    [14]={"Thermal Borehole", .turns=4, .preq_idx=SMAC_PREQ_NONE, .sea_preq_idx=SMAC_PREQ_DISABLE}
 };
 static smac_tech techs[7] = {
     [0] = {.preq1_idx=SMAC_PREQ_NONE, .preq2_idx=SMAC_PREQ_NONE}, [1] = {.preq1_idx=SMAC_PREQ_NONE, .preq2_idx=SMAC_PREQ_NONE},
@@ -290,10 +291,83 @@ static void test_bugfix_rules_cases(void) {
     smac_world_free(&w);
 }
 
+static void test_smart_ai_alloc_overflow_clamp(void) {
+    smac_world w = {0};
+    setup(&w, 44);
+    w.smart_ai = 1;
+    w.active_faction = 1;
+    w.factions[1].energy_credits = 0;
+    uint32_t bid = found_for(&w, 1, 4, 4);
+    size_t bi = 0;
+    CHECK(smac_sim_find_base_index(&w, bid, &bi) == 0);
+    w.bases[bi].state_flags |= SMAC_BASE_FLAG_RIOT;
+    CHECK(smac_world_ai_take_turn(&w, NULL) == 0);
+    uint8_t econ = w.factions[1].alloc_econ;
+    uint8_t psych = w.factions[1].alloc_psych;
+    uint8_t labs = w.factions[1].alloc_labs;
+    CHECK((unsigned)econ + psych + labs == 100u);
+    CHECK(labs <= 100);
+    smac_world_free(&w);
+}
+
+static void test_smart_ai_coastal_land_base_naval_design(void) {
+    smac_world w = {0};
+    setup(&w, 55);
+    w.smart_ai = 1;
+    w.active_faction = 1;
+    (void)found_for(&w, 1, 4, 4);
+    smac_sim_tile *btile = smac_world_tile_at(&w, 4, 4);
+    CHECK(btile != NULL);
+    btile->altitude_level = 4;
+    smac_sim_tile *adjtile = smac_world_tile_at(&w, 4, 6);
+    CHECK(adjtile != NULL);
+    adjtile->altitude_level = 0;
+    CHECK(smac_world_ai_take_turn(&w, NULL) == 0);
+    int found_naval = 0;
+    for (size_t i = 64; i < w.proto_count && i / 64 == 1; ++i) {
+        if (w.protos[i].active && w.protos[i].triad == 1) {
+            found_naval = 1;
+            break;
+        }
+    }
+    CHECK(found_naval == 1);
+    smac_world_free(&w);
+}
+
+static void test_smart_ai_flat_land_borehole_eligibility(void) {
+    smac_world w = {0};
+    setup(&w, 66);
+    w.smart_ai = 1;
+    w.active_faction = 1;
+    uint32_t bid = found_for(&w, 1, 4, 4);
+    size_t bi = 0;
+    CHECK(smac_sim_find_base_index(&w, bid, &bi) == 0);
+    int32_t dx = 0, dy = 0;
+    smac_sim_base_radius_offset(1, &dx, &dy);
+    int32_t tx = 4 + dx, ty = 4 + dy;
+    w.bases[bi].worked_mask = UINT32_C(1) | (UINT32_C(1) << 1);
+    smac_sim_tile *tile = smac_world_tile_at(&w, tx, ty);
+    CHECK(tile != NULL);
+    tile->rockiness = 0;
+    tile->altitude_level = 4;
+    tile->items |= SMAC_ITEM_BASE_RADIUS | SMAC_ITEM_ROAD;
+    uint32_t former_uid = 0;
+    CHECK(smac_sim_add_unit(&w, 1, 1, tx, ty, (int16_t)bi, &former_uid) == 0);
+    w.factions[1].energy_credits = 200;
+    CHECK(smac_world_ai_take_turn(&w, NULL) == 0);
+    size_t f_idx = 0;
+    CHECK(smac_sim_find_unit_index(&w, former_uid, &f_idx) == 0);
+    CHECK(w.units[f_idx].order == SMAC_ORDER_TERRAFORM_BASE + 14);
+    smac_world_free(&w);
+}
+
 int main(void) {
     test_persist_v11_and_v10_compat();
     test_smart_ai_determinism_and_growth();
     test_bugfix_rules_cases();
+    test_smart_ai_alloc_overflow_clamp();
+    test_smart_ai_coastal_land_base_naval_design();
+    test_smart_ai_flat_land_borehole_eligibility();
     printf("test_smart_ai passed\n");
     return 0;
 }
