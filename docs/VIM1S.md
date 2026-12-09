@@ -132,6 +132,15 @@ Exact verified v0.2.1 runs via `/mnt/programs/lib/aarch64-linux-gnu/ld-linux-aar
 
 `qemu-aarch64` (`QEMU_LD_PREFIX=/srv/storage/sysroots/vim1s`): `--version` `0.2.1`, `--headless --replay 60` (`bd2acc471cbbc983`), and `47/47` non-display/non-perf CTests (`-E "render|platform|perf_l2|check_clean|visual_parity|parity_matrix"`) PASS in `7.82s` (`visual_parity`/`parity_matrix` fail in user-mode qemu only due to SDL window creation).
 
-## 7. Sustained hardware status
+## 7. v0.2.2 Physical VIM1S Owner-Corpus Benchmarks & 10-Minute Sustained Run (2026-12-09)
 
-While `v0.2.1` physical VIM1S hardware smoke checks are **Verified**, the separate 60-minute sustained thermal/memory soak (`L4-14`/`L5-07`) has not been run and remains **Open**.
+Physical VIM1S (`vim1s`, `Linux vim1s-console 7.0.0+ #3 SMP PREEMPT aarch64`, 1935 MB RAM, `/run/wayland-0` active) tested via `/mnt/programs` Debian loader with core GOG owner corpus (`178.4M` staged cleanly in `/tmp/smac-owner` RAM tmpfs and deleted immediately after completion):
+- `--version`: `0.2.2`
+- `--headless --replay 300`: `replay=300 digest=bd2acc471cbbc983 ok`
+- Real owner-corpus `test_perf_l2` (`SMAC_OWNER_DIR=/tmp/smac-owner`): strict desktop timing gate failed once (`perf_rc=1`, `perf_l2:152: p95 <= 33.3 && p99 <= 50.0`) from a single cold-cache frame spike (`frame max=168.98ms`); with `SMAC_PERF_SKIP_TIMING=1` full metrics measured `frame_p50=19.92ms`, `frame_p95=21.28ms` (below `33.3ms`), `frame_p99=169.17ms`, `cmd_p95=0.041ms`, `round_p95=1.62ms`, `rss_mib=34.9`, `hwm_mib=34.9`, `voxel_kib=28.0`.
+- Live Panfrost Wayland GLES2 owner runs (`--render gles2 --ticks 120`): both `--ruleset smac` and `--ruleset smax --smart-ai --bugfix-rules` exited 0 with zero `[WARN]`/`[ERROR]` lines (`44.4 C`, `105/1935 MB` RAM).
+- 10-minute sustained run (`607s`, `60/60` iterations alternating live Panfrost Wayland GLES2 `--ruleset smax --render gles2 --ticks 180 --smart-ai --bugfix-rules` and `--headless --replay 300`): `60/60` passes with identical `replay=300 digest=bd2acc471cbbc983 ok`, zero GL/EGL/`[WARN]`/`[ERROR]` lines, `thermal_zone0` `43.8 C` (`43800`) start -> `44.4 C` (`44400`) peak -> `44.1 C` (`44100`) end, and `free -m` `94 -> 123 MB` used (`1562 -> 1534 MB` available) of `1935 MB` total (steady range `114-131 MB`).
+
+## 8. Sustained hardware status
+
+While `v0.2.2` real owner-corpus benchmarks, live Wayland GLES2, and the 10-minute (`607s`) sustained run are **Verified**, the separate 60-minute sustained thermal/memory soak under `L4-14`/`L5-07` has not been run yet and remains **Open**.

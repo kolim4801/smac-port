@@ -5,10 +5,10 @@ Crossfire** expansion, targeting **Linux (x86_64/ARM64), Windows x64 (`mingw-w64
 and macOS arm64 (`sdl2-compat`)**. Pure C11 and SDL2, with CMake/Ninja. Minimum
 Linux hardware target: **Khadas VIM1S**, using GLES2 or software rendering.
 
-**Status (2026-12-08 — v0.2.1).** All 10 core C11 modules (`core`, `platform`,
+**Status (2026-12-09 — v0.2.2).** All 10 core C11 modules (`core`, `platform`,
 `render`, `input`, `vfs`, `fmt`, `rules`, `sim`, `ui`, `audio`) plus the companion
 `smac_net` static library (`pbem`, `net_mp`, `net_client`, `net_host`) are implemented.
-Verification covers Linux x86_64 (`56/56` Release & ASan CTest PASS, synthetic and `SMAC_OWNER_DIR` owner corpus), Linux ARM64 (`47/47` non-display/non-perf `qemu-aarch64` CTest PASS + physical VIM1S Panfrost Wayland GLES2 & `--replay 300` smoke PASS), Windows x64 `x86_64-w64-mingw32-gcc` `0`-warning Release build (`-DSMAC_BUILD_TESTS=OFF`, `SDL2.dll` + system DLLs only), macOS arm64 `AppleClang 21.0` `0`-warning build (`49/49` portable CTest PASS + `--replay 60` `bd2acc471cbbc983`), and MSI Claw `1920x1200@120Hz` Wayland/GLES2 handheld testing.
+Verification covers Linux x86_64 (`56/56` Release & ASan CTest PASS, synthetic and `SMAC_OWNER_DIR` owner corpus), Linux ARM64 (`47/47` non-display/non-perf `qemu-aarch64` CTest PASS + physical VIM1S Panfrost Wayland GLES2 & `--replay 300` smoke PASS), Windows x64 `x86_64-w64-mingw32-gcc` `0`-warning Release build (`-DSMAC_BUILD_TESTS=OFF`, `SDL2.dll` + system DLLs only, with Win32 VFS mount-point/symlink check fix `vfs_win32_check_dir_handle` (opening each directory handle atomically with `FILE_FLAG_OPEN_REPARSE_POINT` and `GetFileInformationByHandle` to reject Windows symlinks, junctions `0xA0000003`, and in-tree reparse points without TOCTOU or `FindFirstFileA` trailing-slash issues, while permitting Wine mount points) verified under Wine with `smacport.exe` opening the real GOG corpus `--ruleset smac` & `--ruleset smax --smart-ai --bugfix-rules` and completing encrypted `.smacpbem` export/import `--pbem-pass`), macOS arm64 `AppleClang 21.0` `0`-warning build (`49/49` portable CTest PASS + `--replay 60` `bd2acc471cbbc983`), and MSI Claw `1920x1200@120Hz` Wayland/GLES2 handheld testing.
 
 **Scope qualification:** local hotseat (up to 6 humans mixed with AI), lossless
 plaintext legacy v86 `.sav`/`.SC` interchange, passworded `.smacpbem` PBEM turns
@@ -17,10 +17,11 @@ UDP `7745` discovery/relay (`--host`/`--join`) with turn-sync hash verification.
 **No central matchmaker server, no split-screen, no 7th human.** Any parity claim
 must carry this qualification; unqualified “full parity” is not claimed.
 
-**Hardware acceptance:** Verified physical VIM1S hardware smoke checks (v0.2.1) (`Linux vim1s-console 7.0.0+ #3 aarch64`, `/mnt/programs` Wayland/GLES2 Panfrost `backend gles2 @ 1024x768`, `--replay 300` `bd2acc471cbbc983`, `43.8 C -> 44.3 C`, `72 -> 106 MB` of `1935 MB` RAM). The 60-minute sustained thermal/memory soak under `L4-14`/`L5-07` has not been run yet and remains **Open**. See [VIM1S evidence](docs/VIM1S.md).
+**Hardware acceptance:** Verified `v0.2.2` physical VIM1S real owner-corpus verification (`SMAC_OWNER_DIR` `test_perf_l2`: `frame_p50=19.92ms`, `frame_p95=21.28ms`, `frame_p99=169.17ms` cold-frame spike / `perf_rc=1` on strict `p99 <= 50ms` desktop gate, `rss_mib=34.9`; live Panfrost Wayland GLES2 `smac`/`smax`; 10-minute / `607s`, `60/60` iteration sustained Wayland GLES2 + `--replay 300` `bd2acc471cbbc983` run at `43.8 -> 44.1 C`, peak `44.4 C`, `94 -> 123 MB` of `1935 MB` RAM) while the separate 60-minute sustained thermal/memory soak under `L4-14`/`L5-07` remains **Open**. See [VIM1S evidence](docs/VIM1S.md).
 
-## v0.2.1 Hardening & Enhancements (Opt-In, Classic 1999 Defaults = 0)
+## v0.2.2 Fix & Verification
 
+- **v0.2.2 Fix & Verification:** Win32 VFS mount-point/symlink check fix `vfs_win32_check_dir_handle` (opening each directory handle atomically with `FILE_FLAG_OPEN_REPARSE_POINT` and `GetFileInformationByHandle` to reject Windows symlinks, junctions `0xA0000003`, and in-tree reparse points without TOCTOU or `FindFirstFileA` trailing-slash issues, while permitting Wine mount points) + Wine real GOG SMAC/SMAX & encrypted PBEM round-trip (`--pbem-pass`), C11 `remove()` in `test_pbem`, physical VIM1S owner benchmarks & 10-min sustained run.
 - **v0.2.1 Hardening:** Strict-aliasing & fd guards in `net_*`, `BYE` + trailing frame exit, bounded RX/chat caps, `EWOULDBLOCK`/`EINTR` handling, portable VFS `overlay_count` & case-collision fixes, SmartAI alloc/coastal-hull/borehole fixes, 21-tile base colony preview, rolling autosave/`Mods/` sorting & load-order + scroll, Windows save-path support, `gcc -fanalyzer` / `clang --analyze` cleanup, and new regression tests.
 
 - **Map & UI QoL:** PRACX-style tile yield overlay (`Y`), bordered colony preview

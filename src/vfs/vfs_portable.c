@@ -743,6 +743,31 @@ static int vfs_scan_dir(const char *abs_root, uint64_t root_dev,
   return err ? -1 : 0;
 }
 #else
+static int vfs_win32_check_dir_handle(const char *path, uint64_t *out_dev)
+{
+  /* Open the object itself (FILE_FLAG_OPEN_REPARSE_POINT) and inspect its handle
+   * attributes atomically: rejects NTFS symlinks, junctions (0xA0000003), and
+   * other reparse points with no close-then-requery TOCTOU or FindFirstFileA
+   * trailing-separator issue, while permitting Wine mount points whose opened
+   * handle attributes clear FILE_ATTRIBUTE_REPARSE_POINT. */
+  HANDLE h = CreateFileA(path, 0,
+                         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                         NULL, OPEN_EXISTING,
+                         FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+                         NULL);
+  if (h == INVALID_HANDLE_VALUE)
+    return -1;
+  BY_HANDLE_FILE_INFORMATION info;
+  BOOL ok = GetFileInformationByHandle(h, &info);
+  CloseHandle(h);
+  if (!ok || !(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ||
+      (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
+    return -1;
+  if (out_dev != NULL)
+    *out_dev = (uint64_t)info.dwVolumeSerialNumber;
+  return 0;
+}
+
 static int vfs_open_root_path(const char *path, char **out_abs, uint64_t *out_dev)
 {
   if (path == NULL || path[0] == '\0')
@@ -763,12 +788,12 @@ static int vfs_open_root_path(const char *path, char **out_abs, uint64_t *out_de
     p = slash;
   }
 
-  char full_path[MAX_PATH];
-  DWORD fres = GetFullPathNameA(path, MAX_PATH, full_path, NULL);
-  if (fres == 0 || fres >= MAX_PATH)
+  char full_path[VFS_PATH_CAP];
+  DWORD fres = GetFullPathNameA(path, (DWORD)sizeof(full_path), full_path, NULL);
+  if (fres == 0 || fres >= (DWORD)sizeof(full_path))
     return -1;
 
-  char pref[MAX_PATH];
+  char pref[VFS_PATH_CAP];
   size_t fllen = strlen(full_path);
   for (size_t i = 0u; i < fllen; i++) {
     if (full_path[i] == '/' || full_path[i] == '\\' || i == fllen - 1u) {
@@ -777,25 +802,13 @@ static int vfs_open_root_path(const char *path, char **out_abs, uint64_t *out_de
       memcpy(pref, full_path, copy_len);
       pref[copy_len] = '\0';
       if (copy_len <= 3u && pref[1] == ':') continue;
-      DWORD attr = GetFileAttributesA(pref);
-      if (attr == INVALID_FILE_ATTRIBUTES || (attr & FILE_ATTRIBUTE_REPARSE_POINT))
+      if (vfs_win32_check_dir_handle(pref, NULL) != 0)
         return -1;
     }
   }
 
-  DWORD attr = GetFileAttributesA(full_path);
-  if (attr == INVALID_FILE_ATTRIBUTES || !(attr & FILE_ATTRIBUTE_DIRECTORY) || (attr & FILE_ATTRIBUTE_REPARSE_POINT))
-    return -1;
-
-  HANDLE hDir = CreateFileA(full_path, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                            NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
-  if (hDir == INVALID_HANDLE_VALUE)
-    return -1;
-
-  BY_HANDLE_FILE_INFORMATION info;
-  BOOL ok = GetFileInformationByHandle(hDir, &info);
-  CloseHandle(hDir);
-  if (!ok || (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
+  uint64_t dev = 0u;
+  if (vfs_win32_check_dir_handle(full_path, &dev) != 0)
     return -1;
 
   size_t res_len = strlen(full_path);
@@ -816,7 +829,7 @@ static int vfs_open_root_path(const char *path, char **out_abs, uint64_t *out_de
     free(resolved);
 
   if (out_dev != NULL)
-    *out_dev = (uint64_t)info.dwVolumeSerialNumber;
+    *out_dev = dev;
 
   return 0;
 }

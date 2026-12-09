@@ -37,7 +37,7 @@ int main(void)
     sizeof(expected) / sizeof(expected[0]);
 
   CHECK(strcmp(smac_version(), SMAC_VERSION) == 0);
-  CHECK(strcmp(smac_version(), "0.2.1") == 0);
+  CHECK(strcmp(smac_version(), "0.2.2") == 0);
 
   CHECK(smac_component_count() == expected_count);
   const char *const *comps = smac_components();

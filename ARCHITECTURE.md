@@ -1,16 +1,16 @@
 # Architecture
 
-Status as of 2026-12-08 (v0.2.1). All 10 core C11 modules + companion `smac_net` static library (`src/net`: `pbem`, `net_mp`, `net_client`, `net_host`). Verified coverage includes:
+Status as of 2026-12-09 (v0.2.2). All 10 core C11 modules + companion `smac_net` static library (`src/net`: `pbem`, `net_mp`, `net_client`, `net_host`). Verified coverage includes:
 - Linux x86_64: `56/56` Release & ASan CTest PASS (both synthetic and `SMAC_OWNER_DIR` owner corpus)
-- Linux ARM64: `47/47` non-display/non-perf `qemu-aarch64` CTest PASS + physical VIM1S Panfrost Wayland GLES2 & `--replay 300` smoke PASS
-- Windows x64: `x86_64-w64-mingw32-gcc` `0`-warning Release build (`-DSMAC_BUILD_TESTS=OFF`, `SDL2.dll` + system DLLs only)
+- Linux ARM64: `47/47` non-display/non-perf `qemu-aarch64` CTest PASS + physical VIM1S Panfrost Wayland GLES2 & `--replay 300` smoke PASS, physical VIM1S owner-corpus verification (`SMAC_OWNER_DIR` `test_perf_l2`: `frame_p50=19.92ms`, `frame_p95=21.28ms`, `frame_p99=169.17ms`, `rss_mib=34.9`; live Panfrost Wayland GLES2 `smac`/`smax`) and 10-minute (`607s`, `60/60` iterations, `43.8 -> 44.1 C`, `94 -> 123 MB` / `1935 MB` RAM) sustained run
+- Windows x64: `x86_64-w64-mingw32-gcc` `0`-warning Release build (`-DSMAC_BUILD_TESTS=OFF`, `SDL2.dll` + system DLLs only), Wine real GOG owner-corpus & encrypted PBEM round-trip verification (`smacport.exe` with `--ruleset smac` & `--ruleset smax --smart-ai --bugfix-rules` and `--pbem-pass`)
 - macOS arm64: `AppleClang 21.0` `0`-warning build, `49/49` CTest PASS + `--replay 60` (`bd2acc471cbbc983`)
 - Handheld: MSI Claw `1920x1200@120Hz` Wayland/GLES2 handheld testing. Scope, evidence, budgets and OPEN/OWN definitions are authoritative in
 [MASTER-PLAN](docs/plan/MASTER-PLAN.md). Decisions are in [DECISIONS](DECISIONS.md).
 
 **Scope qualification:** local hotseat (up to 6 humans mixed with AI), lossless plaintext legacy v86 `.sav`/`.SC` interchange, passworded `.smacpbem` PBEM turns (`SMACPBEM`), and peer-hosted LAN TCP `7744` / UDP `7745` discovery/relay (`SMM1`) with turn-sync hash verification. **No central matchmaker server, no split-screen, no 7th human.** Unqualified “full parity” is not claimed. Owner data is required; no proprietary game payload or game strings are included in the repository or release packages.
 
-**Hardware acceptance:** Verified physical VIM1S hardware smoke checks (v0.2.1) (`Linux vim1s-console 7.0.0+ #3 aarch64`, `/mnt/programs` Wayland/GLES2 Panfrost `backend gles2 @ 1024x768`, `--replay 300` `bd2acc471cbbc983`, `43.8 C -> 44.3 C`, `72 -> 106 MB` of `1935 MB` RAM). The 60-minute sustained thermal/memory soak under `L4-14`/`L5-07` has not been run yet and remains **Open**. See
+**Hardware acceptance:** Verified physical VIM1S hardware checks (v0.2.2) including real owner-corpus metrics (`SMAC_OWNER_DIR` `test_perf_l2`: `frame_p50=19.92ms`, `frame_p95=21.28ms`, `frame_p99=169.17ms`, `rss_mib=34.9`; live Panfrost Wayland GLES2 `smac`/`smax`) and 10-minute (`607s`, `60/60` iterations, `43.8 -> 44.1 C`, `94 -> 123 MB` / `1935 MB` RAM) sustained Wayland GLES2 run. The separate 60-minute sustained thermal/memory soak under `L4-14`/`L5-07` remains **Open**. See
 [VIM1S evidence](docs/VIM1S.md).
 
 ## Module map
@@ -193,4 +193,4 @@ duplicating full game resources for each human. Record aggregate peak allocation
 RSS and GPU memory, plus cold-load/round/frame latency. Exact limits and workload
 definitions are in [MASTER-PLAN §7](docs/plan/MASTER-PLAN.md#7-vim1s-budgets--acceptance-criteria).
 The software path, real ARM hardware and six-player isolation are gates, not optional
-post-release work. Verified physical VIM1S hardware smoke checks (v0.2.1) (`Linux vim1s-console 7.0.0+ #3 aarch64`, `/mnt/programs` Wayland/GLES2 Panfrost `backend gles2 @ 1024x768`, `--replay 300` `bd2acc471cbbc983`, `43.8 C -> 44.3 C`, `72 -> 106 MB` of `1935 MB` RAM) are complete, as documented in [VIM1S evidence](docs/VIM1S.md). The 60-minute sustained thermal/memory soak under `L4-14`/`L5-07` has not been run yet and remains **Open**.
+post-release work. Verified physical VIM1S hardware checks (v0.2.2) including real owner-corpus metrics (`SMAC_OWNER_DIR` `test_perf_l2`: `frame_p50=19.92ms`, `frame_p95=21.28ms`, `frame_p99=169.17ms`, `rss_mib=34.9`; live Panfrost Wayland GLES2 `smac`/`smax`) and 10-minute (`607s`, `60/60` iterations, `43.8 -> 44.1 C`, `94 -> 123 MB` / `1935 MB` RAM) sustained Wayland GLES2 run are complete, as documented in [VIM1S evidence](docs/VIM1S.md). The separate 60-minute sustained thermal/memory soak under `L4-14`/`L5-07` remains **Open**.

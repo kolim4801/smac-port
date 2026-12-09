@@ -6,7 +6,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
 
 #ifndef SMAC_TEST_SCRATCH_DIR
 #define SMAC_TEST_SCRATCH_DIR "."
@@ -273,7 +272,7 @@ static void test_pbem_guards_and_fallback(void) {
     CHECK(smac_pbem_load_file(tiny_path, &buf, &len) != 0);
     CHECK(buf == NULL);
     CHECK(len == 0);
-    unlink(tiny_path);
+    remove(tiny_path);
 
     /* Leader name empty fallback to "Commander" */
     w.factions[0].leader_name[0] = '\0';
