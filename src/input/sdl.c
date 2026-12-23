@@ -34,6 +34,7 @@ struct smac_input {
     Sint16 ax_lx, ax_ly, ax_rx, ax_ry;
   } pad[SMAC_INPUT_MAX_DEVICES];
   float cursor_x, cursor_y;
+  float wheel_y_accum;
   int desktop_smooth;
   int map_mode;
   int edge_scroll;
@@ -75,6 +76,7 @@ static void clear_desktop_state(struct smac_input *in)
   in->held_wasd = 0;
   in->held_arrow = 0;
   in->arrow_hold_ticks = 0;
+  in->wheel_y_accum = 0.0f;
 }
 
 static void clamp_cursor(struct smac_input *in, float x, float y)
@@ -450,17 +452,56 @@ static void mouse_button_up(struct smac_input *in, Uint8 button)
   in->drag_active = 0;
 }
 
-static void mouse_wheel(struct smac_input *in, Sint32 y, Uint32 direction)
+static void mouse_wheel(struct smac_input *in, const SDL_MouseWheelEvent *w)
 {
   int idx = smac_seats_find_kind(&in->seats, SMAC_DEV_MOUSE_KB);
+  float wx, wy;
+  int steps, i;
 
-  if (idx < 0 || y == 0)
+  if (idx < 0 || !w)
     return;
-  if (direction == SDL_MOUSEWHEEL_FLIPPED) /* "natural" scrolling inverts */
-    y = -y;
-  queue_event(in, idx, y > 0 ? SMAC_CMD_ZOOM_IN : SMAC_CMD_ZOOM_OUT,
-              in->cursor_x, in->cursor_y, 0.0f, 0.0f,
-              y > 0 ? SMAC_MOUSE_ZOOM_IN : SMAC_MOUSE_ZOOM_OUT);
+  wx = (float)w->x;
+  wy = (float)w->y;
+#if SDL_VERSION_ATLEAST(2, 0, 18)
+  if (w->preciseX != 0.0f || w->preciseY != 0.0f) {
+    wx = w->preciseX;
+    wy = w->preciseY;
+  }
+#endif
+  if (w->direction == SDL_MOUSEWHEEL_FLIPPED) {
+    wx = -wx;
+    wy = -wy;
+  }
+  if (wx == 0.0f && wy == 0.0f)
+    return;
+  if (in->desktop_smooth && in->map_mode && wx != 0.0f) {
+    in->wheel_y_accum = 0.0f;
+    queue_event(in, idx, SMAC_CMD_PAN, in->cursor_x, in->cursor_y,
+                wx * 28.0f, -wy * 28.0f, 0.0f);
+    return;
+  }
+  if (fabsf(wy) >= 0.99f) {
+    in->wheel_y_accum = 0.0f;
+    steps = 1;
+  } else {
+    float step = in->desktop_smooth && in->map_mode ? 0.45f : 1.0f;
+    int limit = in->desktop_smooth && in->map_mode ? 2 : 1;
+    if (wy == 0.0f)
+      return;
+    if ((wy > 0.0f && in->wheel_y_accum < 0.0f) ||
+        (wy < 0.0f && in->wheel_y_accum > 0.0f))
+      in->wheel_y_accum = 0.0f;
+    in->wheel_y_accum += wy;
+    steps = 0;
+    while (steps < limit && fabsf(in->wheel_y_accum) >= step) {
+      in->wheel_y_accum += wy > 0.0f ? -step : step;
+      steps++;
+    }
+  }
+  for (i = 0; i < steps; i++)
+    queue_event(in, idx, wy > 0.0f ? SMAC_CMD_ZOOM_IN : SMAC_CMD_ZOOM_OUT,
+                in->cursor_x, in->cursor_y, 0.0f, 0.0f,
+                wy > 0.0f ? SMAC_MOUSE_ZOOM_IN : SMAC_MOUSE_ZOOM_OUT);
 }
 
 static void kb_key(struct smac_input *in, int scancode)
@@ -781,7 +822,7 @@ void smac_input_handle_sdl(struct smac_input *in, const void *sdl_event)
       mouse_button_up(in, ev->button.button);
     break;
   case SDL_MOUSEWHEEL:
-    mouse_wheel(in, ev->wheel.y, ev->wheel.direction);
+    mouse_wheel(in, &ev->wheel);
     break;
   case SDL_KEYDOWN:
     kb_key_down(in, &ev->key);

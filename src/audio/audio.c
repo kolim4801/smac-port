@@ -97,7 +97,9 @@ void smac_audio_clear_events(smac_audio_engine *eng)
 {
     if (!eng)
         return;
+    audio_lock(eng);
     eng->event_count = 0u;
+    audio_unlock(eng);
 }
 
 const char *smac_audio_find_vfs_by_hash(const smac_vfs *vfs, uint64_t want_hash)
@@ -248,12 +250,22 @@ void smac_audio_init(smac_audio_engine *eng, const smac_vfs *vfs, uint64_t pres_
     eng->speech_vol = 256u;
 }
 
+void smac_audio_set_lock(smac_audio_engine *eng, void (*lock_fn)(void *),
+                         void (*unlock_fn)(void *), void *user)
+{
+    if (!eng)
+        return;
+    eng->lock_fn = lock_fn;
+    eng->unlock_fn = unlock_fn;
+    eng->lock_user = user;
+}
+
 void smac_audio_free(smac_audio_engine *eng)
 {
     if (!eng)
         return;
-    smac_audio_stop_music(eng);
-    smac_audio_clear_speech(eng);
+    smac_audio_stop_music_unlocked(eng);
+    smac_audio_clear_speech_unlocked(eng);
     for (size_t i = 0u; i < SMAC_AUDIO_CACHE_SLOTS; ++i)
         free(eng->cache[i].samples);
     memset(eng, 0, sizeof(*eng));
@@ -273,7 +285,10 @@ int smac_audio_register_pcm(smac_audio_engine *eng, uint64_t path_hash,
     if (!copy)
         return -1;
     memcpy(copy, samples, bytes);
-    return cache_store_owned(eng, path_hash, copy, frame_count, sample_rate, channels) >= 0 ? 0 : -1;
+    audio_lock(eng);
+    int rc = cache_store_owned(eng, path_hash, copy, frame_count, sample_rate, channels);
+    audio_unlock(eng);
+    return rc >= 0 ? 0 : -1;
 }
 
 int smac_audio_find_or_load_sample(smac_audio_engine *eng, uint64_t path_hash)
@@ -305,6 +320,63 @@ int smac_audio_find_or_load_sample(smac_audio_engine *eng, uint64_t path_hash)
     if (slot < 0)
         return -1;
     return slot;
+}
+
+static int find_cached_sample(smac_audio_engine *eng, uint64_t path_hash)
+{
+    for (size_t i = 0u; i < SMAC_AUDIO_CACHE_SLOTS; ++i) {
+        if (eng->cache[i].used && eng->cache[i].path_hash == path_hash) {
+            eng->cache[i].last_used = ++eng->cache_tick;
+            return (int)i;
+        }
+    }
+    return -1;
+}
+
+static int prepare_wav_sample(const smac_audio_engine *eng, uint64_t path_hash,
+                              smac_wav *out)
+{
+    if (!eng->vfs)
+        return -1;
+    const char *path = smac_audio_find_vfs_by_hash(eng->vfs, path_hash);
+    if (!path)
+        return -1;
+    uint8_t *buf = NULL;
+    size_t len = 0u;
+    if (smac_vfs_read_file(eng->vfs, path, SMAC_WAV_MAX_FILE_BYTES, &buf, &len) != 0)
+        return -1;
+    int rc = smac_wav_decode(buf, len, out);
+    free(buf);
+    return rc == 0 ? 0 : -1;
+}
+
+/* Success leaves the audio lock held; failure leaves it unlocked. */
+static int lock_and_ensure_sample(smac_audio_engine *eng, uint64_t path_hash,
+                                  int *out_slot)
+{
+    audio_lock(eng);
+    int slot = find_cached_sample(eng, path_hash);
+    if (slot >= 0) {
+        *out_slot = slot;
+        return 0;
+    }
+    audio_unlock(eng);
+    smac_wav wav = {0};
+    if (prepare_wav_sample(eng, path_hash, &wav) != 0)
+        return -1;
+    audio_lock(eng);
+    slot = find_cached_sample(eng, path_hash);
+    if (slot >= 0)
+        free(wav.samples);
+    else
+        slot = cache_store_owned(eng, path_hash, wav.samples, wav.frame_count,
+                                 wav.sample_rate, wav.channels);
+    if (slot < 0) {
+        audio_unlock(eng);
+        return -1;
+    }
+    *out_slot = slot;
+    return 0;
 }
 
 int smac_audio_start_voice(smac_audio_engine *eng, int sample_slot,
@@ -366,7 +438,7 @@ int smac_audio_start_voice(smac_audio_engine *eng, int sample_slot,
     return (int)slot;
 }
 
-int smac_audio_play_wav_hash(smac_audio_engine *eng, uint64_t path_hash,
+int smac_audio_play_wav_hash_unlocked(smac_audio_engine *eng, uint64_t path_hash,
                              int pan, uint8_t gain)
 {
     if (!eng || path_hash == 0u)
@@ -378,20 +450,54 @@ int smac_audio_play_wav_hash(smac_audio_engine *eng, uint64_t path_hash,
                                   pan, (uint16_t)gain + (gain ? 1u : 0u)) >= 0 ? 0 : -1;
 }
 
+int smac_audio_play_wav_hash(smac_audio_engine *eng, uint64_t path_hash,
+                             int pan, uint8_t gain)
+{
+    if (!eng || path_hash == 0u)
+        return -1;
+    int sslot;
+    if (lock_and_ensure_sample(eng, path_hash, &sslot) != 0)
+        return -1;
+    int rc = smac_audio_start_voice(eng, sslot, path_hash, 0, 0u, 0u, 0u, 0u,
+                                    pan, (uint16_t)gain + (gain ? 1u : 0u));
+    audio_unlock(eng);
+    return rc >= 0 ? 0 : -1;
+}
+
+static int cue_in_cooldown(const smac_audio_engine *eng, smac_audio_cue cue)
+{
+    return (cue == SMAC_AUDIO_CUE_MENU_CLICK || cue == SMAC_AUDIO_CUE_BUTTON_CHANGE) &&
+           eng->cue_has_played[cue] &&
+           eng->total_frames - eng->cue_last_frame[cue] < SMAC_AUDIO_COOLDOWN_FRAMES;
+}
+
 int smac_audio_play_cue(smac_audio_engine *eng, smac_audio_cue cue)
 {
     if (!eng || (unsigned)cue >= SMAC_AUDIO_CUE_COUNT)
         return -1;
-    if ((cue == SMAC_AUDIO_CUE_MENU_CLICK || cue == SMAC_AUDIO_CUE_BUTTON_CHANGE) &&
-        eng->cue_has_played[cue] &&
-        eng->total_frames - eng->cue_last_frame[cue] < SMAC_AUDIO_COOLDOWN_FRAMES)
-        return 0;
+    if (cue == SMAC_AUDIO_CUE_MENU_CLICK || cue == SMAC_AUDIO_CUE_BUTTON_CHANGE) {
+        audio_lock(eng);
+        int cooldown = cue_in_cooldown(eng, cue);
+        audio_unlock(eng);
+        if (cooldown)
+            return 0;
+    }
     uint64_t hash = cue_hashes[cue];
-    if (smac_audio_play_wav_hash(eng, hash, 0, 255u) != 0)
+    int sslot;
+    if (lock_and_ensure_sample(eng, hash, &sslot) != 0)
         return -1;
+    if (cue_in_cooldown(eng, cue)) {
+        audio_unlock(eng);
+        return 0;
+    }
+    if (smac_audio_start_voice(eng, sslot, hash, 0, 0u, 0u, 0u, 0u, 0, 256u) < 0) {
+        audio_unlock(eng);
+        return -1;
+    }
     eng->cue_has_played[cue] = 1u;
     eng->cue_last_frame[cue] = eng->total_frames;
     smac_audio_log_event(eng, SMAC_AUDIO_EV_SFX_TRIGGER, 0u, (uint8_t)cue, 0u, 0, hash);
+    audio_unlock(eng);
     return 0;
 }
 
@@ -399,12 +505,15 @@ int smac_audio_play_battle(smac_audio_engine *eng)
 {
     if (!eng)
         return -1;
+    audio_lock(eng);
     smac_audio_cue cue = smac_rng_below(&eng->pres_rng, 2u)
         ? SMAC_AUDIO_CUE_BATTLE_B : SMAC_AUDIO_CUE_BATTLE_A;
-    if (smac_audio_play_cue(eng, cue) == 0)
-        return 0;
-    return smac_audio_play_cue(eng, cue == SMAC_AUDIO_CUE_BATTLE_A
-                                    ? SMAC_AUDIO_CUE_BATTLE_B : SMAC_AUDIO_CUE_BATTLE_A);
+    audio_unlock(eng);
+    int rc = smac_audio_play_cue(eng, cue);
+    if (rc != 0)
+        rc = smac_audio_play_cue(eng, cue == SMAC_AUDIO_CUE_BATTLE_A
+                                 ? SMAC_AUDIO_CUE_BATTLE_B : SMAC_AUDIO_CUE_BATTLE_A);
+    return rc;
 }
 
 static void free_speech_item(smac_audio_speech_item *item)
@@ -429,7 +538,7 @@ static void stop_active_speech(smac_audio_engine *eng, int log_skip)
     eng->speech_playing = 0u;
 }
 
-void smac_audio_clear_speech(smac_audio_engine *eng)
+void smac_audio_clear_speech_unlocked(smac_audio_engine *eng)
 {
     if (!eng)
         return;
@@ -442,11 +551,22 @@ void smac_audio_clear_speech(smac_audio_engine *eng)
     eng->speech_head = 0u;
 }
 
+void smac_audio_clear_speech(smac_audio_engine *eng)
+{
+    if (!eng)
+        return;
+    audio_lock(eng);
+    smac_audio_clear_speech_unlocked(eng);
+    audio_unlock(eng);
+}
+
 void smac_audio_skip_speech(smac_audio_engine *eng)
 {
     if (!eng)
         return;
+    audio_lock(eng);
     stop_active_speech(eng, 1);
+    audio_unlock(eng);
 }
 
 int smac_audio_queue_speech_hash(smac_audio_engine *eng, uint64_t path_hash,
@@ -454,10 +574,13 @@ int smac_audio_queue_speech_hash(smac_audio_engine *eng, uint64_t path_hash,
 {
     if (!eng || path_hash == 0u)
         return -1;
+    audio_lock(eng);
     if (interrupt_current)
-        smac_audio_clear_speech(eng);
-    if (eng->speech_count >= SMAC_AUDIO_SPEECH_QUEUE_CAP)
+        smac_audio_clear_speech_unlocked(eng);
+    if (eng->speech_count >= SMAC_AUDIO_SPEECH_QUEUE_CAP) {
+        audio_unlock(eng);
         return -1;
+    }
     size_t tail = (eng->speech_head + eng->speech_count) % SMAC_AUDIO_SPEECH_QUEUE_CAP;
     eng->speech_queue[tail] = (smac_audio_speech_item){
         .tag_hash = path_hash,
@@ -465,6 +588,7 @@ int smac_audio_queue_speech_hash(smac_audio_engine *eng, uint64_t path_hash,
         .is_pcm = 0u
     };
     ++eng->speech_count;
+    audio_unlock(eng);
     return 0;
 }
 
@@ -478,15 +602,20 @@ int smac_audio_queue_speech_pcm(smac_audio_engine *eng, uint64_t tag_hash,
         (sample_rate != 22050u && sample_rate != 44100u) ||
         frame_count > SIZE_MAX / channels / sizeof(int16_t))
         return -1;
-    if (interrupt_current)
-        smac_audio_clear_speech(eng);
-    if (eng->speech_count >= SMAC_AUDIO_SPEECH_QUEUE_CAP)
-        return -1;
+
     size_t bytes = frame_count * (size_t)channels * sizeof(int16_t);
     int16_t *copy = malloc(bytes);
     if (!copy)
         return -1;
     memcpy(copy, samples, bytes);
+    audio_lock(eng);
+    if (interrupt_current)
+        smac_audio_clear_speech_unlocked(eng);
+    if (eng->speech_count >= SMAC_AUDIO_SPEECH_QUEUE_CAP) {
+        audio_unlock(eng);
+        free(copy);
+        return -1;
+    }
     size_t tail = (eng->speech_head + eng->speech_count) % SMAC_AUDIO_SPEECH_QUEUE_CAP;
     eng->speech_queue[tail] = (smac_audio_speech_item){
         .tag_hash = tag_hash,
@@ -497,6 +626,7 @@ int smac_audio_queue_speech_pcm(smac_audio_engine *eng, uint64_t tag_hash,
         .samples = copy
     };
     ++eng->speech_count;
+    audio_unlock(eng);
     return 0;
 }
 
@@ -679,7 +809,7 @@ static void mix_block(smac_audio_engine *eng, int16_t *out_stereo, size_t nframe
     }
 }
 
-size_t smac_audio_mix(smac_audio_engine *eng, int16_t *out_stereo, size_t frame_count)
+size_t smac_audio_mix_locked(smac_audio_engine *eng, int16_t *out_stereo, size_t frame_count)
 {
     if (!eng || !out_stereo)
         return 0u;
@@ -693,5 +823,15 @@ size_t smac_audio_mix(smac_audio_engine *eng, int16_t *out_stereo, size_t frame_
         smac_audio_amb_advance(eng, chunk);
         done += chunk;
     }
+    return done;
+}
+
+size_t smac_audio_mix(smac_audio_engine *eng, int16_t *out_stereo, size_t frame_count)
+{
+    if (!eng || !out_stereo)
+        return 0u;
+    audio_lock(eng);
+    size_t done = smac_audio_mix_locked(eng, out_stereo, frame_count);
+    audio_unlock(eng);
     return done;
 }

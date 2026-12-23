@@ -71,6 +71,26 @@ int smac_renderer_draw_rgba(struct smac_renderer *r, const uint32_t *px,
   return r->ops->draw_rgba(r->state, px, w, h);
 }
 
+int smac_renderer_draw_rgba_rect(struct smac_renderer *r, const uint32_t *px,
+                                 unsigned w, unsigned h, unsigned rx, unsigned ry,
+                                 unsigned rw, unsigned rh)
+{
+  if (!r || !px || !r->ops || !r->ops->draw_rgba_rect)
+    return -1;
+  return r->ops->draw_rgba_rect(r->state, px, w, h, rx, ry, rw, rh);
+}
+
+int smac_renderer_draw_video(struct smac_renderer *r, const uint32_t *src_px,
+                             unsigned src_w, unsigned src_h, int dx, int dy,
+                             unsigned dw, unsigned dh, const uint32_t *bar_px,
+                             unsigned bar_h)
+{
+  if (!r || !src_px || (bar_h && !bar_px) || !r->ops || !r->ops->draw_video)
+    return -1;
+  return r->ops->draw_video(r->state, src_px, src_w, src_h, dx, dy, dw, dh,
+                            bar_px, bar_h);
+}
+
 int smac_renderer_readback(struct smac_renderer *r, uint32_t *px, size_t n)
 {
   return r->ops->readback(r->state, px, n);

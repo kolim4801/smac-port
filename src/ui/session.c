@@ -653,6 +653,16 @@ int smac_session_open(smac_session *s, const smac_session_cfg *cfg, smac_seats *
     pcam.anim_tick = s->ui.anim_tick;
     uint8_t pviewer = (s->ui.reveal_map || (s->ui.editor_omniscient &&
         (s->ui.screen == SMAC_UI_SCREEN_EDITOR || s->ui.editor_paint_mode))) ? 0 : s->ui.viewer_faction;
+    if (lay.has_console && s->assets.console_bezel.rgba && lay.console_panel.h > 0) {
+        uint16_t opaque_y = 0;
+        if (smac_iso_ensure_console_cache(&s->assets, s->vw, (unsigned)lay.console_panel.h,
+                                          lay.console_panel.y, &opaque_y) == 0 &&
+            opaque_y > 0 && opaque_y < s->vh)
+            pcam.clip_h = opaque_y;
+    } else if (!lay.has_console && lay.bottom_bar.y > 0 && lay.bottom_bar.h > 0 &&
+               (unsigned)lay.bottom_bar.y < s->vh) {
+        pcam.clip_h = (uint16_t)lay.bottom_bar.y;
+    }
     smac_iso_prewarm(&s->world, &s->assets, &pcam, pviewer, s->vw, s->vh);
     return 0;
 

@@ -5,6 +5,42 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+void smac_ui_display_camera(const smac_ui_state *ui, const smac_ui_layout *lay,
+                            unsigned vw, unsigned vh, smac_iso_camera *out) {
+    if (!ui || !out) return;
+    smac_iso_camera cam = ui->cam;
+    if (ui->cam_smooth_enabled) {
+        cam.pan_px_x += ui->disp_glide_px_x;
+        cam.pan_px_y += ui->disp_glide_px_y;
+        if (ui->cam_zoom_tw > 0.0f) {
+            float a = fmaxf(0.0f, fminf(1.0f, ui->render_alpha));
+            float disp_tw_f = ui->cam_zoom_prev_tw + (ui->cam_zoom_tw - ui->cam_zoom_prev_tw) * a;
+            int q = (int)lroundf(disp_tw_f / 4.0f) * 4;
+            if (q < 40) q = 40;
+            if (q > 128) q = 128;
+            if ((uint16_t)q != cam.tile_w) {
+                int target_w = cam.tile_w ? cam.tile_w : SMAC_ISO_DEFAULT_TILE_W;
+                int target_h = cam.tile_h ? cam.tile_h : SMAC_ISO_DEFAULT_TILE_H;
+                int vis_h = (lay && lay->has_console && lay->bottom_bar.y > 0)
+                                ? lay->bottom_bar.y : (int)vh;
+                float vx = 0.0f, vy = 0.0f;
+                if (ui->cam_zoom_anchor_x >= 0.0f && ui->cam_zoom_anchor_x < (float)vw &&
+                    ui->cam_zoom_anchor_y >= 0.0f && ui->cam_zoom_anchor_y < (float)vh) {
+                    vx = ui->cam_zoom_anchor_x - (float)(vw / 2u);
+                    vy = ui->cam_zoom_anchor_y - (float)(vis_h / 2);
+                }
+                cam.pan_px_x = (int32_t)lroundf((vx + cam.pan_px_x) * (float)q / target_w - vx);
+                cam.pan_px_y = (int32_t)lroundf((vy + cam.pan_px_y) * (float)(q / 2) / target_h - vy);
+                cam.voxel_tile_w = (uint16_t)target_w;
+                cam.tile_w = (uint16_t)q;
+                cam.tile_h = (uint16_t)(q / 2);
+                cam.elev_px = (uint16_t)(q / 8);
+            }
+        }
+    }
+    cam.view_h = (lay && lay->has_console && lay->bottom_bar.y > 0) ? (uint16_t)lay->bottom_bar.y : 0;
+    *out = cam;
+}
 static int live_human(const smac_world *w, unsigned f) {
     return w && f > 0 && f < SMAC_SIM_MAX_FACTIONS && w->factions[f].active &&
            !w->factions[f].eliminated && w->factions[f].is_human;
@@ -113,6 +149,11 @@ static void clear_smooth_state(smac_ui_state *ui) {
     ui->cam_glide_prev_x = ui->cam_glide_prev_y = 0.0f;
     ui->disp_glide_px_x = ui->disp_glide_px_y = 0;
     ui->cam_vel_x = ui->cam_vel_y = 0.0f;
+    ui->cam_zoom_tw = ui->cam_zoom_prev_tw = ui->cam_zoom_anchor_x = ui->cam_zoom_anchor_y = 0.0f;
+    ui->hover_x = ui->hover_y = 0;
+    ui->hover_valid = 0;
+    ui->ai_move_anims_this_turn = 0;
+    smac_ai_turn_slice_reset(&ui->ai_slice);
     ui->ai_turn_pending = ui->ai_native_pending = 0;
     ui->ai_turn_steps = 0;
     ui->ai_turn_seats = NULL;
@@ -292,6 +333,7 @@ void smac_ui_free(smac_ui_state *ui) {
     free(ui->checkpoint_buf);
     smac_ui_editor_free_buffers(ui);
     smac_ui_multiplayer_free(ui);
+    smac_ai_turn_slice_free(&ui->ai_slice);
     *ui = (smac_ui_state){0};
 }
 void smac_ui_resize(smac_ui_state *ui, unsigned vw, unsigned vh) {
@@ -343,15 +385,47 @@ int smac_ui_advance_ai_and_handover(smac_ui_state *ui, smac_world *w, smac_seats
     return finish_ai_handover(ui, w, seats);
 }
 
+typedef struct { smac_ui_state *ui; smac_world *w; } ai_fx_context;
+
+static int ai_move_fx_cb(void *user, uint32_t unit_id, int32_t fx, int32_t fy, int32_t tx, int32_t ty) {
+    ai_fx_context *ctx = user;
+    smac_ui_state *ui = ctx->ui;
+    smac_world *w = ctx->w;
+    uint8_t viewer = ui->viewer_faction;
+    smac_ui_layout lay;
+    smac_ui_compute_layout_for_ui(ui, ui->viewport_w, ui->viewport_h, &lay);
+    int32_t vis_h = (lay.has_console && lay.bottom_bar.y > 0) ? lay.bottom_bar.y : (int32_t)ui->viewport_h;
+    smac_iso_camera cam;
+    smac_ui_display_camera(ui, &lay, ui->viewport_w, ui->viewport_h, &cam);
+    if (ui->ai_move_anims_this_turn >= 12u ||
+        (!smac_world_tile_in_sight(w, fx, fy, viewer) && !smac_world_tile_in_sight(w, tx, ty, viewer))) return 0;
+    int32_t x, y;
+    int visible = smac_iso_tile_to_screen(w, &cam, viewer, fx, fy, ui->viewport_w, ui->viewport_h, &x, &y) == 0 &&
+                  x >= 0 && x < (int32_t)ui->viewport_w && y >= 0 && y < vis_h;
+    if (!visible) visible = smac_iso_tile_to_screen(w, &cam, viewer, tx, ty, ui->viewport_w, ui->viewport_h, &x, &y) == 0 &&
+                            x >= 0 && x < (int32_t)ui->viewport_w && y >= 0 && y < vis_h;
+    if (!visible) return 0;
+    smac_ui_record_move_fx(ui, unit_id, fx, fy, tx, ty);
+    ui->anim_duration_ms = 90;
+    ++ui->ai_move_anims_this_turn;
+    return 1;
+}
+
 int smac_ui_step_ai_turn(smac_ui_state *ui, smac_world *w, smac_seats *seats_opt) {
     if (!ui || !w) return -1;
     if (!ui->ai_turn_pending) return 0;
 
     if (w->victory_type && !w->game_continued) goto finish;
+    if (ui->ai_move_anim_enabled && ui->anim_unit_id != 0) return 1;
+    ai_fx_context ctx = {ui, w};
+    smac_ai_unit_move_cb move_cb = (ui->ai_move_anim_enabled && ui->cam_smooth_enabled &&
+        ui->screen == SMAC_UI_SCREEN_MAP && ui->viewer_faction > 0 &&
+        ui->ai_move_anims_this_turn < 12u) ? ai_move_fx_cb : NULL;
     if (ui->ai_native_pending) {
-        ui->ai_native_pending = 0;
-        (void)smac_world_ai_run_native_turn(w, NULL);
         (void)status(ui, "AI Turn: Planet...");
+        int src = smac_world_ai_step_slice(w, &ui->ai_slice, 1, 8u, move_cb, &ctx, NULL);
+        if (src < 0) goto finish;
+        if (src == 0) { ui->ai_native_pending = 0; ui->ai_move_anims_this_turn = 0; }
     } else if (!live_human(w, w->active_faction)) {
         if (ui->ai_turn_steps >= SMAC_SIM_MAX_FACTIONS) goto finish;
         unsigned f = w->active_faction;
@@ -361,17 +435,23 @@ int smac_ui_step_ai_turn(smac_ui_state *ui, smac_world *w, smac_seats *seats_opt
         snprintf(ui->status_msg, sizeof ui->status_msg, "AI Turn: %.48s...",
                  name[0] ? name : "Faction");
         uint32_t prev_turn = w->turn;
-        ++ui->ai_turn_steps;
-        (void)smac_world_ai_take_turn(w, NULL);
-        if (w->victory_type && !w->game_continued) goto finish;
-        if (smac_world_end_turn(w) != 0) goto finish;
-        if (w->turn != prev_turn) ui->ai_native_pending = 1;
+        int src = smac_world_ai_step_slice(w, &ui->ai_slice, 0, 8u, move_cb, &ctx, NULL);
+        if (src < 0) goto finish;
+        if (src == 0) {
+            ++ui->ai_turn_steps;
+            ui->ai_move_anims_this_turn = 0;
+            if (w->victory_type && !w->game_continued) goto finish;
+            if (smac_world_end_turn(w) != 0) goto finish;
+            if (w->turn != prev_turn) ui->ai_native_pending = 1;
+        }
     }
     if (!(w->victory_type && !w->game_continued) &&
         (ui->ai_native_pending || (!live_human(w, w->active_faction) &&
                                    ui->ai_turn_steps < SMAC_SIM_MAX_FACTIONS))) return 1;
 
 finish:
+    smac_ai_turn_slice_reset(&ui->ai_slice);
+    ui->ai_move_anims_this_turn = 0;
     ui->ai_turn_pending = ui->ai_native_pending = 0;
     ui->ai_turn_steps = 0;
     ui->ai_turn_seats = NULL;
@@ -409,6 +489,8 @@ int smac_ui_end_turn_and_advance(smac_ui_state *ui, smac_world *w, smac_seats *s
             if (seats_opt) smac_seats_set_active(seats_opt, 0);
             ui->ai_turn_seats = seats_opt;
             ui->ai_turn_pending = 1;
+            smac_ai_turn_slice_reset(&ui->ai_slice);
+            ui->ai_move_anims_this_turn = 0;
             ui->ai_turn_steps = 0;
             ui->ai_native_pending = (uint8_t)need_native;
             (void)status(ui, need_native ? "AI Turn: Planet..." : "AI Turn: ...");
@@ -554,9 +636,11 @@ static void pan(smac_iso_camera *cam, const smac_world *w, int32_t dx, int32_t d
     cam->center_y = (int32_t)new_y;
 }
 int smac_ui_tick_camera(smac_ui_state *ui, const smac_world *w) {
+    ui->cam_zoom_prev_tw = ui->cam_zoom_tw;
     ui->cam_glide_prev_x = ui->cam_glide_x;
     ui->cam_glide_prev_y = ui->cam_glide_y;
     if (!ui->cam_smooth_enabled) {
+        ui->cam_zoom_tw = ui->cam_zoom_prev_tw = 0.0f;
         ui->disp_glide_px_x = ui->disp_glide_px_y = 0;
         return 0;
     }
@@ -566,6 +650,12 @@ int smac_ui_tick_camera(smac_ui_state *ui, const smac_world *w) {
     }
 
     int dirty = 0;
+    if (ui->cam_zoom_tw > 0.0f) {
+        float target = (float)(ui->cam.tile_w ? ui->cam.tile_w : SMAC_ISO_DEFAULT_TILE_W);
+        ui->cam_zoom_tw += (target - ui->cam_zoom_tw) * 0.38f;
+        if (fabsf(ui->cam_zoom_tw - target) < 2.0f) ui->cam_zoom_tw = 0.0f;
+        dirty = 1;
+    }
     if (ui->cam_glide_x != 0.0f || ui->cam_glide_y != 0.0f) {
         ui->cam_glide_x *= 0.76f;
         ui->cam_glide_y *= 0.76f;
@@ -824,12 +914,32 @@ static int apply_radial_order(smac_ui_state *ui, smac_world *w) {
 
 static int handle_active_screen_event(smac_ui_state *ui, smac_world *w, smac_seats *seats,
                                       const smac_input_event *ev, const smac_device *dev) {
+    if (ui->screen != SMAC_UI_SCREEN_MAP || (ev->cmd != SMAC_CMD_CURSOR && ev->device != ui->pointer_device) ||
+        (ev->cmd >= SMAC_CMD_CURSOR_UP && ev->cmd <= SMAC_CMD_CURSOR_RIGHT)) ui->hover_valid = 0;
     if (ev->cmd == SMAC_CMD_CURSOR || (dev && dev->kind == SMAC_DEV_TOUCH &&
         (ev->cmd == SMAC_CMD_SELECT || ev->cmd == SMAC_CMD_CONTEXT))) {
         ui->pointer_x = (int32_t)ev->x; ui->pointer_y = (int32_t)ev->y;
         ui->cursor_from_pointer = 1;
         ui->pointer_device = ev->device;
-        if (ev->cmd == SMAC_CMD_CURSOR) return 0;
+        if (ev->cmd == SMAC_CMD_CURSOR) {
+            int32_t hx = 0, hy = 0, px = (int32_t)ev->x, py = (int32_t)ev->y;
+            int valid = 0;
+            if (ui->cam_smooth_enabled && ui->screen == SMAC_UI_SCREEN_MAP && !ui->radial_open &&
+                !ui->cheat_sheet_open && !ui->editor_paint_mode && !ui->ai_turn_pending) {
+                smac_ui_layout lay;
+                smac_ui_compute_layout_for_ui(ui, ui->viewport_w, ui->viewport_h, &lay);
+                if (px >= 0 && px < (int32_t)ui->viewport_w && py >= lay.top_bar.h && py < lay.bottom_bar.y &&
+                    !(ui->show_minimap && smac_ui_rect_contains(&lay.minimap, px, py))) {
+                    smac_iso_camera cam;
+                    smac_ui_display_camera(ui, &lay, ui->viewport_w, ui->viewport_h, &cam);
+                    valid = smac_iso_pick_tile(w, &cam, ui->viewer_faction, ui->viewport_w, ui->viewport_h, px, py, &hx, &hy) == 0;
+                }
+            }
+            int changed = valid != ui->hover_valid || (valid && (hx != ui->hover_x || hy != ui->hover_y));
+            ui->hover_valid = (uint8_t)valid;
+            if (valid) { ui->hover_x = hx; ui->hover_y = hy; }
+            return changed;
+        }
     } else if (ev->device != ui->pointer_device) {
         ui->cursor_from_pointer = 0;
         ui->pointer_device = -1;
@@ -926,17 +1036,28 @@ static int handle_active_screen_event(smac_ui_state *ui, smac_world *w, smac_sea
         float width = ui->cam.tile_w;
         if (ev->cmd == SMAC_CMD_ZOOM) {
             width *= ev->zoom;
-            ui->cam.tile_w = !(width >= 32) ? 32 : width > 128 ? 128 : (uint16_t)width;
-            ui->cam.tile_h = ui->cam.tile_w / 2;
-            ui->cam.elev_px = ui->cam.tile_w / 8;
+            int q = !(width >= 40.0f) ? 40 : width >= 128.0f ? 128 : (int)lroundf(width / 4.0f) * 4;
+            static const int presets[] = {40, 60, 80, 104, 128};
+            int nearest = 0;
+            for (int i = 1; i < 5; ++i)
+                if (abs(q - presets[i]) < abs(q - presets[nearest])) nearest = i;
+            ui->cam.tile_w = (uint16_t)q;
+            ui->cam.tile_h = (uint16_t)(q / 2);
+            ui->cam.elev_px = (uint16_t)(q / 8);
+            ui->cam.zoom_step = (uint8_t)nearest;
         } else {
             int step = (int)ui->cam.zoom_step + (ev->cmd == SMAC_CMD_ZOOM_IN ? 1 : -1);
             if (step < 0) step = 0;
             if (step > 4) step = 4;
             smac_ui_set_zoom_step(&ui->cam, (uint8_t)step);
         }
-        if (ui->cam_smooth_enabled && ui->cam.tile_w != old_tw &&
-            ui->viewport_w > 0 && ui->viewport_h > 0) {
+        if (ui->cam_smooth_enabled && ui->cam.tile_w != old_tw) {
+            ui->cam_zoom_tw = ui->cam_zoom_tw > 0.0f ? ui->cam_zoom_tw : (float)old_tw;
+            ui->cam_zoom_prev_tw = ui->cam_zoom_tw;
+            ui->cam_zoom_anchor_x = ev->x;
+            ui->cam_zoom_anchor_y = ev->y;
+        }
+        if (ui->cam_smooth_enabled && ui->cam.tile_w != old_tw && ui->viewport_w > 0 && ui->viewport_h > 0) {
             int32_t vis_h = (lay.has_console && lay.bottom_bar.y > 0)
                                ? lay.bottom_bar.y : (int32_t)ui->viewport_h;
             float vx = 0.0f, vy = 0.0f;
@@ -1058,9 +1179,8 @@ static int handle_active_screen_event(smac_ui_state *ui, smac_world *w, smac_sea
             }
             return 1;
         }
-        smac_iso_camera cam = ui->cam;
-        if (ui->cam_smooth_enabled) { cam.pan_px_x += ui->disp_glide_px_x; cam.pan_px_y += ui->disp_glide_px_y; }
-        cam.view_h = (lay.has_console && lay.bottom_bar.y > 0) ? (uint16_t)lay.bottom_bar.y : 0;
+        smac_iso_camera cam;
+        smac_ui_display_camera(ui, &lay, ui->viewport_w, ui->viewport_h, &cam);
         if (py < lay.top_bar.h || py >= lay.bottom_bar.y ||
             smac_iso_pick_tile(w, &cam, ui->viewer_faction, ui->viewport_w,
                                ui->viewport_h, px, py, &x, &y)) return 0;
@@ -1143,6 +1263,7 @@ int smac_ui_handle_event(smac_ui_state *ui, smac_world *w, smac_seats *seats, co
         ev->player != seats->active_player)) return 0;
 
     int rc = handle_active_screen_event(ui, w, seats, ev, dev);
+    if (ui->screen != SMAC_UI_SCREEN_MAP) ui->hover_valid = 0;
     if (rc > 0) {
         snapshot_seats(ui, seats);
         if (!ui->ai_turn_pending &&

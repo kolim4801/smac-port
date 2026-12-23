@@ -173,7 +173,18 @@ typedef struct smac_iso_assets {
     smac_iso_font_cache font_cache[3];
     smac_iso_sprite ter_sprites[SMAC_TER_COUNT];
     smac_iso_faction_art faction_art[8];
+    uint32_t faction_assets_gen;
     smac_iso_sprite console_bezel;
+    uint32_t *console_scaled_rgba;
+    uint8_t *console_row_opaque;
+    unsigned console_scaled_w, console_scaled_h;
+    uint32_t console_assets_gen, console_scaled_gen;
+    uint16_t console_opaque_y; /* First fully covered row, relative to bezel origin. */
+    uint32_t *minimap_cache;
+    size_t minimap_cap;
+    unsigned minimap_w, minimap_h;
+    uint64_t minimap_world_hash;
+    uint8_t minimap_viewer, minimap_valid;
     smac_iso_sprite btn_turn_dim;
     smac_iso_sprite btn_turn_lit;
     smac_iso_sprite pillar_left;
@@ -193,6 +204,7 @@ typedef struct smac_iso_assets {
     smac_iso_sprite title_bg;
     smac_iso_sprite pickfac_bg;
     int32_t *zrow_scratch;
+    const int32_t *zrow_active;
     size_t zrow_cap;
     unsigned zrow_vw, zrow_vh;
     int32_t *tile_base_scratch;
@@ -206,10 +218,11 @@ typedef struct smac_iso_assets {
     size_t tile_vtx_cap;
     uint64_t terrain_world_hash;
     uint64_t vtx_world_hash;
-    unsigned cache_vw, cache_vh, cache_map_vh;
+    unsigned cache_vw, cache_vh, cache_map_vh, cache_render_vh;
     uint16_t cache_tw, cache_th, cache_elev;
     uint16_t vtx_elev, vtx_max_h;
     uint8_t cache_viewer, cache_hide_grid, cache_anim_phase;
+    uint8_t cache_mono_active;
     uint8_t vtx_viewer;
     uint32_t terrain_assets_gen;
     uint32_t vtx_gen;
@@ -236,6 +249,10 @@ typedef struct smac_iso_camera {
     uint8_t zoom_step;      /* 0..4 zoom preset index (default 2 = 80x40). */
     uint8_t anim_enabled;   /* Presentation shimmer toggle; zero RNG impact. */
     uint32_t hide_unit_id;
+    uint16_t clip_h;         /* 0 = full vh. */
+    uint16_t voxel_tile_w;   /* 0 = use tile_w. */
+    int32_t hover_x, hover_y;
+    uint8_t hover_valid;
 } smac_iso_camera;
 
 void smac_iso_assets_init(smac_iso_assets *a);
@@ -288,6 +305,7 @@ int smac_iso_pick_tile(const smac_world *w, const smac_iso_camera *cam,
 void smac_iso_prewarm(const smac_world *w, smac_iso_assets *assets,
                       const smac_iso_camera *cam, uint8_t viewer_faction, unsigned vw, unsigned vh);
 void smac_iso_prewarm_fonts(smac_iso_assets *assets);
+uint64_t smac_iso_world_terrain_hash(const smac_world *w, uint8_t viewer_faction);
 /* Renders the isometric world from viewer_faction's perspective (0 = full observer).
  * Unexplored tiles render as flat shroud (zero elevation); explored tiles outside active sight render dimmed static natural terrain only
  * (suppressing live units, bases, mutable improvements, and rival borders; L2 terrain is static, per-faction terraforming snapshots arrive in L3). */
@@ -306,6 +324,10 @@ void smac_iso_draw_rect(uint32_t *fb, unsigned vw, unsigned vh, int32_t x,
 void smac_iso_blit_sprite(uint32_t *fb, unsigned vw, unsigned vh,
                           const smac_iso_sprite *sp, int32_t dx, int32_t dy,
                           uint32_t dst_w, uint32_t dst_h);
+int smac_iso_ensure_console_cache(smac_iso_assets *a, unsigned dst_w, unsigned dst_h,
+                                   int32_t by, uint16_t *out_opaque_y);
+void smac_iso_blit_console_bezel(smac_iso_assets *a, uint32_t *fb, unsigned vw, unsigned vh,
+                                 int32_t dy, uint32_t dst_w, uint32_t dst_h);
 void smac_iso_draw_text(smac_iso_assets *assets, uint32_t *fb, unsigned vw,
                         unsigned vh, int32_t x, int32_t y, const char *text,
                         uint32_t rgba);

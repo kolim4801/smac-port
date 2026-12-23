@@ -68,6 +68,13 @@ int smac_renderer_draw(struct smac_renderer *r, const struct smac_scene *s);
  * Rejects NULL r/px or mismatched dimensions identically on both paths. */
 int smac_renderer_draw_rgba(struct smac_renderer *r, const uint32_t *px,
                             unsigned w, unsigned h);
+int smac_renderer_draw_rgba_rect(struct smac_renderer *r, const uint32_t *px,
+                                 unsigned w, unsigned h, unsigned rx, unsigned ry,
+                                 unsigned rw, unsigned rh);
+int smac_renderer_draw_video(struct smac_renderer *r, const uint32_t *src_px,
+                             unsigned src_w, unsigned src_h, int dx, int dy,
+                             unsigned dw, unsigned dh, const uint32_t *bar_px,
+                             unsigned bar_h);
 /* Read the current frame back as w*h 0xRRGGBBAA pixels; n must be >= w*h. */
 int smac_renderer_readback(struct smac_renderer *r, uint32_t *px, size_t n);
 int smac_renderer_present(struct smac_renderer *r);

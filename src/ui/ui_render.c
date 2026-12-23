@@ -473,11 +473,33 @@ static void draw_minimap(canvas c, smac_ui_rect r, const smac_world *w, uint8_t 
     int32_t x_end = (int64_t)r.x + 1 + width > (int64_t)c.vw ? (int32_t)c.vw - (r.x + 1) : width;
     int32_t y_start = r.y + 1 < 0 ? -(r.y + 1) : 0;
     int32_t y_end = (int64_t)r.y + 1 + height > (int64_t)c.vh ? (int32_t)c.vh - (r.y + 1) : height;
-    for (int32_t y = y_start; y < y_end; ++y) {
+    uint64_t whash = (c.assets && c.assets->terrain_cache_valid && c.assets->cache_viewer == f) ?
+        c.assets->terrain_world_hash : smac_iso_world_terrain_hash(w, f);
+    int cached = 0;
+    int build_cache = 0;
+    if (c.assets && c.assets->scratch_enabled &&
+        (size_t)height <= SIZE_MAX / sizeof(uint32_t) / (size_t)width) {
+        cached = c.assets->minimap_valid && c.assets->minimap_cache &&
+            c.assets->minimap_world_hash == whash && c.assets->minimap_viewer == f &&
+            c.assets->minimap_w == (unsigned)width && c.assets->minimap_h == (unsigned)height;
+        if (!cached) {
+            size_t need = (size_t)width * (size_t)height;
+            if (need > c.assets->minimap_cap) {
+                uint32_t *pixels = realloc(c.assets->minimap_cache, need * sizeof(*pixels));
+                if (pixels) {
+                    c.assets->minimap_cache = pixels;
+                    c.assets->minimap_cap = need;
+                }
+            }
+            build_cache = c.assets->minimap_cache && need <= c.assets->minimap_cap;
+        }
+    }
+    for (int32_t y = build_cache ? 0 : y_start; !cached && y < (build_cache ? height : y_end); ++y) {
         int32_t ty = (int32_t)((uint64_t)y * rows / height);
         int32_t odd = ty & 1;
-        size_t row_off = (size_t)(r.y + 1 + y) * c.vw + (size_t)(r.x + 1);
-        for (int32_t x = x_start; x < x_end; ++x) {
+        size_t row_off = build_cache ? (size_t)y * (size_t)width :
+            (size_t)(r.y + 1 + y) * c.vw + (size_t)(r.x + 1);
+        for (int32_t x = build_cache ? 0 : x_start; x < (build_cache ? width : x_end); ++x) {
             int32_t tx = (int32_t)(2 * ((uint64_t)x * cols / width)) + odd;
             uint32_t color = 0x06080CFFu;
             if (!f || smac_world_tile_visible(w, tx, ty, f)) {
@@ -489,7 +511,24 @@ static void draw_minimap(canvas c, smac_ui_rect r, const smac_world *w, uint8_t 
                         ((in_sight && (t->items & SMAC_ITEM_FOREST)) || (t->landmarks & SMAC_LM_JUNGLE)) ?
                         0x4C5E3CFFu : 0x6E563EFFu;
             }
-            c.fb[row_off + (size_t)x] = color;
+            if (build_cache) c.assets->minimap_cache[row_off + (size_t)x] = color;
+            else c.fb[row_off + (size_t)x] = color;
+        }
+    }
+    if (build_cache) {
+        c.assets->minimap_world_hash = whash;
+        c.assets->minimap_viewer = f;
+        c.assets->minimap_w = (unsigned)width;
+        c.assets->minimap_h = (unsigned)height;
+        c.assets->minimap_valid = 1;
+        cached = 1;
+    }
+    if (cached && x_end > x_start) {
+        for (int32_t y = y_start; y < y_end; ++y) {
+            size_t row_off = (size_t)(r.y + 1 + y) * c.vw + (size_t)(r.x + 1);
+            memcpy(c.fb + row_off + (size_t)x_start,
+                   c.assets->minimap_cache + (size_t)y * (size_t)width + (size_t)x_start,
+                   (size_t)(x_end - x_start) * sizeof(uint32_t));
         }
     }
     for (size_t i = 0; i < w->base_count; ++i) {
@@ -941,7 +980,6 @@ static void draw_console(canvas c, const smac_ui_layout *lay, const smac_ui_stat
                          const smac_world *w, const smac_sim_faction *f, uint8_t id,
                          uint8_t map_viewer)
 {
-    const smac_iso_sprite *bezel = &c.assets->console_bezel;
     int32_t by = lay->console_panel.y;
     uint32_t bh = (uint32_t)lay->console_panel.h;
     console_scale scale = {(int32_t)c.vw, (int32_t)bh, by, SMAC_UI_CONSOLE_REF_W, SMAC_UI_CONSOLE_REF_H};
@@ -954,7 +992,7 @@ static void draw_console(canvas c, const smac_ui_layout *lay, const smac_ui_stat
         smac_ui_rect r = backings[i];
         draw_scanline_panel(c.fb, c.vw, c.vh, r, 0x060C14FFu, 0x0A1420FFu);
     }
-    smac_iso_blit_sprite(c.fb, c.vw, c.vh, bezel, 0, by, c.vw, bh);
+    smac_iso_blit_console_bezel(c.assets, c.fb, c.vw, c.vh, by, c.vw, bh);
     draw_label_ex(c.assets, SMAC_ISO_FONT_BOLD, c.fb, c.vw, c.vh,
                   lay->bar_buttons[SMAC_UI_BAR_MENU], "MENU", 1,
                   (ui->bar_focus && ui->bar_index == SMAC_UI_BAR_MENU) ? 0x48D0F0FFu : 0xDCA850FFu);
@@ -2151,26 +2189,40 @@ int smac_ui_render(smac_ui_state *ui, const smac_world *w, smac_iso_assets *asse
                   reconnect ? "Reconnect device and press SELECT" : "Confirm to begin turn", 1);
             button(c, lay.handover_ready_btn, reconnect ? "RECONNECT" : "READY", 0);
         } else {
-            smac_iso_camera cam = ui->cam;
+            smac_iso_camera cam;
             if (ui->cam_smooth_enabled) {
                 float a = fmaxf(0.0f, fminf(1.0f, ui->render_alpha));
                 float gx = ui->cam_glide_prev_x + (ui->cam_glide_x - ui->cam_glide_prev_x) * a;
                 float gy = ui->cam_glide_prev_y + (ui->cam_glide_y - ui->cam_glide_prev_y) * a;
                 ui->disp_glide_px_x = (int32_t)lroundf(gx);
                 ui->disp_glide_px_y = (int32_t)lroundf(gy);
-                cam.pan_px_x += ui->disp_glide_px_x;
-                cam.pan_px_y += ui->disp_glide_px_y;
             } else {
                 ui->disp_glide_px_x = ui->disp_glide_px_y = 0;
             }
+            smac_ui_display_camera(ui, &lay, vw, vh, &cam);
             cam.hide_grid = !ui->prefs.show_grid;
-            cam.view_h = (lay.has_console && lay.bottom_bar.y > 0) ? (uint16_t)lay.bottom_bar.y : 0;
+            if (ui->hover_valid && ui->screen == SMAC_UI_SCREEN_MAP && !ui->radial_open &&
+                !ui->cheat_sheet_open && !ui->editor_paint_mode) {
+                cam.hover_valid = 1;
+                cam.hover_x = ui->hover_x;
+                cam.hover_y = ui->hover_y;
+            }
             cam.anim_tick = ui->anim_tick;
             cam.show_yields = ui->prefs.show_yields;
             cam.colony_preview = ui->prefs.colony_preview;
             if (ui->anim_unit_id && ui->anim_duration_ms > 0 && ui->anim_progress_ms < ui->anim_duration_ms &&
                 smac_ui_find_unit(w, ui->anim_unit_id))
                 cam.hide_unit_id = ui->anim_unit_id;
+            if (lay.has_console && assets->console_bezel.rgba && lay.console_panel.h > 0) {
+                uint16_t opaque_y = 0;
+                if (smac_iso_ensure_console_cache(assets, vw, (unsigned)lay.console_panel.h,
+                                                  lay.console_panel.y, &opaque_y) == 0 &&
+                    opaque_y > 0 && opaque_y < vh)
+                    cam.clip_h = opaque_y;
+            } else if (!lay.has_console && lay.bottom_bar.y > 0 && lay.bottom_bar.h > 0 &&
+                       (unsigned)lay.bottom_bar.y < vh) {
+                cam.clip_h = (uint16_t)lay.bottom_bar.y;
+            }
             if (smac_iso_render_world(w, assets, &cam, map_viewer, ui->cursor_x, ui->cursor_y, fb, vw, vh))
                 ret = -1;
             if (ret == 0) {

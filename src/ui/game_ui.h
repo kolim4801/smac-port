@@ -228,7 +228,17 @@ typedef struct smac_ui_state {
     uint8_t ai_native_pending;
     uint8_t ai_turn_steps;
     smac_seats *ai_turn_seats; /* Borrowed seat registry for pending AI steps. */
+    float cam_zoom_tw, cam_zoom_prev_tw, cam_zoom_anchor_x, cam_zoom_anchor_y;
+    int32_t hover_x, hover_y;
+    uint8_t hover_valid;
+    uint8_t ai_move_anim_enabled;
+    uint8_t ai_move_anims_this_turn;
+    smac_ai_turn_slice ai_slice;
 } smac_ui_state;
+
+typedef struct smac_ui_layout smac_ui_layout;
+void smac_ui_display_camera(const smac_ui_state *ui, const smac_ui_layout *lay,
+                            unsigned vw, unsigned vh, smac_iso_camera *out);
 
 void smac_ui_init(smac_ui_state *ui, const smac_world *w, smac_seats *seats_opt,
                   unsigned vw, unsigned vh);

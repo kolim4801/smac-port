@@ -93,7 +93,7 @@ static void reset_amb_tracks(smac_audio_amb_state *st)
     }
 }
 
-void smac_audio_stop_music(smac_audio_engine *eng)
+void smac_audio_stop_music_unlocked(smac_audio_engine *eng)
 {
     if (!eng)
         return;
@@ -105,20 +105,23 @@ void smac_audio_stop_music(smac_audio_engine *eng)
     memset(&eng->music, 0, sizeof(eng->music));
 }
 
-int smac_audio_load_amb(smac_audio_engine *eng, const uint8_t *data, size_t len,
-                        smac_audio_theme theme_tag)
+void smac_audio_stop_music(smac_audio_engine *eng)
 {
-    if (!eng || !data || len == 0u)
-        return -1;
-    smac_amb parsed = {0};
-    if (smac_amb_parse(data, len, &parsed) != SMAC_AMB_OK)
-        return -1;
+    if (!eng)
+        return;
+    audio_lock(eng);
+    smac_audio_stop_music_unlocked(eng);
+    audio_unlock(eng);
+}
 
+static void install_amb_unlocked(smac_audio_engine *eng, smac_amb *parsed,
+                                 smac_audio_theme theme_tag)
+{
     release_existing_amb_voices(eng, SMAC_AUDIO_CROSSFADE_MS);
     smac_amb_free(&eng->music.amb);
     memset(&eng->music, 0, sizeof(eng->music));
     eng->music.theme_gen = ++eng->amb_gen_seq;
-    eng->music.amb = parsed;
+    eng->music.amb = *parsed;
     eng->music.active = 1u;
     eng->music.theme = (uint8_t)theme_tag;
     eng->music.us_per_quarter = 500000u;
@@ -128,6 +131,32 @@ int smac_audio_load_amb(smac_audio_engine *eng, const uint8_t *data, size_t len,
     reset_amb_tracks(&eng->music);
     smac_audio_log_event(eng, SMAC_AUDIO_EV_THEME_CHANGE, 0u, (uint8_t)theme_tag,
                          0u, 0, smac_audio_theme_hash(theme_tag));
+}
+
+int smac_audio_load_amb_unlocked(smac_audio_engine *eng, const uint8_t *data, size_t len,
+                        smac_audio_theme theme_tag)
+{
+    if (!eng || !data || len == 0u)
+        return -1;
+    smac_amb parsed = {0};
+    if (smac_amb_parse(data, len, &parsed) != SMAC_AMB_OK)
+        return -1;
+
+    install_amb_unlocked(eng, &parsed, theme_tag);
+    return 0;
+}
+
+int smac_audio_load_amb(smac_audio_engine *eng, const uint8_t *data, size_t len,
+                        smac_audio_theme theme_tag)
+{
+    if (!eng || !data || len == 0u)
+        return -1;
+    smac_amb parsed = {0};
+    if (smac_amb_parse(data, len, &parsed) != SMAC_AMB_OK)
+        return -1;
+    audio_lock(eng);
+    install_amb_unlocked(eng, &parsed, theme_tag);
+    audio_unlock(eng);
     return 0;
 }
 
@@ -135,15 +164,20 @@ int smac_audio_set_theme(smac_audio_engine *eng, smac_audio_theme theme)
 {
     if (!eng || (unsigned)theme >= SMAC_AUDIO_THEME_COUNT)
         return -1;
+    audio_lock(eng);
     if (theme == SMAC_AUDIO_THEME_NONE) {
         release_existing_amb_voices(eng, SMAC_AUDIO_CROSSFADE_MS);
         smac_amb_free(&eng->music.amb);
         memset(&eng->music, 0, sizeof(eng->music));
         smac_audio_log_event(eng, SMAC_AUDIO_EV_THEME_CHANGE, 0u, 0u, 0u, 0, 0u);
+        audio_unlock(eng);
         return 0;
     }
-    if (eng->music.active && eng->music.theme == (uint8_t)theme)
+    if (eng->music.active && eng->music.theme == (uint8_t)theme) {
+        audio_unlock(eng);
         return 0;
+    }
+    audio_unlock(eng);
     uint64_t hash = smac_audio_theme_hash(theme);
     const char *path = smac_audio_find_vfs_by_hash(eng->vfs, hash);
     if (!path)
@@ -152,9 +186,20 @@ int smac_audio_set_theme(smac_audio_engine *eng, smac_audio_theme theme)
     size_t len = 0u;
     if (smac_vfs_read_file(eng->vfs, path, SMAC_AMB_MAX_FILE_BYTES, &buf, &len) != 0)
         return -1;
-    int rc = smac_audio_load_amb(eng, buf, len, theme);
+    smac_amb parsed = {0};
+    int rc = smac_amb_parse(buf, len, &parsed);
     free(buf);
-    return rc;
+    if (rc != SMAC_AMB_OK)
+        return -1;
+    audio_lock(eng);
+    if (eng->music.active && eng->music.theme == (uint8_t)theme) {
+        smac_amb_free(&parsed);
+        audio_unlock(eng);
+        return 0;
+    }
+    install_amb_unlocked(eng, &parsed, theme);
+    audio_unlock(eng);
+    return 0;
 }
 
 static void handle_note_on(smac_audio_engine *eng, uint8_t track, uint8_t ch,

@@ -631,6 +631,35 @@ int smac_world_ai_automate_unit(smac_world *w, uint32_t unit_id);
 int smac_world_ai_take_turn(smac_world *w, smac_ai_turn_stats *stats_out);
 int smac_world_ai_run_native_turn(smac_world *w, smac_ai_turn_stats *stats_out);
 
+typedef int (*smac_ai_unit_move_cb)(void *user, uint32_t unit_id,
+                                    int32_t from_x, int32_t from_y,
+                                    int32_t to_x, int32_t to_y);
+
+typedef struct smac_ai_turn_slice {
+    uint8_t active;
+    uint8_t is_native;
+    uint8_t faction_id;
+    uint8_t stage; /* 0 = admin/prepare, 1 = bases, 2 = units */
+    uint32_t gov_flags;
+    size_t base_idx;
+    size_t unit_idx;
+    uint32_t *unit_ids;
+    size_t unit_count;
+    size_t unit_cap;
+    smac_ai_turn_stats stats;
+} smac_ai_turn_slice;
+
+void smac_ai_turn_slice_reset(smac_ai_turn_slice *slice);
+void smac_ai_turn_slice_free(smac_ai_turn_slice *slice);
+/* Returns 1 if more work remains, 0 when the faction/native turn completed, -1 on error.
+ * work_budget == 0 defaults to 8. Executes the exact same operations in the exact same
+ * order as smac_world_ai_take_turn() / smac_world_ai_run_native_turn() for bit-exact
+ * smac_world_hash() and RNG parity. */
+int smac_world_ai_step_slice(smac_world *w, smac_ai_turn_slice *slice,
+                             int is_native, unsigned work_budget,
+                             smac_ai_unit_move_cb move_cb, void *move_user,
+                             smac_ai_turn_stats *stats_out);
+
 int32_t smac_world_wrap_x(const smac_world *w, int32_t x);
 int smac_world_step(const smac_world *w, int32_t x, int32_t y, smac_dir dir,
                     int32_t *out_x, int32_t *out_y);

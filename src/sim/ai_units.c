@@ -942,16 +942,13 @@ static void native_fungal_tower_turn(smac_world *w, uint32_t uid)
     }
 }
 
-int smac_world_ai_run_native_turn(smac_world *w, smac_ai_turn_stats *stats_out)
+size_t smac_sim_ai_native_prepare(smac_world *w, uint32_t *out_ids, size_t max_ids)
 {
-    if (!w || !w->rules) return -1;
-    smac_ai_turn_stats stats = {0};
-    uint32_t ids[SMAC_SIM_MAX_UNITS];
     size_t count = 0;
-    for (size_t i = 0; i < w->unit_count && count < SMAC_SIM_MAX_UNITS; ++i) {
+    for (size_t i = 0; i < w->unit_count && count < max_ids; ++i) {
         smac_sim_unit *u = &w->units[i];
         if (!u->alive || u->faction_id != 0) continue;
-        ids[count++] = u->id;
+        out_ids[count++] = u->id;
         u->moves_thirds = u->max_moves_thirds;
         u->state_flags &= (uint8_t)~SMAC_UNIT_FLAG_MOVED;
         const smac_sim_tile *t = smac_world_tile_at_const(w, u->x, u->y);
@@ -961,14 +958,27 @@ int smac_world_ai_run_native_turn(smac_world *w, smac_ai_turn_stats *stats_out)
             u->hp = (int16_t)(hp < u->max_hp ? hp : u->max_hp);
         }
     }
-    for (size_t i = 0; i < count; ++i) {
-        size_t ui;
-        if (smac_sim_find_unit_index(w, ids[i], &ui)) continue;
-        if (smac_sim_proto_is_fungal_tower(w, w->units[ui].proto_id))
-            native_fungal_tower_turn(w, ids[i]);
-        else
-            native_take_steps(w, ids[i], &stats);
-    }
+    return count;
+}
+
+void smac_sim_ai_native_step_unit(smac_world *w, uint32_t unit_id, smac_ai_turn_stats *stats)
+{
+    size_t ui;
+    if (smac_sim_find_unit_index(w, unit_id, &ui)) return;
+    if (smac_sim_proto_is_fungal_tower(w, w->units[ui].proto_id))
+        native_fungal_tower_turn(w, unit_id);
+    else
+        native_take_steps(w, unit_id, stats);
+}
+
+int smac_world_ai_run_native_turn(smac_world *w, smac_ai_turn_stats *stats_out)
+{
+    if (!w || !w->rules) return -1;
+    smac_ai_turn_stats stats = {0};
+    uint32_t ids[SMAC_SIM_MAX_UNITS];
+    size_t count = smac_sim_ai_native_prepare(w, ids, SMAC_SIM_MAX_UNITS);
+    for (size_t i = 0; i < count; ++i)
+        smac_sim_ai_native_step_unit(w, ids[i], &stats);
     if (stats_out) *stats_out = stats;
     return 0;
 }

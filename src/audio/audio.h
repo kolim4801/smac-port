@@ -148,6 +148,9 @@ typedef struct smac_audio_amb_state {
 
 typedef struct smac_audio_engine {
     const smac_vfs *vfs;
+    void (*lock_fn)(void *);
+    void (*unlock_fn)(void *);
+    void *lock_user;
     smac_rng pres_rng; /* Presentation-only stream; never touches sim RNG. */
     smac_audio_sample cache[SMAC_AUDIO_CACHE_SLOTS];
     size_t cache_bytes;
@@ -186,6 +189,9 @@ const char *smac_audio_component(void);
 
 void smac_audio_init(smac_audio_engine *eng, const smac_vfs *vfs, uint64_t pres_seed);
 void smac_audio_free(smac_audio_engine *eng);
+/* Configure hooks only while the audio thread is stopped. */
+void smac_audio_set_lock(smac_audio_engine *eng, void (*lock_fn)(void *),
+                         void (*unlock_fn)(void *), void *user);
 
 uint64_t smac_audio_path_hash(const char *path);
 uint64_t smac_audio_cue_hash(smac_audio_cue cue);
@@ -214,9 +220,27 @@ int smac_audio_set_theme(smac_audio_engine *eng, smac_audio_theme theme);
 void smac_audio_stop_music(smac_audio_engine *eng);
 
 size_t smac_audio_mix(smac_audio_engine *eng, int16_t *out_stereo, size_t frame_count);
+/* Caller holds the configured lock when using this entry point. */
+size_t smac_audio_mix_locked(smac_audio_engine *eng, int16_t *out_stereo, size_t frame_count);
 void smac_audio_clear_events(smac_audio_engine *eng);
 
 /* Internal shared helpers between audio.c and amb_sched.c. */
+static inline void audio_lock(smac_audio_engine *eng)
+{
+    if (eng->lock_fn)
+        eng->lock_fn(eng->lock_user);
+}
+static inline void audio_unlock(smac_audio_engine *eng)
+{
+    if (eng->unlock_fn)
+        eng->unlock_fn(eng->lock_user);
+}
+void smac_audio_stop_music_unlocked(smac_audio_engine *eng);
+void smac_audio_clear_speech_unlocked(smac_audio_engine *eng);
+int smac_audio_load_amb_unlocked(smac_audio_engine *eng, const uint8_t *data, size_t len,
+                                 smac_audio_theme theme_tag);
+int smac_audio_play_wav_hash_unlocked(smac_audio_engine *eng, uint64_t path_hash,
+                                      int pan, uint8_t gain);
 void smac_audio_log_event(smac_audio_engine *eng, smac_audio_event_kind kind,
                           uint8_t channel, uint8_t key, uint8_t track,
                           int32_t program, uint64_t path_hash);

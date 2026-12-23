@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "audio/audio.h"
 #include "render/render.h"
 #include "ui/internal.h"
 
@@ -53,6 +54,8 @@ static void check_terrain_frame(const smac_world *w, smac_iso_assets *cached,
                                 int x, int y, const char *phase, size_t step)
 {
     map_frame a, b;
+    memset(a, 0x5A, sizeof a);
+    memset(b, 0x5A, sizeof b);
     CHECK(smac_iso_render_world(w, cached, cam, 1, x, y, a, WIDTH, HEIGHT) == 0);
     CHECK(smac_iso_render_world(w, uncached, cam, 1, x, y, b, WIDTH, HEIGHT) == 0);
     CHECK(cached->terrain_cache_valid && !uncached->terrain_cache_valid);
@@ -453,24 +456,25 @@ static void test_desktop_input(void)
     smac_input_destroy(in);
 }
 
+static smac_chassis chassis[] = {{.name = "Foot", .speed = 2}};
+static smac_reactor reactors[] = {{.power = 1}};
+static smac_weapon weapons[] = {{.name = "Colony Pod"}, {.name = "Hand Weapons", .offense = 1}};
+static smac_defense defenses[] = {{.name = "Bare", .defense = 1}};
+static smac_unit_proto units[] = {
+    {.name = "Colony Pod", .chassis_name = "Foot", .weapon_name = "Colony Pod", .defense_name = "Bare", .plan = 8, .cost = 2, .preq_idx = SMAC_PREQ_NONE},
+    {.name = "Infantry", .chassis_name = "Foot", .weapon_name = "Hand Weapons", .defense_name = "Bare", .cost = 2, .preq_idx = SMAC_PREQ_NONE}
+};
+static smac_faction factions[6];
+static smac_tech techs[] = {{.name = "Synthetic", .id = "Synth", .preq1_idx = SMAC_PREQ_NONE, .preq2_idx = SMAC_PREQ_NONE}};
+static const smac_rules rules = {
+    .chassis = chassis, .chassis_count = COUNT(chassis), .reactors = reactors, .reactor_count = COUNT(reactors),
+    .weapons = weapons, .weapon_count = COUNT(weapons), .defenses = defenses, .defense_count = COUNT(defenses),
+    .units = units, .unit_count = COUNT(units), .factions = factions, .faction_count = COUNT(factions),
+    .techs = techs, .tech_count = COUNT(techs)
+};
+
 static void test_async_ai_parity(void)
 {
-    static smac_chassis chassis[] = {{.name = "Foot", .speed = 2}};
-    static smac_reactor reactors[] = {{.power = 1}};
-    static smac_weapon weapons[] = {{.name = "Colony Pod"}, {.name = "Hand Weapons", .offense = 1}};
-    static smac_defense defenses[] = {{.name = "Bare", .defense = 1}};
-    static smac_unit_proto units[] = {
-        {.name = "Colony Pod", .chassis_name = "Foot", .weapon_name = "Colony Pod", .defense_name = "Bare", .plan = 8, .cost = 2, .preq_idx = SMAC_PREQ_NONE},
-        {.name = "Infantry", .chassis_name = "Foot", .weapon_name = "Hand Weapons", .defense_name = "Bare", .cost = 2, .preq_idx = SMAC_PREQ_NONE}
-    };
-    static smac_faction factions[6];
-    static smac_tech techs[] = {{.name = "Synthetic", .id = "Synth", .preq1_idx = SMAC_PREQ_NONE, .preq2_idx = SMAC_PREQ_NONE}};
-    static const smac_rules rules = {
-        .chassis = chassis, .chassis_count = COUNT(chassis), .reactors = reactors, .reactor_count = COUNT(reactors),
-        .weapons = weapons, .weapon_count = COUNT(weapons), .defenses = defenses, .defense_count = COUNT(defenses),
-        .units = units, .unit_count = COUNT(units), .factions = factions, .faction_count = COUNT(factions),
-        .techs = techs, .tech_count = COUNT(techs)
-    };
     smac_map_tile tiles[60];
     for (size_t i = 0; i < COUNT(tiles); ++i)
         tiles[i] = (smac_map_tile){{4u << 5, 0, 0, 1, 0, 0, 0x80, 0xff}};
@@ -526,14 +530,366 @@ static void test_async_ai_parity(void)
     smac_world_free(&wa);
 }
 
+static void test_live_shimmer_and_zrow_parity(void)
+{
+    smac_world w;
+    init_render_world(&w, 1, 0);
+    for (size_t i = 0; i < w.tile_count; ++i) {
+        smac_sim_tile *t = &w.tiles[i];
+        t->altitude_level = (uint8_t)(1 + i % 2);
+        t->contour = (uint8_t)(40 + i % 19);
+        if (i % 7 == 0) { t->altitude_level = 5; t->contour = 90; }
+        if (i % 11 == 0) t->visibility_mask = 0;
+    }
+    smac_sim_tile *monolith = smac_world_tile_at(&w, 40, 20);
+    CHECK(monolith);
+    monolith->items |= SMAC_ITEM_MONOLITH;
+    monolith->visibility_mask = 0x02;
+    const unsigned ticks[] = {0, 4, 6, 8, 12, 16, 18, 24};
+    for (int sprites = 0; sprites < 2; ++sprites) {
+        smac_iso_assets cached, uncached;
+        smac_iso_assets_init(&cached);
+        smac_iso_assets_init(&uncached);
+        uncached.terrain_cache_disabled = 1;
+        if (sprites) {
+            cached.has_terrain_atlases = uncached.has_terrain_atlases = 1;
+            for (size_t i = 0; i < SMAC_TER_COUNT; ++i) {
+                cached.ter_sprites[i].rgba = malloc(sizeof(uint32_t));
+                uncached.ter_sprites[i].rgba = malloc(sizeof(uint32_t));
+                CHECK(cached.ter_sprites[i].rgba && uncached.ter_sprites[i].rgba);
+                *cached.ter_sprites[i].rgba = *uncached.ter_sprites[i].rgba = 0x8090a0ffu;
+                cached.ter_sprites[i].w = cached.ter_sprites[i].h = 1;
+                uncached.ter_sprites[i].w = uncached.ter_sprites[i].h = 1;
+            }
+        }
+        smac_iso_camera cam = {.center_x = 40, .center_y = 20, .tile_w = 80,
+            .tile_h = 40, .elev_px = 10, .anim_enabled = 1, .clip_h = HEIGHT - 40,
+            .hover_valid = 1, .hover_x = 40, .hover_y = 20};
+        for (size_t i = 0; i < COUNT(ticks); ++i) {
+            cam.anim_tick = ticks[i];
+            cam.pan_px_x = (int)i * 3;
+            cam.pan_px_y = (int)i * 2;
+            cam.hover_x = (int16_t)(40 + (i % 2 ? 2 : 0));
+            check_terrain_frame(&w, &cached, &uncached, &cam, 40, 20, "shimmer", i);
+            CHECK(cached.zrow_scratch == NULL);
+            if (sprites && ticks[i] == 4) CHECK(cached.cache_anim_phase == 0);
+        }
+        smac_iso_assets_free(&uncached);
+        smac_iso_assets_free(&cached);
+    }
+    smac_world_free(&w);
+}
+
+static void test_console_and_minimap_cache_parity(void)
+{
+    enum { W = 800, H = 600 };
+    uint32_t *a = malloc((size_t)W * H * sizeof *a);
+    uint32_t *b = malloc((size_t)W * H * sizeof *b);
+    CHECK(a && b);
+    smac_world w;
+    init_render_world(&w, 1, 2);
+    w.bases[0] = (smac_sim_base){.id = 1, .alive = 1, .faction_id = 1, .x = 0, .y = 20, .name = "Edge"};
+    w.bases[1] = (smac_sim_base){.id = 2, .alive = 1, .faction_id = 1, .x = 40, .y = 20, .name = "Interior"};
+    for (size_t i = 0; i < w.base_count; ++i)
+        smac_world_tile_at(&w, w.bases[i].x, w.bases[i].y)->items |= SMAC_ITEM_BASE;
+    smac_iso_assets assets;
+    smac_iso_assets_init(&assets);
+    assets.console_bezel.w = 1024;
+    assets.console_bezel.h = 257;
+    assets.console_bezel.rgba = calloc(1024u * 257u, sizeof(uint32_t));
+    CHECK(assets.console_bezel.rgba);
+    for (unsigned y = 0; y < 257; ++y)
+        for (unsigned x = 0; x < 1024; ++x)
+            if ((y >= 60 || (y >= 40 && x % 100 < 15)) &&
+                !(y > 100 && y < 180 && x > 300 && x < 450))
+                assets.console_bezel.rgba[(size_t)y * 1024 + x] = 0x345678ffu;
+    const unsigned sizes[][2] = {{640, 480}, {800, 600}};
+    for (size_t i = 0; i < COUNT(sizes); ++i) {
+        unsigned width = sizes[i][0], height = sizes[i][1];
+        unsigned bh = 257u * width / 1024u;
+        size_t bytes = (size_t)width * height * sizeof *a;
+        memset(a, 0x42, bytes); memset(b, 0x42, bytes);
+        smac_iso_blit_sprite(a, width, height, &assets.console_bezel, 0, (int32_t)(height - bh), width, bh);
+        smac_iso_blit_console_bezel(&assets, b, width, height, (int32_t)(height - bh), width, bh);
+        CHECK(memcmp(a, b, bytes) == 0);
+    }
+    smac_ui_state ui = {0};
+    smac_ui_init(&ui, &w, NULL, 640, 480);
+    ui.show_minimap = 1;
+    for (int i = 0; i < 3; ++i) {
+        ui.cam.pan_px_x = i * 7;
+        ui.cam.pan_px_y = i * 3;
+        assets.minimap_valid = 0;
+        CHECK(smac_ui_render(&ui, &w, &assets, a, 640, 480) == 0);
+        CHECK(assets.console_scaled_rgba && assets.console_opaque_y > 0 && assets.minimap_valid == 1);
+        CHECK(smac_ui_render(&ui, &w, &assets, b, 640, 480) == 0);
+        CHECK(memcmp(a, b, 640u * 480u * sizeof *a) == 0);
+    }
+    smac_ui_free(&ui);
+    smac_iso_assets_free(&assets);
+    smac_world_free(&w);
+    free(b); free(a);
+}
+
+static void test_dirty_rect_simd_and_video_parity(void)
+{
+    const unsigned w = 640, h = 480;
+    const size_t n = (size_t)w * h;
+    uint32_t *pixels = malloc(n * sizeof *pixels), *expected = malloc(n * sizeof *expected);
+    uint32_t *out = malloc(n * sizeof *out), *reference = malloc(n * sizeof *reference);
+    uint32_t *base = malloc(n * sizeof *base);
+    uint32_t *video = malloc(160u * 120u * sizeof *video), *bar = malloc(640u * 20u * sizeof *bar);
+    CHECK(pixels && expected && out && reference && base && video && bar);
+    fill_pixels(video, 160u * 120u); fill_pixels(bar, 640u * 20u);
+    struct smac_renderer *renderers[2] = {smac_renderer_create(SMAC_RENDER_SOFT, NULL, w, h, 0), NULL};
+    size_t count = 1;
+#if defined(__linux__) && !defined(SMAC_NO_SDL_BACKENDS)
+    CHECK(SDL_Init(SDL_INIT_VIDEO) == 0);
+    SDL_Window *window = SDL_CreateWindow("dirty parity", SDL_WINDOWPOS_UNDEFINED,
+        SDL_WINDOWPOS_UNDEFINED, (int)w, (int)h, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
+    CHECK(window);
+    renderers[1] = smac_renderer_create(SMAC_RENDER_GLES2, window, w, h, 0);
+    CHECK(renderers[1]);
+    count = 2;
+#endif
+    CHECK(renderers[0]);
+    const unsigned widths[] = {317, 321, 400};
+    for (size_t k = 0; k < COUNT(widths); ++k) {
+        fill_pixels(pixels, n);
+        memcpy(base, pixels, n * sizeof *base);
+        for (size_t i = 0; i < n; ++i) expected[i] = pixels[i] | 0xffu;
+        for (unsigned y = 7; y < 24; ++y)
+            for (unsigned x = 5; x < 5 + widths[k]; ++x) {
+                size_t p = (size_t)y * w + x;
+                pixels[p] ^= 0x55aa5500u;
+                expected[p] = pixels[p] | 0xffu;
+            }
+        for (size_t j = 0; j < count; ++j) {
+            struct smac_renderer *r = renderers[j];
+            CHECK(smac_renderer_draw_rgba_rect(r, NULL, w, h, 0, 0, 1, 1) == -1);
+            CHECK(smac_renderer_draw_rgba_rect(r, pixels, w, h, 0, 0, 0, 1) == -1);
+            CHECK(smac_renderer_draw_rgba_rect(r, pixels, w, h, 0, 0, 1, 0) == -1);
+            CHECK(smac_renderer_draw_rgba_rect(r, pixels, w, h, w - 1, 0, 2, 1) == -1);
+            CHECK(smac_renderer_draw_rgba_rect(r, pixels, w, h, 0, h - 1, 1, 2) == -1);
+            CHECK(smac_renderer_draw_rgba_rect(r, pixels, w - 1, h, 0, 0, 1, 1) == -1);
+            CHECK(smac_renderer_draw_rgba_rect(r, pixels, w, h - 1, 0, 0, 1, 1) == -1);
+            CHECK(smac_renderer_draw_rgba(r, base, w, h) == 0);
+            CHECK(smac_renderer_draw_rgba_rect(r, pixels, w, h, 5, 7, widths[k], 17) == 0);
+            CHECK(smac_renderer_readback(r, out, n) == 0);
+            CHECK(smac_renderer_present_cached(r) == 0);
+            CHECK(memcmp(out, expected, n * sizeof *out) == 0);
+            if (j == 0) memcpy(reference, out, n * sizeof *out);
+            else CHECK(memcmp(out, reference, n * sizeof *out) == 0);
+        }
+    }
+    for (size_t mode = 0; mode < 3; ++mode) {
+        for (size_t j = 0; j < count; ++j) {
+            struct smac_renderer *r = renderers[j];
+            CHECK(smac_renderer_draw_video(r, NULL, 160, 120, 0, 0, 160, 120, NULL, 0) == -1);
+            CHECK(smac_renderer_draw_video(r, video, 0, 120, 0, 0, 160, 120, NULL, 0) == -1);
+            CHECK(smac_renderer_draw_video(r, video, 160, 120, 0, 0, 0, 120, NULL, 0) == -1);
+            CHECK(smac_renderer_draw_video(r, video, 160, 120, 0, 0, 160, 120, NULL, 20) == -1);
+            CHECK(smac_renderer_draw_video(r, video, 160, 120, 0, 0, 160, 120, bar, h + 1) == -1);
+            CHECK(smac_renderer_draw_video(r, video, 160, 120, 0, 0,
+                mode == 0 ? 160 : 320, mode == 0 ? 120 : 240, bar, mode == 1 ? 20 : 0) == 0);
+            CHECK(smac_renderer_readback(r, out, n) == 0);
+            CHECK(smac_renderer_present_cached(r) == 0);
+            if (j == 0) memcpy(reference, out, n * sizeof *out);
+            else CHECK(memcmp(out, reference, n * sizeof *out) == 0);
+        }
+    }
+    for (size_t j = 0; j < count; ++j) smac_renderer_destroy(renderers[j]);
+#if defined(__linux__) && !defined(SMAC_NO_SDL_BACKENDS)
+    SDL_DestroyWindow(window);
+    SDL_Quit();
+#endif
+    free(bar); free(video); free(base); free(reference); free(out); free(expected); free(pixels);
+}
+
+struct lock_probe { int depth; int max_depth; unsigned locks; unsigned unlocks; };
+
+static void probe_lock(void *user)
+{
+    struct lock_probe *p = user;
+    CHECK(p->depth == 0);
+    ++p->depth;
+    if (p->depth > p->max_depth) p->max_depth = p->depth;
+    ++p->locks;
+}
+
+static void probe_unlock(void *user)
+{
+    struct lock_probe *p = user;
+    CHECK(p->depth == 1);
+    --p->depth;
+    ++p->unlocks;
+}
+
+static void test_audio_lock_hook(void)
+{
+    smac_audio_engine a, b;
+    struct lock_probe p = {0};
+    int16_t samples[512], pcm_a[512], pcm_b[512], pcm_b2[256];
+    for (size_t i = 0; i < COUNT(samples); ++i) samples[i] = (int16_t)(i * 31);
+    smac_audio_init(&a, NULL, 123);
+    smac_audio_init(&b, NULL, 123);
+    smac_audio_set_lock(&b, probe_lock, probe_unlock, &p);
+    smac_audio_engine *engines[] = {&a, &b};
+    const smac_audio_cue cues[] = {SMAC_AUDIO_CUE_MENU_CLICK, SMAC_AUDIO_CUE_BATTLE_A, SMAC_AUDIO_CUE_BATTLE_B};
+    for (size_t i = 0; i < COUNT(engines); ++i) {
+        smac_audio_engine *e = engines[i];
+        for (size_t j = 0; j < COUNT(cues); ++j)
+            CHECK(smac_audio_register_pcm(e, smac_audio_cue_hash(cues[j]), samples, COUNT(samples), 22050, 1) == 0);
+        CHECK(smac_audio_play_cue(e, SMAC_AUDIO_CUE_MENU_CLICK) == 0);
+        CHECK(smac_audio_play_battle(e) == 0);
+        CHECK(smac_audio_queue_speech_pcm(e, 1, samples, COUNT(samples), 22050, 1, 0) == 0);
+        smac_audio_skip_speech(e);
+        CHECK(smac_audio_queue_speech_pcm(e, 2, samples, COUNT(samples), 22050, 1, 0) == 0);
+        smac_audio_clear_speech(e);
+        smac_audio_stop_music(e);
+    }
+    CHECK(smac_audio_mix(&a, pcm_a, 256) == 256);
+    CHECK(smac_audio_mix(&b, pcm_b, 256) == 256);
+    CHECK(p.locks > 0 && p.locks == p.unlocks && p.depth == 0 && p.max_depth == 1);
+    CHECK(memcmp(pcm_a, pcm_b, sizeof pcm_a) == 0);
+    unsigned locks = p.locks;
+    /* Simulate the external audio lock without invoking the configured hook. */
+    p.depth = 1;
+    CHECK(smac_audio_mix_locked(&b, pcm_b2, 128) == 128);
+    p.depth = 0;
+    CHECK(p.locks == locks && p.locks == p.unlocks);
+    smac_audio_free(&b);
+    smac_audio_free(&a);
+    CHECK(p.depth == 0 && p.locks == p.unlocks);
+}
+
+static void test_trackpad_hover_and_zoom_interp(void)
+{
+    struct smac_input *in = smac_input_create(640, 480);
+    CHECK(in);
+    smac_input_set_desktop_smooth(in, 1);
+    smac_input_set_map_mode(in, 1);
+    SDL_Event wheel = {0};
+    smac_input_event ev;
+    wheel.type = SDL_MOUSEWHEEL;
+    wheel.wheel.y = 1;
+    smac_input_handle_sdl(in, &wheel);
+    CHECK(smac_input_next(in, &ev) && ev.cmd == SMAC_CMD_ZOOM_IN);
+    CHECK(!smac_input_next(in, &ev));
+#if SDL_VERSION_ATLEAST(2, 0, 18)
+    wheel.wheel.y = 0;
+    wheel.wheel.preciseY = 0.25f;
+    smac_input_handle_sdl(in, &wheel);
+    CHECK(!smac_input_next(in, &ev));
+    smac_input_handle_sdl(in, &wheel);
+    CHECK(smac_input_next(in, &ev) && ev.cmd == SMAC_CMD_ZOOM_IN);
+    CHECK(!smac_input_next(in, &ev));
+    wheel.wheel.preciseX = 0.5f;
+    wheel.wheel.preciseY = -0.25f;
+    smac_input_handle_sdl(in, &wheel);
+    CHECK(smac_input_next(in, &ev) && ev.cmd == SMAC_CMD_PAN && ev.dx > 0 && ev.dy > 0);
+    CHECK(!smac_input_next(in, &ev));
+    wheel.wheel.preciseY = 0.0f;
+    wheel.wheel.direction = SDL_MOUSEWHEEL_FLIPPED;
+    smac_input_handle_sdl(in, &wheel);
+    CHECK(smac_input_next(in, &ev) && ev.cmd == SMAC_CMD_PAN && ev.dx < 0);
+    CHECK(!smac_input_next(in, &ev));
+#endif
+    smac_world w;
+    init_render_world(&w, 1, 0);
+    w.units[0] = unit_at(1, 1, 40, 20);
+    smac_ui_state ui = {0};
+    smac_ui_init(&ui, &w, NULL, 640, 480);
+    ui.cam_smooth_enabled = 1;
+    uint64_t hash = smac_world_hash(&w);
+    smac_rng rng = w.rng;
+    CHECK(smac_ui_handle_event(&ui, &w, NULL, &(smac_input_event){
+        .cmd = SMAC_CMD_ZOOM, .zoom = 1.13f, .x = 320, .y = 160}) == 1);
+    CHECK(ui.cam.tile_w >= 40 && ui.cam.tile_w <= 128 && ui.cam.tile_w % 4 == 0);
+    CHECK(ui.cam.tile_h == ui.cam.tile_w / 2 && ui.cam.tile_h % 2 == 0);
+    uint32_t *frame = calloc(640u * 480u, sizeof *frame);
+    CHECK(frame);
+    CHECK(smac_iso_render_world(&w, NULL, &ui.cam, 1, -1, -1, frame, 640, 480) == 0);
+    CHECK(ui.cam_zoom_tw > 0.0f);
+    for (int i = 0; i < 64 && ui.cam_zoom_tw > 0.0f; ++i) smac_ui_tick_camera(&ui, &w);
+    CHECK(ui.cam_zoom_tw == 0.0f);
+    CHECK(smac_world_hash(&w) == hash && memcmp(&w.rng, &rng, sizeof rng) == 0);
+    smac_input_event cursor = {.cmd = SMAC_CMD_CURSOR, .x = 320, .y = 160};
+    CHECK(smac_ui_handle_event(&ui, &w, NULL, &cursor) == 1 && ui.hover_valid == 1);
+    cursor.x += 1;
+    CHECK(smac_ui_handle_event(&ui, &w, NULL, &cursor) == 0 && ui.hover_valid == 1);
+    CHECK(smac_world_hash(&w) == hash && memcmp(&w.rng, &rng, sizeof rng) == 0);
+    (void)smac_ui_handle_event(&ui, &w, NULL, &(smac_input_event){.cmd = SMAC_CMD_CURSOR_RIGHT});
+    CHECK(ui.hover_valid == 0);
+    free(frame);
+    smac_ui_free(&ui);
+    smac_world_free(&w);
+    smac_input_destroy(in);
+}
+
+static void test_sliced_ai_and_move_fx_parity(void)
+{
+    smac_map_tile tiles[240];
+    for (size_t i = 0; i < COUNT(tiles); ++i)
+        tiles[i] = (smac_map_tile){{4u << 5, 0, 0, 1, 0, 0, 0x80, 0xff}};
+    smac_map map = {.axis_x = 24, .axis_y = 20, .tiles = tiles, .tile_count = COUNT(tiles)};
+    smac_world worlds[3] = {{0}};
+    smac_ui_state ui[3] = {{0}};
+    for (size_t k = 0; k < COUNT(worlds); ++k) {
+        smac_world *w = &worlds[k];
+        CHECK(smac_world_init_from_map(w, &rules, &map, 123, 0x02) == 0);
+        CHECK(smac_editor_place_base(w, 2, 12, 10, "AI", 2, NULL) == 0);
+        CHECK(smac_editor_spawn_unit(w, 1, 1, 10, 10, 1, NULL) == 0);
+        for (int i = 0; i < 16; ++i)
+            CHECK(smac_editor_spawn_unit(w, 2, 1, 12 + 2 * (i % 4), 10 + 2 * (i / 4), 1, NULL) == 0);
+        smac_ui_init(&ui[k], w, NULL, 640, 480);
+        smac_ui_center_on(&ui[k], w, 12, 10);
+        ui[k].async_ai_turns = k != 0;
+    }
+    ui[2].cam_smooth_enabled = 1;
+    ui[2].ai_move_anim_enabled = 1;
+    CHECK(smac_ui_end_turn_and_advance(&ui[0], &worlds[0], NULL) == 0);
+    for (size_t k = 1; k < COUNT(worlds); ++k) {
+        CHECK(smac_ui_end_turn_and_advance(&ui[k], &worlds[k], NULL) == 0);
+        int steps = 0, visible = 0;
+        while (ui[k].ai_turn_pending && steps < 1000) {
+            CHECK(smac_ui_step_ai_turn(&ui[k], &worlds[k], NULL) >= 0);
+            ++steps;
+            if (ui[k].anim_unit_id) {
+                CHECK(ui[k].anim_duration_ms == 90);
+                visible = 1;
+                ui[k].anim_progress_ms = 90;
+                ui[k].anim_unit_id = 0;
+                ui[k].anim_progress_ms = 0;
+            }
+        }
+        CHECK(!ui[k].ai_turn_pending && steps > 2);
+        if (k == 2) CHECK(visible);
+        CHECK(worlds[k].turn == worlds[0].turn);
+        CHECK(smac_world_hash(&worlds[k]) == smac_world_hash(&worlds[0]));
+        CHECK(memcmp(&worlds[k].rng, &worlds[0].rng, sizeof worlds[0].rng) == 0);
+    }
+    for (size_t k = 0; k < COUNT(worlds); ++k) {
+        smac_ui_free(&ui[k]);
+        smac_world_free(&worlds[k]);
+    }
+}
+
+
 int main(void)
 {
     test_terrain_cache();
+    test_live_shimmer_and_zrow_parity();
+    test_console_and_minimap_cache_parity();
+    test_dirty_rect_simd_and_video_parity();
     test_voxel_cache();
     test_renderer_resize_and_cached();
     test_glide_zoom_and_move_fx();
     test_desktop_input();
     test_async_ai_parity();
+    test_audio_lock_hook();
+    test_trackpad_hover_and_zoom_interp();
+    test_sliced_ai_and_move_fx_parity();
     puts("smoothness: ok");
     return 0;
 }

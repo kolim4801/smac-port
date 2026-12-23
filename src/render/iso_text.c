@@ -46,6 +46,10 @@ void smac_iso_assets_free(smac_iso_assets *a)
     for (unsigned i = 0; i < SMAC_ISO_MODEL_COUNT; ++i) smac_cvr_free(&a->models[i]);
     smac_voxel_cache_free(&a->voxel_cache);
     for (unsigned i = 0; i < 3u; ++i) free_font_cache(&a->font_cache[i]);
+    free(a->console_scaled_rgba);
+    free(a->console_row_opaque);
+    free(a->minimap_cache);
+    a->zrow_active = NULL;
     free(a->zrow_scratch);
     free(a->tile_base_scratch);
     free(a->tile_unit_scratch);

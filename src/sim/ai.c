@@ -2,6 +2,7 @@
 #include "sim/internal.h"
 #include "fmt/txt.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 static int active_fac(const smac_world *w, uint8_t fac)
@@ -757,17 +758,13 @@ static void ai_manage_diplomacy(smac_world *w, uint8_t fac, smac_ai_turn_stats *
     }
 }
 
-int smac_world_ai_take_turn(smac_world *w, smac_ai_turn_stats *stats_out)
+static void ai_turn_admin(smac_world *w, uint8_t fac, uint32_t *out_gov,
+                          smac_ai_turn_stats *stats)
 {
-    if (!w || !w->rules || !active_fac(w, w->active_faction) ||
-        w->factions[w->active_faction].is_human) return -1;
-
-    uint8_t fac = w->active_faction;
     smac_sim_faction *f = &w->factions[fac];
-    smac_ai_turn_stats stats = {0};
-    ai_manage_council(w, fac, &stats);
-    ai_manage_diplomacy(w, fac, &stats);
-    ai_manage_socio(w, fac, &stats);
+    ai_manage_council(w, fac, stats);
+    ai_manage_diplomacy(w, fac, stats);
+    ai_manage_socio(w, fac, stats);
     ai_manage_alloc(w, fac);
     if (smac_world_can_corner_market(w, fac) &&
         f->energy_credits >= smac_world_corner_market_cost(w, fac))
@@ -775,9 +772,9 @@ int smac_world_ai_take_turn(smac_world *w, smac_ai_turn_stats *stats_out)
     if (w->rules->techs && (!f->research_accum || !tech_available(w, fac, f->research_target))) {
         int32_t old_t = f->research_target;
         if (!smac_world_ai_choose_research(w, fac, NULL) && f->research_target != old_t)
-            ++stats.research_picks;
+            ++stats->research_picks;
     }
-    ai_maybe_design_proto(w, fac, &stats);
+    ai_maybe_design_proto(w, fac, stats);
 
     int32_t wt[5];
     ai_weights(w, fac, wt);
@@ -786,6 +783,18 @@ int smac_world_ai_take_turn(smac_world *w, smac_ai_turn_stats *stats_out)
     if (wt[2] > 0) gov |= SMAC_GOV_DISCOVER;
     if (wt[3] > 0) gov |= SMAC_GOV_BUILD;
     if (wt[4] > 0) gov |= SMAC_GOV_EXPLORE;
+    *out_gov = gov;
+}
+
+int smac_world_ai_take_turn(smac_world *w, smac_ai_turn_stats *stats_out)
+{
+    if (!w || !w->rules || !active_fac(w, w->active_faction) ||
+        w->factions[w->active_faction].is_human) return -1;
+
+    uint8_t fac = w->active_faction;
+    smac_ai_turn_stats stats = {0};
+    uint32_t gov;
+    ai_turn_admin(w, fac, &gov, &stats);
     for (size_t i = 0; i < w->base_count; ++i)
         if (w->bases[i].alive && w->bases[i].faction_id == fac)
             smac_sim_ai_govern_base_stats(w, w->bases[i].id, gov, &stats);
@@ -800,4 +809,126 @@ int smac_world_ai_take_turn(smac_world *w, smac_ai_turn_stats *stats_out)
 
     if (stats_out) *stats_out = stats;
     return 0;
+}
+
+void smac_ai_turn_slice_reset(smac_ai_turn_slice *slice)
+{
+    if (!slice) return;
+    uint32_t *ids = slice->unit_ids;
+    size_t cap = slice->unit_cap;
+    memset(slice, 0, sizeof *slice);
+    slice->unit_ids = ids;
+    slice->unit_cap = cap;
+}
+
+void smac_ai_turn_slice_free(smac_ai_turn_slice *slice)
+{
+    if (!slice) return;
+    free(slice->unit_ids);
+    memset(slice, 0, sizeof *slice);
+}
+
+static int ensure_unit_cap(smac_ai_turn_slice *slice, size_t need)
+{
+    if (need <= slice->unit_cap) return 0;
+    if (need > SIZE_MAX / sizeof *slice->unit_ids) return -1;
+    uint32_t *ids = realloc(slice->unit_ids, need * sizeof *ids);
+    if (!ids) return -1;
+    slice->unit_ids = ids;
+    slice->unit_cap = need;
+    return 0;
+}
+
+static int ai_slice_finish(smac_ai_turn_slice *slice, smac_ai_turn_stats *stats_out)
+{
+    if (stats_out) *stats_out = slice->stats;
+    smac_ai_turn_slice_reset(slice);
+    return 0;
+}
+
+int smac_world_ai_step_slice(smac_world *w, smac_ai_turn_slice *slice,
+                             int is_native, unsigned work_budget,
+                             smac_ai_unit_move_cb move_cb, void *move_user,
+                             smac_ai_turn_stats *stats_out)
+{
+    if (!w || !w->rules || !slice) return -1;
+    if (!is_native && (!active_fac(w, w->active_faction) ||
+                       w->factions[w->active_faction].is_human)) return -1;
+    if (!work_budget) work_budget = 8u;
+    uint8_t native = (uint8_t)(is_native != 0);
+    uint8_t fac = native ? 0 : w->active_faction;
+    if (!slice->active) {
+        smac_ai_turn_slice_reset(slice);
+        slice->is_native = native;
+        slice->faction_id = fac;
+        slice->active = 1;
+    } else if (slice->is_native != native || slice->faction_id != fac) {
+        smac_ai_turn_slice_reset(slice);
+        return -1;
+    }
+
+    while (work_budget > 0) {
+        if (slice->stage == 0) {
+            --work_budget;
+            if (slice->is_native) {
+                if (ensure_unit_cap(slice, SMAC_SIM_MAX_UNITS)) return -1;
+                slice->unit_count = smac_sim_ai_native_prepare(w, slice->unit_ids,
+                                                               SMAC_SIM_MAX_UNITS);
+                slice->unit_idx = 0;
+                slice->stage = 2;
+            } else {
+                ai_turn_admin(w, slice->faction_id, &slice->gov_flags, &slice->stats);
+                slice->base_idx = 0;
+                slice->stage = 1;
+            }
+        } else if (slice->stage == 1) {
+            while (slice->base_idx < w->base_count &&
+                   (!w->bases[slice->base_idx].alive ||
+                    w->bases[slice->base_idx].faction_id != slice->faction_id))
+                ++slice->base_idx;
+            if (slice->base_idx < w->base_count) {
+                --work_budget;
+                size_t i = slice->base_idx;
+                smac_sim_ai_govern_base_stats(w, w->bases[i].id, slice->gov_flags,
+                                              &slice->stats);
+                ++slice->base_idx;
+            }
+            if (slice->base_idx >= w->base_count) {
+                if (ensure_unit_cap(slice, SMAC_SIM_MAX_UNITS)) return -1;
+                slice->unit_count = 0;
+                for (size_t i = 0; i < w->unit_count; ++i)
+                    if (w->units[i].alive && w->units[i].faction_id == slice->faction_id &&
+                        slice->unit_count < SMAC_SIM_MAX_UNITS)
+                        slice->unit_ids[slice->unit_count++] = w->units[i].id;
+                slice->unit_idx = 0;
+                slice->stage = 2;
+            }
+        } else if (slice->stage == 2) {
+            if (slice->unit_idx >= slice->unit_count) return ai_slice_finish(slice, stats_out);
+            --work_budget;
+            uint32_t uid = slice->unit_ids[slice->unit_idx++];
+            size_t ui;
+            int had_unit = move_cb && !smac_sim_find_unit_index(w, uid, &ui);
+            int32_t old_x = 0, old_y = 0;
+            if (had_unit) {
+                old_x = w->units[ui].x;
+                old_y = w->units[ui].y;
+            }
+            if (slice->is_native)
+                smac_sim_ai_native_step_unit(w, uid, &slice->stats);
+            else
+                smac_sim_ai_automate_unit_stats(w, uid, &slice->stats);
+            if (move_cb && had_unit && !smac_sim_find_unit_index(w, uid, &ui) &&
+                w->units[ui].alive && (w->units[ui].x != old_x || w->units[ui].y != old_y) &&
+                move_cb(move_user, uid, old_x, old_y, w->units[ui].x, w->units[ui].y)) {
+                return 1;
+            }
+        } else {
+            smac_ai_turn_slice_reset(slice);
+            return -1;
+        }
+    }
+    if (slice->stage == 2 && slice->unit_idx >= slice->unit_count)
+        return ai_slice_finish(slice, stats_out);
+    return 1;
 }

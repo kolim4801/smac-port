@@ -84,6 +84,11 @@ int smac_movie_step(smac_movie_player *mp, uint32_t dt_ms);
 void smac_movie_set_paused(smac_movie_player *mp, int paused);
 void smac_movie_toggle_pause(smac_movie_player *mp);
 void smac_movie_skip(smac_movie_player *mp);
+int smac_movie_layout(const smac_movie_player *mp, unsigned vw, unsigned vh,
+                      int32_t *out_dx, int32_t *out_dy, uint32_t *out_dw,
+                      uint32_t *out_dh, uint32_t *out_bar_h);
+void smac_movie_render_bar(const smac_movie_player *mp, uint32_t *bar_fb,
+                           unsigned vw, unsigned bar_h, smac_iso_assets *assets);
 int smac_movie_render(const smac_movie_player *mp, uint32_t *fb,
                       unsigned vw, unsigned vh, smac_iso_assets *assets);
 

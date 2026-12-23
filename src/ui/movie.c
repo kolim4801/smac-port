@@ -328,18 +328,17 @@ void smac_movie_skip(smac_movie_player *mp)
     mp->finished = 1;
 }
 
-int smac_movie_render(const smac_movie_player *mp, uint32_t *fb,
-                      unsigned vw, unsigned vh, smac_iso_assets *assets)
+int smac_movie_layout(const smac_movie_player *mp, unsigned vw, unsigned vh,
+                      int32_t *out_dx, int32_t *out_dy, uint32_t *out_dw,
+                      uint32_t *out_dh, uint32_t *out_bar_h)
 {
-    if (!mp || !fb || vw == 0u || vh == 0u) return -1;
-    smac_iso_draw_rect(fb, vw, vh, 0, 0, (int32_t)vw, (int32_t)vh, 0x04070BFFu);
-    if (!mp->active || !mp->rgba_buf || mp->width == 0u || mp->height == 0u)
-        return 0;
+    if (!mp || !mp->active || !mp->width || !mp->height || !vw || !vh ||
+        !out_dx || !out_dy || !out_dw || !out_dh || !out_bar_h) return -1;
 
     int32_t bar_h = vh >= 400u ? 28 : 18;
     int32_t avail_w = (int32_t)vw;
     int32_t avail_h = (int32_t)vh - bar_h;
-    if (avail_h < 16) avail_h = (int32_t)vh;
+    if (avail_h < 16) { avail_h = (int32_t)vh; bar_h = 0; }
 
     int32_t dw = avail_w;
     int32_t dh = (int32_t)((int64_t)dw * mp->height / mp->width);
@@ -350,8 +349,40 @@ int smac_movie_render(const smac_movie_player *mp, uint32_t *fb,
     if (dw <= 0) dw = 1;
     if (dh <= 0) dh = 1;
 
-    int32_t dx = ((int32_t)vw - dw) / 2;
-    int32_t dy = (avail_h - dh) / 2;
+    *out_dx = ((int32_t)vw - dw) / 2;
+    *out_dy = (avail_h - dh) / 2;
+    *out_dw = (uint32_t)dw;
+    *out_dh = (uint32_t)dh;
+    *out_bar_h = (uint32_t)bar_h;
+    return 0;
+}
+
+void smac_movie_render_bar(const smac_movie_player *mp, uint32_t *bar_fb,
+                           unsigned vw, unsigned bar_h, smac_iso_assets *assets)
+{
+    if (!mp || !bar_fb || !vw || !bar_h) return;
+    smac_iso_draw_rect(bar_fb, vw, bar_h, 0, 0, (int32_t)vw, (int32_t)bar_h, 0x04070BFFu);
+    if (assets && bar_h >= 12u) {
+        const char *hint = mp->paused
+            ? "PAUSED - P / START: Resume   ESC / CLICK / B: Skip"
+            : "ESC / CLICK / B: Skip   P / START: Pause";
+        int32_t tw = smac_iso_measure_text_ex(assets, SMAC_ISO_FONT_UI, hint);
+        int32_t tx = ((int32_t)vw - tw) / 2;
+        if (tx < 4) tx = 4;
+        smac_iso_draw_text_ex(assets, SMAC_ISO_FONT_UI, bar_fb, vw, bar_h,
+                              tx, 6, hint, 0x90B8C8FFu);
+    }
+}
+
+int smac_movie_render(const smac_movie_player *mp, uint32_t *fb,
+                      unsigned vw, unsigned vh, smac_iso_assets *assets)
+{
+    int32_t dx, dy;
+    uint32_t dw, dh, bar_h;
+    if (!mp || !fb || vw == 0u || vh == 0u) return -1;
+    smac_iso_draw_rect(fb, vw, vh, 0, 0, (int32_t)vw, (int32_t)vh, 0x04070BFFu);
+    if (!mp->rgba_buf || smac_movie_layout(mp, vw, vh, &dx, &dy, &dw, &dh, &bar_h) != 0)
+        return 0;
     smac_iso_sprite frame = {
         .rgba = mp->rgba_buf,
         .w = mp->width,
@@ -359,16 +390,7 @@ int smac_movie_render(const smac_movie_player *mp, uint32_t *fb,
     };
     smac_iso_blit_sprite(fb, vw, vh, &frame, dx, dy, (uint32_t)dw, (uint32_t)dh);
 
-    if (assets) {
-        const char *hint = mp->paused
-            ? "PAUSED - P / START: Resume   ESC / CLICK / B: Skip"
-            : "ESC / CLICK / B: Skip   P / START: Pause";
-        int32_t tw = smac_iso_measure_text_ex(assets, SMAC_ISO_FONT_UI, hint);
-        int32_t tx = ((int32_t)vw - tw) / 2;
-        if (tx < 4) tx = 4;
-        int32_t ty = (int32_t)vh - bar_h + 6;
-        smac_iso_draw_text_ex(assets, SMAC_ISO_FONT_UI, fb, vw, vh,
-                              tx, ty, hint, 0x90B8C8FFu);
-    }
+    if (bar_h)
+        smac_movie_render_bar(mp, fb + (size_t)(vh - bar_h) * vw, vw, bar_h, assets);
     return 0;
 }

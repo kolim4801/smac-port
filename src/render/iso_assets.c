@@ -3,6 +3,7 @@
 #include "fmt/pcx.h"
 
 #include <stdlib.h>
+#include <string.h>
 
 static void sprite_free(smac_iso_sprite *sp)
 {
@@ -145,6 +146,7 @@ int smac_iso_assets_load_faction_pcx(smac_iso_assets *a, uint8_t faction_id,
     fa->vehicle_rgb = sample_swatch_rgb(&img, 435, 744, mask, &rgb) && rgb_sum(rgb) >= 24
                     ? rgb : fa->primary_rgb;
     fa->loaded = 1;
+    ++a->faction_assets_gen;
     ++a->terrain_assets_gen;
     a->terrain_cache_valid = 0;
     smac_pcx_free(&img);
@@ -164,6 +166,11 @@ int smac_iso_assets_load_console_pcx(smac_iso_assets *a, const uint8_t *pcx,
         smac_pcx_mask_set(mask, 255);
         result = extract_sprite(&img, 0, 0, img.width, img.height, 0, 0,
                                 mask, &a->console_bezel);
+    }
+    if (result == 0) {
+        if (++a->console_assets_gen == 0)
+            a->console_assets_gen = 1;
+        a->console_scaled_gen = 0;
     }
     smac_pcx_free(&img);
     return result;
@@ -367,19 +374,128 @@ void smac_iso_blit_sprite(uint32_t *fb, unsigned vw, unsigned vh,
     const int64_t y_end = bottom < (int64_t)vh ? bottom : (int64_t)vh;
     if (left >= x_end || top >= y_end)
         return;
-    const uint64_t x_step = ((uint64_t)sp->w << 32) / dst_w;
-    const uint64_t x_start_fp = (uint64_t)(left - dx) * x_step;
+    const uint32_t x_q = sp->w / dst_w, x_r = sp->w % dst_w;
+    const uint64_t x_num0 = (uint64_t)(left - dx) * sp->w;
+    const uint32_t sx0 = (uint32_t)(x_num0 / dst_w);
+    const uint64_t rem0 = x_num0 % dst_w;
     for (int64_t y = top; y < y_end; ++y) {
         const uint32_t sy = (uint32_t)(((uint64_t)(y - dy) * sp->h) / dst_h);
         const uint32_t *src_row = sp->rgba + (size_t)sy * sp->w;
         uint32_t *dst_row = fb + (size_t)y * vw;
-        uint64_t sx_fp = x_start_fp;
-        for (int64_t x = left; x < x_end; ++x, sx_fp += x_step) {
-            uint32_t sx = (uint32_t)(sx_fp >> 32);
-            if (sx >= sp->w) sx = sp->w - 1u;
-            const uint32_t px = src_row[sx];
+        uint32_t sx = sx0;
+        uint64_t rem = rem0;
+        for (int64_t x = left; x < x_end; ++x) {
+            const uint32_t px = src_row[sx < sp->w ? sx : sp->w - 1u];
             if ((px & 0xFFu) >= 128u)
                 dst_row[x] = px | 0xFFu;
+            sx += x_q; rem += x_r;
+            if (rem >= dst_w) { rem -= dst_w; ++sx; }
         }
+    }
+}
+
+int smac_iso_ensure_console_cache(smac_iso_assets *a, unsigned dst_w, unsigned dst_h,
+                                   int32_t by, uint16_t *out_opaque_y)
+{
+    if (!a || !a->scratch_enabled || !a->console_bezel.rgba || !a->console_bezel.w || !a->console_bezel.h ||
+        !dst_w || !dst_h || dst_w > SIZE_MAX / sizeof(uint32_t) / dst_h)
+        return -1;
+
+    if (!a->console_scaled_rgba || !a->console_row_opaque ||
+        a->console_scaled_w != dst_w || a->console_scaled_h != dst_h ||
+        !a->console_assets_gen || a->console_scaled_gen != a->console_assets_gen) {
+        uint32_t *scaled = malloc((size_t)dst_w * dst_h * sizeof *scaled);
+        uint8_t *opaque = malloc((size_t)dst_h * sizeof *opaque);
+        if (!scaled || !opaque) {
+            free(scaled);
+            free(opaque);
+            return -1;
+        }
+
+        const smac_iso_sprite *sp = &a->console_bezel;
+        const uint32_t x_q = sp->w / dst_w, x_r = sp->w % dst_w;
+        for (unsigned y = 0; y < dst_h; ++y) {
+            const uint32_t sy = (uint32_t)((uint64_t)y * sp->h / dst_h);
+            const uint32_t *src = sp->rgba + (size_t)sy * sp->w;
+            uint32_t *row = scaled + (size_t)y * dst_w;
+            uint32_t sx = 0;
+            uint64_t rem = 0;
+            opaque[y] = 1;
+            for (unsigned x = 0; x < dst_w; ++x) {
+                const uint32_t px = src[sx < sp->w ? sx : sp->w - 1u];
+                row[x] = (px & 0xFFu) >= 128u ? px | 0xFFu : 0u;
+                if (!row[x]) opaque[y] = 0;
+                sx += x_q; rem += x_r;
+                if (rem >= dst_w) { rem -= dst_w; ++sx; }
+            }
+        }
+
+        static const unsigned ref[][4] = {
+            {5, 57, 243, 250}, {244, 67, 779, 250}, {780, 57, 1018, 250}
+        };
+        struct { unsigned left, top, right, bottom; } backings[3];
+        for (unsigned i = 0; i < 3; ++i) {
+            backings[i].left = (unsigned)((uint64_t)ref[i][0] * dst_w / 1024u);
+            backings[i].top = (unsigned)((uint64_t)ref[i][1] * dst_h / 257u);
+            backings[i].right = (unsigned)((uint64_t)ref[i][2] * dst_w / 1024u);
+            backings[i].bottom = (unsigned)((uint64_t)ref[i][3] * dst_h / 257u);
+        }
+        unsigned first = dst_h;
+        while (first > 0) {
+            unsigned y = first - 1;
+            if (!opaque[y]) {
+                const uint32_t *row = scaled + (size_t)y * dst_w;
+                unsigned x;
+                for (x = 0; x < dst_w; ++x) {
+                    if (row[x]) continue;
+                    unsigned i;
+                    for (i = 0; i < 3; ++i)
+                        if (x >= backings[i].left && x < backings[i].right &&
+                            y >= backings[i].top && y < backings[i].bottom)
+                            break;
+                    if (i == 3) break;
+                }
+                if (x != dst_w) break;
+            }
+            --first;
+        }
+        free(a->console_scaled_rgba);
+        free(a->console_row_opaque);
+        a->console_scaled_rgba = scaled;
+        a->console_row_opaque = opaque;
+        a->console_scaled_w = dst_w;
+        a->console_scaled_h = dst_h;
+        if (!a->console_assets_gen) a->console_assets_gen = 1;
+        a->console_scaled_gen = a->console_assets_gen;
+        a->console_opaque_y = (uint16_t)(first > UINT16_MAX ? UINT16_MAX : first);
+    }
+    if (out_opaque_y && by >= 0) {
+        uint64_t y = (uint64_t)by + a->console_opaque_y;
+        *out_opaque_y = (uint16_t)(y > UINT16_MAX ? UINT16_MAX : y);
+    }
+    return 0;
+}
+
+void smac_iso_blit_console_bezel(smac_iso_assets *a, uint32_t *fb, unsigned vw, unsigned vh,
+                                 int32_t dy, uint32_t dst_w, uint32_t dst_h)
+{
+    if (!a || !fb || !vw || !vh) return;
+    if (smac_iso_ensure_console_cache(a, dst_w, dst_h, dy, NULL)) {
+        smac_iso_blit_sprite(fb, vw, vh, &a->console_bezel, 0, dy, dst_w, dst_h);
+        return;
+    }
+    const unsigned x_end = dst_w < vw ? dst_w : vw;
+    const int64_t top = dy < 0 ? 0 : dy;
+    const int64_t bottom = (int64_t)dy + dst_h;
+    const int64_t y_end = bottom < vh ? bottom : vh;
+    for (int64_t y = top; y < y_end; ++y) {
+        const size_t sy = (size_t)(y - dy);
+        const uint32_t *src = a->console_scaled_rgba + sy * dst_w;
+        uint32_t *dst = fb + (size_t)y * vw;
+        if (a->console_row_opaque[sy])
+            memcpy(dst, src, (size_t)x_end * sizeof *dst);
+        else
+            for (unsigned x = 0; x < x_end; ++x)
+                if (src[x]) dst[x] = src[x];
     }
 }

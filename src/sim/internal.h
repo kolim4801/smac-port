@@ -138,6 +138,9 @@ int smac_sim_ai_govern_base_stats(smac_world *w, uint32_t base_id, uint32_t gove
                                   smac_ai_turn_stats *stats);
 int smac_sim_ai_automate_unit_stats(smac_world *w, uint32_t unit_id,
                                     smac_ai_turn_stats *stats);
+size_t smac_sim_ai_native_prepare(smac_world *w, uint32_t *out_ids, size_t max_ids);
+void smac_sim_ai_native_step_unit(smac_world *w, uint32_t unit_id,
+                                  smac_ai_turn_stats *stats);
 
 int smac_sim_world_has_project(const smac_world *w, const char *name_substr);
 int smac_sim_is_transcendent_thought(const smac_world *w, int32_t tech_idx);
