@@ -3,6 +3,7 @@
 #include "ui/internal.h"
 
 #include <errno.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -48,6 +49,27 @@ void smac_ui_center_on(smac_ui_state *ui, const smac_world *w, int32_t tx, int32
             if (cy < (int32_t)w->axis_y - 1) ++cy;
             else --cy;
         }
+    }
+    if (ui->cam_smooth_enabled && ui->viewport_w > 0 &&
+        w->axis_x >= 2 && w->axis_x % 2 == 0) {
+        int32_t tw = ui->cam.tile_w ? ui->cam.tile_w : SMAC_ISO_DEFAULT_TILE_W;
+        int32_t th = ui->cam.tile_h ? ui->cam.tile_h : SMAC_ISO_DEFAULT_TILE_H;
+        int64_t wrap_px = (int64_t)(w->axis_x / 2u) * tw;
+        int64_t dx_px = ((int64_t)tx - ui->cam.center_x) * (tw / 2) - ui->cam.pan_px_x;
+        int64_t dy_px = ((int64_t)cy - ui->cam.center_y) * (th / 2) - ui->cam.pan_px_y;
+        dx_px %= wrap_px;
+        if (dx_px >= (wrap_px + 1) / 2) dx_px -= wrap_px;
+        else if (dx_px < -(wrap_px / 2)) dx_px += wrap_px;
+
+        /* Offset the center snap so the rendered view glides from its old position. */
+        float gx = fminf(640.0f, fmaxf(-640.0f, -(float)dx_px));
+        float gy = fminf(640.0f, fmaxf(-640.0f, -(float)dy_px));
+        ui->cam_glide_x = fminf(640.0f, fmaxf(-640.0f, ui->cam_glide_x + gx));
+        ui->cam_glide_y = fminf(640.0f, fmaxf(-640.0f, ui->cam_glide_y + gy));
+        ui->cam_glide_prev_x = fminf(640.0f, fmaxf(-640.0f, ui->cam_glide_prev_x + gx));
+        ui->cam_glide_prev_y = fminf(640.0f, fmaxf(-640.0f, ui->cam_glide_prev_y + gy));
+        ui->disp_glide_px_x = (int32_t)lroundf(ui->cam_glide_x);
+        ui->disp_glide_px_y = (int32_t)lroundf(ui->cam_glide_y);
     }
     ui->cam.center_x = tx;
     ui->cam.center_y = cy;
@@ -232,6 +254,14 @@ int smac_ui_do_load(smac_ui_state *ui, smac_world *w, smac_seats *seats_opt)
         if (smac_world_load_native(ui->checkpoint_buf, ui->checkpoint_len, w->rules, w) != 0)
             return set_status(ui, "Load failed");
     }
+    ui->anim_prev_progress_ms = 0;
+    ui->cam_glide_x = ui->cam_glide_y = 0.0f;
+    ui->cam_glide_prev_x = ui->cam_glide_prev_y = 0.0f;
+    ui->disp_glide_px_x = ui->disp_glide_px_y = 0;
+    ui->cam_vel_x = ui->cam_vel_y = 0.0f;
+    ui->ai_turn_pending = ui->ai_native_pending = 0;
+    ui->ai_turn_steps = 0;
+    ui->ai_turn_seats = NULL;
     ui->open_base_id = ui->selected_unit_id = ui->bar_focus = 0;
     ui->base_spec_slot = 0;
     smac_ui_scrub_drafts(ui);

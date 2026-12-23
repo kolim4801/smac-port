@@ -16,6 +16,9 @@ struct smac_backend_ops {
   int (*readback)(void *state, uint32_t *px, size_t n);
   int (*present)(void *state);
   void (*destroy)(void *state);
+  int (*resize)(void *state, unsigned w, unsigned h);
+  int (*present_cached)(void *state);
+  int (*vsync_active)(const void *state);
 };
 
 /* Both return NULL on failure (reason logged). soft_create tolerates

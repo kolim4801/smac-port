@@ -432,3 +432,13 @@ target_link_libraries(test_net_mp PRIVATE smac_net smac_sim smac_rules smac_fmt 
 add_test(NAME net_mp COMMAND test_net_mp)
 set_tests_properties(net_mp PROPERTIES TIMEOUT 30)
 
+
+add_executable(test_smoothness test_smoothness.c)
+target_include_directories(test_smoothness PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(test_smoothness PRIVATE
+  smac_ui smac_sim smac_render smac_audio smac_rules smac_fmt smac_vfs
+  smac_input smac_core PkgConfig::SDL2 ${SMAC_MATH_LIB})
+add_test(NAME smoothness COMMAND test_smoothness)
+set_tests_properties(smoothness PROPERTIES
+  TIMEOUT 180
+  ENVIRONMENT "SDL_VIDEODRIVER=offscreen;SDL_AUDIODRIVER=dummy;ASAN_OPTIONS=detect_leaks=0")

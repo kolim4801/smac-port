@@ -4,6 +4,7 @@
 #include "fmt/txt.h"
 
 #include <ctype.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -587,6 +588,7 @@ int smac_session_open(smac_session *s, const smac_session_cfg *cfg, smac_seats *
     tmp.vh = cfg->vh;
     tmp.loaded = 1;
     smac_ui_init(&tmp.ui, &tmp.world, seats_opt, tmp.vw, tmp.vh);
+    tmp.ui.render_alpha = 1.0f;
     tmp.ui.prefs.smart_ai = tmp.world.smart_ai;
     tmp.ui.prefs.bugfix_rules = tmp.world.bugfix_rules;
     snprintf(tmp.ui.data_dir, sizeof tmp.ui.data_dir, "%.255s", cfg->data_dir);
@@ -643,6 +645,15 @@ int smac_session_open(smac_session *s, const smac_session_cfg *cfg, smac_seats *
     smac_session_close(s);
     *s = tmp;
     s->world.rules = &s->rules;
+    smac_ui_layout lay;
+    smac_ui_compute_layout_for_ui(&s->ui, s->vw, s->vh, &lay);
+    smac_iso_camera pcam = s->ui.cam;
+    pcam.hide_grid = !s->ui.prefs.show_grid;
+    pcam.view_h = (lay.has_console && lay.bottom_bar.y > 0) ? (uint16_t)lay.bottom_bar.y : 0;
+    pcam.anim_tick = s->ui.anim_tick;
+    uint8_t pviewer = (s->ui.reveal_map || (s->ui.editor_omniscient &&
+        (s->ui.screen == SMAC_UI_SCREEN_EDITOR || s->ui.editor_paint_mode))) ? 0 : s->ui.viewer_faction;
+    smac_iso_prewarm(&s->world, &s->assets, &pcam, pviewer, s->vw, s->vh);
     return 0;
 
 fail:
@@ -666,6 +677,22 @@ void smac_session_close(smac_session *s)
     *s = (smac_session){0};
 }
 
+int smac_session_resize(smac_session *s, unsigned vw, unsigned vh)
+{
+    if (!s || !s->loaded || vw < 320u || vh < 240u || vw > 4096u || vh > 4096u)
+        return -1;
+    if (vw == s->vw && vh == s->vh) return 0;
+
+    uint32_t *new_fb = calloc((size_t)vw * vh, sizeof *new_fb);
+    if (!new_fb) return -1;
+    free(s->fb);
+    s->fb = new_fb;
+    s->vw = vw;
+    s->vh = vh;
+    smac_ui_resize(&s->ui, vw, vh);
+    return 0;
+}
+
 int smac_session_format_scenario_msg(const smac_session *s, smac_scenario_msg_kind kind,
                                      uint8_t faction_id, char *out, size_t out_cap)
 {
@@ -686,6 +713,18 @@ int smac_session_render(smac_session *s)
     if (s->movie.active)
         return smac_movie_render(&s->movie, s->fb, s->vw, s->vh, &s->assets);
     return smac_ui_render(&s->ui, &s->world, &s->assets, s->fb, s->vw, s->vh);
+}
+
+int smac_session_render_interp(smac_session *s, double alpha)
+{
+    if (!s || !s->loaded || !s->fb) return -1;
+    if (isnan(alpha) || alpha > 1.0) alpha = 1.0;
+    else if (alpha < 0.0) alpha = 0.0;
+
+    s->ui.render_alpha = (float)alpha;
+    int rc = smac_session_render(s);
+    s->ui.render_alpha = 1.0f;
+    return rc;
 }
 
 int smac_session_write_ppm(const smac_session *s, const char *path)
@@ -816,12 +855,14 @@ int smac_session_tick(smac_session *s, uint32_t dt_ms)
             return 1;
         return 0;
     }
-    int dirty = 0;
+    int dirty = smac_ui_tick_camera(&s->ui, &s->world);
     if (s->ui.anim_unit_id && s->ui.anim_duration_ms > 0) {
+        s->ui.anim_prev_progress_ms = s->ui.anim_progress_ms;
         s->ui.anim_progress_ms += dt_ms;
         if (s->ui.anim_progress_ms >= s->ui.anim_duration_ms) {
             s->ui.anim_unit_id = 0;
             s->ui.anim_progress_ms = 0;
+            s->ui.anim_prev_progress_ms = 0;
         }
         dirty = 1;
     }
@@ -831,6 +872,8 @@ int smac_session_tick(smac_session *s, uint32_t dt_ms)
             s->ui.fx_active = 0;
         dirty = 1;
     }
+    if (smac_ui_step_ai_turn(&s->ui, &s->world, s->ui.ai_turn_seats) > 0)
+        dirty = 1;
     check_world_movie_triggers(s);
     smac_ui_multiplayer_tick(&s->ui, &s->world);
     if (s->ui.mp_ctx != NULL && s->ui.screen == SMAC_UI_SCREEN_MULTIPLAYER) {

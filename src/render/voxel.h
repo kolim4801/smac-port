@@ -49,6 +49,13 @@ typedef struct smac_voxel_cache {
 
 void smac_voxel_cache_init(smac_voxel_cache *c);
 void smac_voxel_cache_free(smac_voxel_cache *c);
+const smac_voxel_sprite *smac_voxel_cache_peek(smac_voxel_cache *c,
+                                              uint64_t model_key,
+                                              uint32_t frame_index,
+                                              uint8_t facing_octant,
+                                              uint32_t faction_rgb,
+                                              uint16_t sprite_w,
+                                              uint16_t sprite_h);
 const smac_voxel_sprite *smac_voxel_cache_get(smac_voxel_cache *c,
                                              uint64_t model_key,
                                              const smac_cvr *cvr,

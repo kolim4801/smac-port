@@ -60,6 +60,8 @@ int smac_platform_open_window(const smac_settings *st)
         SDL_QuitSubSystem(SDL_INIT_VIDEO);
       return -1;
     }
+    SDL_SetWindowMinimumSize(g_window, 320, 240);
+    SDL_SetWindowMaximumSize(g_window, 4096, 4096);
   }
   return 0;
 }
@@ -91,6 +93,7 @@ int smac_platform_run(const smac_platform_cfg *cfg, uint32_t *ticks_run)
   uint32_t sink;
   uint32_t *out = ticks_run != NULL ? ticks_run : &sink;
   int quit = 0;
+  int fast_vsync_frames = 0;
   double last;
 
   *out = 0;
@@ -105,6 +108,13 @@ int smac_platform_run(const smac_platform_cfg *cfg, uint32_t *ticks_run)
   }
 
   smac_tickloop_init(&tl, cfg->settings->tick_hz, cfg->settings->max_catchup);
+  SDL_DisplayMode mode;
+  double display_dt = tl.dt;
+  if (SDL_GetWindowDisplayMode(g_window, &mode) == 0 && mode.refresh_rate > 0) {
+    double rdt = 1.0 / (double)mode.refresh_rate;
+    if (rdt < display_dt)
+      display_dt = rdt;
+  }
   last = smac_platform_now_s();
 
   while (!quit && (cfg->max_ticks == 0 || done < cfg->max_ticks)) {
@@ -144,18 +154,27 @@ int smac_platform_run(const smac_platform_cfg *cfg, uint32_t *ticks_run)
     }
 
     if (cfg->pacing == SMAC_PACE_REALTIME) {
-      double leftover;
-
-      /* present path lives in render/ now: the callback draws + presents */
       if (cfg->on_render != NULL)
         cfg->on_render(cfg->user, smac_tickloop_alpha(&tl));
+      double frame_dur = smac_platform_now_s() - frame_start;
 
-      /* with backend vsync ([video] vsync -> PRESENTVSYNC) finished frames
-       * are already held; without it this delay paces the loop to one tick
-       * budget so it never spins unthrottled */
-      leftover = tl.dt - (smac_platform_now_s() - frame_start);
-      if (leftover > 0.001)
-        SDL_Delay((Uint32)(leftover * 1000.0));
+      if (cfg->present_vsync) {
+        /* Guard against a driver reporting vsync without blocking. */
+        if (frame_dur < display_dt * 0.75) {
+          if (fast_vsync_frames < 4)
+            fast_vsync_frames++;
+        } else {
+          fast_vsync_frames = 0;
+        }
+      }
+      if (!cfg->present_vsync || fast_vsync_frames >= 4) {
+        double target_dt = cfg->present_vsync ? display_dt : tl.dt;
+        double leftover = target_dt - frame_dur;
+        if (leftover > 0.002)
+          SDL_Delay((Uint32)((leftover - 0.001) * 1000.0));
+        else if (leftover > 0.001)
+          SDL_Delay(1);
+      }
     }
   }
 

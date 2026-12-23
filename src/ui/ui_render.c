@@ -3,6 +3,7 @@
 #include "sim/internal.h"
 
 #include <inttypes.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -31,28 +32,42 @@ static uint32_t scale_rgba(uint32_t rgba, unsigned pct)
 
 void smac_ui_apply_shader_fb(uint32_t *fb, unsigned vw, unsigned vh, uint8_t shader_mode)
 {
+    static int shader_lut_ready;
+    static uint8_t s1_lut[256], s78_lut[256], s94_lut[256];
     if (!fb || !vw || !vh || shader_mode == 0u) return;
+    if (!shader_lut_ready) {
+        for (unsigned v = 0; v < 256u; ++v) {
+            s1_lut[v] = (uint8_t)(v < 128u ? v * 90u / 100u : v + (255u - v) * 10u / 100u);
+            s78_lut[v] = (uint8_t)(v * 78u / 100u);
+            s94_lut[v] = (uint8_t)(v * 94u / 100u);
+        }
+        shader_lut_ready = 1;
+    }
     if (shader_mode == 1u) {
         for (size_t i = 0; i < (size_t)vw * vh; ++i) {
             uint32_t c = fb[i];
             uint32_t r = (c >> 24) & 0xFFu;
             uint32_t g = (c >> 16) & 0xFFu;
             uint32_t b = (c >> 8) & 0xFFu;
-            r = r < 128u ? (r * 90u / 100u) : (r + (255u - r) * 10u / 100u);
-            g = g < 128u ? (g * 90u / 100u) : (g + (255u - g) * 10u / 100u);
-            b = b < 128u ? (b * 90u / 100u) : (b + (255u - b) * 10u / 100u);
+            r = s1_lut[r];
+            g = s1_lut[g];
+            b = s1_lut[b];
             fb[i] = (r << 24) | (g << 16) | (b << 8) | 0xFFu;
         }
     } else if (shader_mode == 2u) {
         for (unsigned y = 0; y < vh; ++y) {
+            unsigned mod3 = 0u;
             for (unsigned x = 0; x < vw; ++x) {
                 uint32_t *px = &fb[(size_t)y * vw + x];
-                if ((y & 1u)) {
-                    *px = scale_rgba(*px, 78);
-                } else if ((x % 3u) == 0u) {
-                    *px = scale_rgba(*px, 94);
+                const uint8_t *lut = (y & 1u) ? s78_lut : (mod3 == 0u ? s94_lut : NULL);
+                if (lut) {
+                    uint32_t c = *px;
+                    *px = ((uint32_t)lut[(c >> 24) & 255u] << 24) |
+                          ((uint32_t)lut[(c >> 16) & 255u] << 16) |
+                          ((uint32_t)lut[(c >> 8) & 255u] << 8);
                 }
                 *px = (*px & 0xFFFFFF00u) | 0xFFu;
+                if (++mod3 == 3u) mod3 = 0u;
             }
         }
     }
@@ -67,6 +82,7 @@ void smac_ui_record_move_fx(smac_ui_state *ui, uint32_t unit_id, int32_t fx, int
     ui->anim_to_x = tx;
     ui->anim_to_y = ty;
     ui->anim_progress_ms = 0;
+    ui->anim_prev_progress_ms = 0;
     ui->anim_duration_ms = 180;
 }
 
@@ -1989,13 +2005,40 @@ static void draw_unit_fx(canvas c, const smac_ui_layout *lay, const smac_ui_stat
 {
     int32_t max_y = lay->has_console ? lay->bottom_bar.y : (int32_t)c.vh;
     if (ui->anim_unit_id && ui->anim_duration_ms > 0 && ui->anim_progress_ms < ui->anim_duration_ms) {
+        const smac_sim_unit *u = smac_ui_find_unit(w, ui->anim_unit_id);
         int32_t x0 = 0, y0 = 0, x1 = 0, y1 = 0;
-        if (smac_iso_tile_to_screen(w, cam, map_viewer, ui->anim_from_x, ui->anim_from_y, c.vw, c.vh, &x0, &y0) == 0 &&
+        if (u && smac_iso_tile_to_screen(w, cam, map_viewer, ui->anim_from_x, ui->anim_from_y, c.vw, c.vh, &x0, &y0) == 0 &&
             smac_iso_tile_to_screen(w, cam, map_viewer, ui->anim_to_x, ui->anim_to_y, c.vw, c.vh, &x1, &y1) == 0) {
-            float t = (float)ui->anim_progress_ms / (float)ui->anim_duration_ms;
-            int32_t sx = x0 + (int32_t)((float)(x1 - x0) * t);
-            int32_t sy = y0 + (int32_t)((float)(y1 - y0) * t);
-            if (sy < max_y) smac_ui_draw_panel(c.fb, c.vw, c.vh, (smac_ui_rect){sx-3, sy-3, 6, 6}, 0xFFFFFFFFu, 0xFFFFFFFFu);
+            float alpha = ui->render_alpha;
+            if (alpha < 0.0f) alpha = 0.0f;
+            if (alpha > 1.0f) alpha = 1.0f;
+            float prog = (float)ui->anim_progress_ms;
+            if (ui->anim_prev_progress_ms <= ui->anim_progress_ms)
+                prog = (float)ui->anim_prev_progress_ms +
+                       (float)(ui->anim_progress_ms - ui->anim_prev_progress_ms) * alpha;
+            float t = prog / (float)ui->anim_duration_ms;
+            if (t < 0.0f) t = 0.0f;
+            if (t > 1.0f) t = 1.0f;
+            float s = t * t * (3.0f - 2.0f * t);
+
+            int64_t dx = (int64_t)x1 - x0;
+            int64_t wrap_px = (int64_t)(w->axis_x / 2u) *
+                              (cam->tile_w ? cam->tile_w : SMAC_ISO_DEFAULT_TILE_W);
+            if (wrap_px > 0) {
+                dx %= wrap_px;
+                if (dx < -(wrap_px / 2)) dx += wrap_px;
+                if (dx >= wrap_px - wrap_px / 2) dx -= wrap_px;
+            }
+            int64_t sx = x0 + (int64_t)((float)dx * s);
+            int64_t sy = y0 + (int64_t)((float)((int64_t)y1 - y0) * s);
+            if (wrap_px > 0 && (sx < 0 || sx >= c.vw)) {
+                int64_t wrapped_x = sx % wrap_px;
+                if (wrapped_x < 0) wrapped_x += wrap_px;
+                if (wrapped_x < c.vw) sx = wrapped_x;
+            }
+            int32_t depth_row = (int32_t)lroundf((float)ui->anim_from_y + (float)(ui->anim_to_y - ui->anim_from_y) * s);
+            if (sx >= INT32_MIN && sx <= INT32_MAX && sy >= INT32_MIN && sy <= INT32_MAX)
+                smac_iso_draw_unit_at(w, c.assets, cam, u, c.fb, c.vw, c.vh, (int32_t)sx, (int32_t)sy, max_y, depth_row);
         }
     }
     if (ui->fx_active && ui->fx_ticks_left > 0) {
@@ -2109,11 +2152,25 @@ int smac_ui_render(smac_ui_state *ui, const smac_world *w, smac_iso_assets *asse
             button(c, lay.handover_ready_btn, reconnect ? "RECONNECT" : "READY", 0);
         } else {
             smac_iso_camera cam = ui->cam;
+            if (ui->cam_smooth_enabled) {
+                float a = fmaxf(0.0f, fminf(1.0f, ui->render_alpha));
+                float gx = ui->cam_glide_prev_x + (ui->cam_glide_x - ui->cam_glide_prev_x) * a;
+                float gy = ui->cam_glide_prev_y + (ui->cam_glide_y - ui->cam_glide_prev_y) * a;
+                ui->disp_glide_px_x = (int32_t)lroundf(gx);
+                ui->disp_glide_px_y = (int32_t)lroundf(gy);
+                cam.pan_px_x += ui->disp_glide_px_x;
+                cam.pan_px_y += ui->disp_glide_px_y;
+            } else {
+                ui->disp_glide_px_x = ui->disp_glide_px_y = 0;
+            }
             cam.hide_grid = !ui->prefs.show_grid;
             cam.view_h = (lay.has_console && lay.bottom_bar.y > 0) ? (uint16_t)lay.bottom_bar.y : 0;
             cam.anim_tick = ui->anim_tick;
             cam.show_yields = ui->prefs.show_yields;
             cam.colony_preview = ui->prefs.colony_preview;
+            if (ui->anim_unit_id && ui->anim_duration_ms > 0 && ui->anim_progress_ms < ui->anim_duration_ms &&
+                smac_ui_find_unit(w, ui->anim_unit_id))
+                cam.hide_unit_id = ui->anim_unit_id;
             if (smac_iso_render_world(w, assets, &cam, map_viewer, ui->cursor_x, ui->cursor_y, fb, vw, vh))
                 ret = -1;
             if (ret == 0) {

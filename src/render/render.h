@@ -71,6 +71,9 @@ int smac_renderer_draw_rgba(struct smac_renderer *r, const uint32_t *px,
 /* Read the current frame back as w*h 0xRRGGBBAA pixels; n must be >= w*h. */
 int smac_renderer_readback(struct smac_renderer *r, uint32_t *px, size_t n);
 int smac_renderer_present(struct smac_renderer *r);
+int smac_renderer_resize(struct smac_renderer *r, unsigned w, unsigned h);
+int smac_renderer_present_cached(struct smac_renderer *r);
+int smac_renderer_vsync_active(const struct smac_renderer *r);
 const char *smac_renderer_name(const struct smac_renderer *r);
 
 #endif

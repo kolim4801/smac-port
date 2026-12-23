@@ -96,6 +96,11 @@ int smac_iso_assets_load_ter_pcx(smac_iso_assets *a, const uint8_t *pcx,
                 result = 0;
         }
     }
+    if (result == 0) {
+        /* Loaded sprites suppress their fallback marks in the terrain pass. */
+        ++a->terrain_assets_gen;
+        a->terrain_cache_valid = 0;
+    }
     smac_pcx_free(&img);
     return result;
 }
@@ -140,6 +145,8 @@ int smac_iso_assets_load_faction_pcx(smac_iso_assets *a, uint8_t faction_id,
     fa->vehicle_rgb = sample_swatch_rgb(&img, 435, 744, mask, &rgb) && rgb_sum(rgb) >= 24
                     ? rgb : fa->primary_rgb;
     fa->loaded = 1;
+    ++a->terrain_assets_gen;
+    a->terrain_cache_valid = 0;
     smac_pcx_free(&img);
     return 0;
 }

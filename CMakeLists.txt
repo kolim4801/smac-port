@@ -2,7 +2,7 @@
 # smacport build: C11, CMake + Ninja, family warn level (swat3-port L0-1 style).
 # The src/ tree mirrors MASTER-PLAN.md §3 1:1 — one static lib per module.
 cmake_minimum_required(VERSION 3.20)
-project(smacport VERSION 0.2.2 LANGUAGES C)
+project(smacport VERSION 0.2.3 LANGUAGES C)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)

@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "ui/internal.h"
 #include <inttypes.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -106,6 +107,16 @@ void smac_ui_scrub_drafts(smac_ui_state *ui) {
     ui->text_target_id = 0;
     memset(ui->text_buf, 0, sizeof ui->text_buf);
 }
+static void clear_smooth_state(smac_ui_state *ui) {
+    ui->anim_prev_progress_ms = 0;
+    ui->cam_glide_x = ui->cam_glide_y = 0.0f;
+    ui->cam_glide_prev_x = ui->cam_glide_prev_y = 0.0f;
+    ui->disp_glide_px_x = ui->disp_glide_px_y = 0;
+    ui->cam_vel_x = ui->cam_vel_y = 0.0f;
+    ui->ai_turn_pending = ui->ai_native_pending = 0;
+    ui->ai_turn_steps = 0;
+    ui->ai_turn_seats = NULL;
+}
 static void curtain(smac_ui_state *ui, unsigned pending, smac_seats *seats) {
     ui->screen = SMAC_UI_SCREEN_HANDOVER;
     ui->pending_faction = (uint8_t)pending;
@@ -124,6 +135,7 @@ static void curtain(smac_ui_state *ui, unsigned pending, smac_seats *seats) {
     ui->cursor_from_pointer = 0;
     ui->pointer_device = -1;
     ui->status_msg[0] = '\0';
+    clear_smooth_state(ui);
     if (seats) smac_seats_set_active(seats, 0);
     snapshot_seats(ui, seats);
 }
@@ -205,6 +217,7 @@ void smac_ui_init(smac_ui_state *ui, const smac_world *w, smac_seats *seats,
         .setup_world_size = 2, .setup_difficulty = 2,
         .cam = {.tile_w = SMAC_ISO_DEFAULT_TILE_W, .tile_h = SMAC_ISO_DEFAULT_TILE_H,
                 .elev_px = SMAC_ISO_DEFAULT_ELEV_PX, .zoom_step = 2}};
+    ui->render_alpha = 1.0f;
     ui->prefs = (smac_ui_prefs){.show_grid = 1, .confirm_actions = 1, .autosave_turn = 0,
                               .pause_end_turn = 0, .ui_scale_pct = 100};
     ui->cam.hide_grid = 0;
@@ -284,25 +297,7 @@ void smac_ui_free(smac_ui_state *ui) {
 void smac_ui_resize(smac_ui_state *ui, unsigned vw, unsigned vh) {
     if (ui && vw && vh) { ui->viewport_w = vw; ui->viewport_h = vh; }
 }
-int smac_ui_advance_ai_and_handover(smac_ui_state *ui, smac_world *w, smac_seats *seats) {
-    if (!ui || !w) return -1;
-    if (w->victory_type && !w->game_continued) {
-        smac_ui_enter_ending(ui, w, seats);
-        return 0;
-    }
-    if (!live_human(w, w->active_faction) && seats) smac_seats_set_active(seats, 0);
-    for (unsigned i = 0; i < SMAC_SIM_MAX_FACTIONS && !live_human(w, w->active_faction); ++i) {
-        unsigned f = w->active_faction;
-        if (!f || f >= SMAC_SIM_MAX_FACTIONS || !w->factions[f].active ||
-            w->factions[f].eliminated) break;
-        uint32_t prev_turn = w->turn;
-        (void)smac_world_ai_take_turn(w, NULL);
-        if (w->victory_type && !w->game_continued) break;
-        if (smac_world_end_turn(w)) break;
-        if (w->victory_type && !w->game_continued) break;
-        if (w->turn != prev_turn) (void)smac_world_ai_run_native_turn(w, NULL);
-        if (w->victory_type && !w->game_continued) break;
-    }
+static int finish_ai_handover(smac_ui_state *ui, smac_world *w, smac_seats *seats) {
     if (w->victory_type && !w->game_continued) {
         smac_ui_enter_ending(ui, w, seats);
         return 0;
@@ -329,6 +324,62 @@ int smac_ui_advance_ai_and_handover(smac_ui_state *ui, smac_world *w, smac_seats
     return 0;
 }
 
+int smac_ui_advance_ai_and_handover(smac_ui_state *ui, smac_world *w, smac_seats *seats) {
+    if (!ui || !w) return -1;
+    if (w->victory_type && !w->game_continued) return finish_ai_handover(ui, w, seats);
+    if (!live_human(w, w->active_faction) && seats) smac_seats_set_active(seats, 0);
+    for (unsigned i = 0; i < SMAC_SIM_MAX_FACTIONS && !live_human(w, w->active_faction); ++i) {
+        unsigned f = w->active_faction;
+        if (!f || f >= SMAC_SIM_MAX_FACTIONS || !w->factions[f].active ||
+            w->factions[f].eliminated) break;
+        uint32_t prev_turn = w->turn;
+        (void)smac_world_ai_take_turn(w, NULL);
+        if (w->victory_type && !w->game_continued) break;
+        if (smac_world_end_turn(w)) break;
+        if (w->victory_type && !w->game_continued) break;
+        if (w->turn != prev_turn) (void)smac_world_ai_run_native_turn(w, NULL);
+        if (w->victory_type && !w->game_continued) break;
+    }
+    return finish_ai_handover(ui, w, seats);
+}
+
+int smac_ui_step_ai_turn(smac_ui_state *ui, smac_world *w, smac_seats *seats_opt) {
+    if (!ui || !w) return -1;
+    if (!ui->ai_turn_pending) return 0;
+
+    if (w->victory_type && !w->game_continued) goto finish;
+    if (ui->ai_native_pending) {
+        ui->ai_native_pending = 0;
+        (void)smac_world_ai_run_native_turn(w, NULL);
+        (void)status(ui, "AI Turn: Planet...");
+    } else if (!live_human(w, w->active_faction)) {
+        if (ui->ai_turn_steps >= SMAC_SIM_MAX_FACTIONS) goto finish;
+        unsigned f = w->active_faction;
+        if (!f || f >= SMAC_SIM_MAX_FACTIONS || !w->factions[f].active ||
+            w->factions[f].eliminated) goto finish;
+        const char *name = w->factions[f].formal_name;
+        snprintf(ui->status_msg, sizeof ui->status_msg, "AI Turn: %.48s...",
+                 name[0] ? name : "Faction");
+        uint32_t prev_turn = w->turn;
+        ++ui->ai_turn_steps;
+        (void)smac_world_ai_take_turn(w, NULL);
+        if (w->victory_type && !w->game_continued) goto finish;
+        if (smac_world_end_turn(w) != 0) goto finish;
+        if (w->turn != prev_turn) ui->ai_native_pending = 1;
+    }
+    if (!(w->victory_type && !w->game_continued) &&
+        (ui->ai_native_pending || (!live_human(w, w->active_faction) &&
+                                   ui->ai_turn_steps < SMAC_SIM_MAX_FACTIONS))) return 1;
+
+finish:
+    ui->ai_turn_pending = ui->ai_native_pending = 0;
+    ui->ai_turn_steps = 0;
+    ui->ai_turn_seats = NULL;
+    ui->status_msg[0] = '\0';
+    (void)finish_ai_handover(ui, w, seats_opt);
+    return 1;
+}
+
 int smac_ui_end_turn_and_advance(smac_ui_state *ui, smac_world *w, smac_seats *seats_opt) {
     if (!ui) return -1;
     ui->confirm_end_turn = 0;
@@ -348,6 +399,21 @@ int smac_ui_end_turn_and_advance(smac_ui_state *ui, smac_world *w, smac_seats *s
         }
         memcpy(ui->save_path, old_path, sizeof ui->save_path);
         memcpy(ui->status_msg, old_msg, sizeof ui->status_msg);
+    }
+    if (ui->async_ai_turns && (!w->victory_type || w->game_continued)) {
+        int need_native = w->turn != prev_turn;
+        int need_ai = !live_human(w, w->active_faction);
+        if (need_native || need_ai) {
+            /* Active player 0 = neutral mode (smac_seats_authoritative returns 1 for all devices);
+             * bumping epoch drops stale pre-turn events while the ai_turn_pending allowlist permits camera-only input. */
+            if (seats_opt) smac_seats_set_active(seats_opt, 0);
+            ui->ai_turn_seats = seats_opt;
+            ui->ai_turn_pending = 1;
+            ui->ai_turn_steps = 0;
+            ui->ai_native_pending = (uint8_t)need_native;
+            (void)status(ui, need_native ? "AI Turn: Planet..." : "AI Turn: ...");
+            return 0;
+        }
     }
     if (w->turn != prev_turn && (!w->victory_type || w->game_continued)) {
         if (seats_opt) smac_seats_set_active(seats_opt, 0);
@@ -487,6 +553,39 @@ static void pan(smac_iso_camera *cam, const smac_world *w, int32_t dx, int32_t d
     cam->center_x = smac_world_wrap_x(w, (int32_t)(new_x % w->axis_x));
     cam->center_y = (int32_t)new_y;
 }
+int smac_ui_tick_camera(smac_ui_state *ui, const smac_world *w) {
+    ui->cam_glide_prev_x = ui->cam_glide_x;
+    ui->cam_glide_prev_y = ui->cam_glide_y;
+    if (!ui->cam_smooth_enabled) {
+        ui->disp_glide_px_x = ui->disp_glide_px_y = 0;
+        return 0;
+    }
+    if (ui->screen != SMAC_UI_SCREEN_MAP || ui->radial_open || ui->cheat_sheet_open) {
+        ui->cam_vel_x = ui->cam_vel_y = 0.0f;
+        return 0;
+    }
+
+    int dirty = 0;
+    if (ui->cam_glide_x != 0.0f || ui->cam_glide_y != 0.0f) {
+        ui->cam_glide_x *= 0.76f;
+        ui->cam_glide_y *= 0.76f;
+        if (fabsf(ui->cam_glide_x) < 0.5f) ui->cam_glide_x = 0.0f;
+        if (fabsf(ui->cam_glide_y) < 0.5f) ui->cam_glide_y = 0.0f;
+        dirty = 1;
+    }
+    if (ui->cam_glide_x == 0.0f && ui->cam_glide_y == 0.0f &&
+        ui->cam_glide_prev_x == 0.0f && ui->cam_glide_prev_y == 0.0f)
+        ui->disp_glide_px_x = ui->disp_glide_px_y = 0;
+    if (ui->cam_vel_x != 0.0f || ui->cam_vel_y != 0.0f) {
+        pan(&ui->cam, w, (int32_t)lroundf(ui->cam_vel_x), (int32_t)lroundf(ui->cam_vel_y));
+        ui->cam_vel_x *= 0.80f;
+        ui->cam_vel_y *= 0.80f;
+        if (fabsf(ui->cam_vel_x) < 0.5f) ui->cam_vel_x = 0.0f;
+        if (fabsf(ui->cam_vel_y) < 0.5f) ui->cam_vel_y = 0.0f;
+        dirty = 1;
+    }
+    return dirty;
+}
 static void cycle_setup_roster(smac_ui_state *ui, const smac_rules *r, int dir)
 {
     if (!ui || !r || !r->faction_count) return;
@@ -544,6 +643,7 @@ static int launch_setup(smac_ui_state *ui, smac_world *w, smac_seats *seats)
     ui->bar_focus = ui->editor_paint_mode = 0;
     ui->cursor_from_pointer = 0;
     ui->pointer_device = -1;
+    clear_smooth_state(ui);
     (void)smac_ui_advance_ai_and_handover(ui, w, seats);
     return 1;
 }
@@ -742,7 +842,7 @@ static int handle_active_screen_event(smac_ui_state *ui, smac_world *w, smac_sea
         return handle_title_setup_event(ui, w, seats, &lay, ev);
     if (ui->screen == SMAC_UI_SCREEN_MODS) return smac_ui_handle_mods_event(ui, w, seats, &lay, ev);
     if (ui->screen == SMAC_UI_SCREEN_MULTIPLAYER) return smac_ui_handle_multiplayer_event(ui, w, seats, &lay, ev);
-    if (!live_human(w, w->active_faction)) return 0;
+    if (!ui->ai_turn_pending && !live_human(w, w->active_faction)) return 0;
     if (ui->screen == SMAC_UI_SCREEN_BASE) return smac_ui_handle_base_event(ui, w, &lay, ev);
     if (ui->screen == SMAC_UI_SCREEN_MENU) return smac_ui_handle_menu_event(ui, w, seats, &lay, ev);
     if (ui->screen == SMAC_UI_SCREEN_SOCIO) return smac_ui_handle_socio_event(ui, w, &lay, ev);
@@ -813,22 +913,43 @@ static int handle_active_screen_event(smac_ui_state *ui, smac_world *w, smac_sea
         if (ui->bar_focus) { ui->bar_focus = 0; return 1; }
         if (ui->selected_unit_id) { ui->selected_unit_id = 0; return 1; }
         return 0;
-    case SMAC_CMD_PAN: pan(&ui->cam, w, (int32_t)ev->dx, (int32_t)ev->dy); return 1;
+    case SMAC_CMD_PAN:
+        pan(&ui->cam, w, (int32_t)ev->dx, (int32_t)ev->dy);
+        if (ui->cam_smooth_enabled) {
+            ui->cam_vel_x = fminf(32.0f, fmaxf(-32.0f, ev->dx * 0.5f));
+            ui->cam_vel_y = fminf(32.0f, fmaxf(-32.0f, ev->dy * 0.5f));
+        }
+        return 1;
     case SMAC_CMD_ZOOM: case SMAC_CMD_ZOOM_IN: case SMAC_CMD_ZOOM_OUT: {
+        int32_t old_tw = ui->cam.tile_w ? ui->cam.tile_w : SMAC_ISO_DEFAULT_TILE_W;
+        int32_t old_th = ui->cam.tile_h ? ui->cam.tile_h : SMAC_ISO_DEFAULT_TILE_H;
         float width = ui->cam.tile_w;
         if (ev->cmd == SMAC_CMD_ZOOM) {
             width *= ev->zoom;
             ui->cam.tile_w = !(width >= 32) ? 32 : width > 128 ? 128 : (uint16_t)width;
             ui->cam.tile_h = ui->cam.tile_w / 2;
             ui->cam.elev_px = ui->cam.tile_w / 8;
-            return 1;
         } else {
             int step = (int)ui->cam.zoom_step + (ev->cmd == SMAC_CMD_ZOOM_IN ? 1 : -1);
             if (step < 0) step = 0;
             if (step > 4) step = 4;
             smac_ui_set_zoom_step(&ui->cam, (uint8_t)step);
-            return 1;
         }
+        if (ui->cam_smooth_enabled && ui->cam.tile_w != old_tw &&
+            ui->viewport_w > 0 && ui->viewport_h > 0) {
+            int32_t vis_h = (lay.has_console && lay.bottom_bar.y > 0)
+                               ? lay.bottom_bar.y : (int32_t)ui->viewport_h;
+            float vx = 0.0f, vy = 0.0f;
+            if (ev->x >= 0.0f && ev->x < (float)ui->viewport_w &&
+                ev->y >= 0.0f && ev->y < (float)ui->viewport_h) {
+                vx = ev->x - (float)(ui->viewport_w / 2u);
+                vy = ev->y - (float)(vis_h / 2);
+            }
+            float dx = (vx + ui->cam.pan_px_x) * ((float)ui->cam.tile_w / old_tw - 1.0f);
+            float dy = (vy + ui->cam.pan_px_y) * ((float)ui->cam.tile_h / old_th - 1.0f);
+            pan(&ui->cam, w, (int32_t)lroundf(dx), (int32_t)lroundf(dy));
+        }
+        return 1;
     }
     case SMAC_CMD_CONTEXT:
         ui->cursor_from_pointer = 0;
@@ -938,6 +1059,7 @@ static int handle_active_screen_event(smac_ui_state *ui, smac_world *w, smac_sea
             return 1;
         }
         smac_iso_camera cam = ui->cam;
+        if (ui->cam_smooth_enabled) { cam.pan_px_x += ui->disp_glide_px_x; cam.pan_px_y += ui->disp_glide_px_y; }
         cam.view_h = (lay.has_console && lay.bottom_bar.y > 0) ? (uint16_t)lay.bottom_bar.y : 0;
         if (py < lay.top_bar.h || py >= lay.bottom_bar.y ||
             smac_iso_pick_tile(w, &cam, ui->viewer_faction, ui->viewport_w,
@@ -950,6 +1072,19 @@ static int handle_active_screen_event(smac_ui_state *ui, smac_world *w, smac_sea
 
 int smac_ui_handle_event(smac_ui_state *ui, smac_world *w, smac_seats *seats, const smac_input_event *ev) {
     if (!ui || !w || !ev) return -1;
+    if (ui->ai_turn_pending) {
+        switch (ev->cmd) {
+        case SMAC_CMD_PAN:
+        case SMAC_CMD_ZOOM:
+        case SMAC_CMD_ZOOM_IN:
+        case SMAC_CMD_ZOOM_OUT:
+        case SMAC_CMD_MAP_TOGGLE:
+        case SMAC_CMD_CURSOR:
+            break;
+        default:
+            return 0;
+        }
+    }
     /* Recheck queued origins at this boundary too: callers may retain events
      * after dequeue across handovers or device adoption/replacement. Epoch 0
      * preserves the existing unstamped, synchronous caller convention. */
@@ -1010,7 +1145,8 @@ int smac_ui_handle_event(smac_ui_state *ui, smac_world *w, smac_seats *seats, co
     int rc = handle_active_screen_event(ui, w, seats, ev, dev);
     if (rc > 0) {
         snapshot_seats(ui, seats);
-        if (ui->screen != SMAC_UI_SCREEN_HANDOVER && ui->screen != SMAC_UI_SCREEN_ENDING &&
+        if (!ui->ai_turn_pending &&
+            ui->screen != SMAC_UI_SCREEN_HANDOVER && ui->screen != SMAC_UI_SCREEN_ENDING &&
             ui->screen != SMAC_UI_SCREEN_RECONNECT) {
             if (w->victory_type && !w->game_continued)
                 smac_ui_enter_ending(ui, w, seats);

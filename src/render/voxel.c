@@ -131,109 +131,150 @@ int smac_voxel_rasterize(const smac_cvr *cvr, uint32_t frame_index,
         !isfinite(yaw_deg))
         return -1;
 
+    typedef struct { float x, y, depth; uint32_t voxel_idx; } proj_rec;
+    typedef struct { size_t start, count; float hx, hy; } obj_slice;
+    obj_slice slices_stack[SMAC_CVR_MAX_OBJECTS];
+    obj_slice *slices_heap = NULL;
+    obj_slice *slices = slices_stack;
+    proj_rec proj_stack[2048];
+    proj_rec *proj_heap = NULL;
+    proj_rec *proj_buf = proj_stack;
+    float zbuf_stack[4096];
+    float *zbuf_heap = NULL;
+    float *zbuf = zbuf_stack;
+    uint32_t *rgba = NULL;
+
+    if (cvr->object_count > SMAC_CVR_MAX_OBJECTS) {
+        if (cvr->object_count > SIZE_MAX / sizeof(*slices_heap))
+            return -1;
+        slices_heap = malloc(cvr->object_count * sizeof(*slices_heap));
+        if (!slices_heap)
+            return -1;
+        slices = slices_heap;
+    }
+
+    size_t total_voxels = 0;
+    for (size_t o = 0; o < cvr->object_count; ++o) {
+        const smac_cvr_object *obj = &cvr->objects[o];
+        slices[o].count = 0;
+        if (!obj->lod_count || obj->lod_offset >= cvr->lod_count)
+            continue;
+        const smac_cvr_lod *lod = &cvr->lods[obj->lod_offset];
+        if (!lod->voxel_count || lod->voxel_offset > cvr->voxel_count ||
+            lod->voxel_count > cvr->voxel_count - lod->voxel_offset ||
+            !smac_cvr_object_frame(cvr, obj, frame_index))
+            continue;
+        if (lod->voxel_count - 1u > UINT32_MAX - lod->voxel_offset ||
+            lod->voxel_count > SIZE_MAX - total_voxels)
+            goto fail;
+        slices[o].count = lod->voxel_count;
+        total_voxels += lod->voxel_count;
+    }
+    if (!total_voxels || total_voxels > SIZE_MAX / sizeof(proj_rec))
+        goto fail;
+    if (total_voxels > sizeof proj_stack / sizeof proj_stack[0]) {
+        proj_heap = malloc(total_voxels * sizeof(*proj_heap));
+        if (!proj_heap)
+            goto fail;
+        proj_buf = proj_heap;
+    }
+
     ensure_trig_lut();
     float rad = yaw_deg * (3.14159265358979323846f / 180.0f);
     float cy = cosf(rad), sy = sinf(rad);
     float min_x = FLT_MAX, min_y = FLT_MAX, max_x = -FLT_MAX, max_y = -FLT_MAX;
-    size_t valid_count = 0;
-    float center_x = 0.0f, center_y = 0.0f, fit = 0.0f;
-    uint32_t *rgba = NULL;
-    float zbuf_stack[4096];
-    float *zbuf = NULL;
-    float *zbuf_heap = NULL;
+    size_t proj_used = 0;
+    for (size_t o = 0; o < cvr->object_count; ++o) {
+        obj_slice *s = &slices[o];
+        if (!s->count)
+            continue;
+        const smac_cvr_object *obj = &cvr->objects[o];
+        const smac_cvr_lod *lod = &cvr->lods[obj->lod_offset];
+        const smac_cvr_frame *frame = smac_cvr_object_frame(cvr, obj, frame_index);
+        float scale = lod->voxel_scale;
+        if (!(scale > 0.0f) || !isfinite(scale))
+            scale = 1.0f;
+        voxel_half_extents(frame, scale, cy, sy, &s->hx, &s->hy);
+        obj_xform xf;
+        init_obj_xform(&xf, frame, scale, cy, sy);
+        s->start = proj_used;
+        for (size_t i = 0; i < lod->voxel_count; ++i) {
+            uint32_t voxel_idx = (uint32_t)(lod->voxel_offset + i);
+            projected_voxel point = project_xf(&cvr->voxels[voxel_idx], &xf);
+            if (!isfinite(point.x) || !isfinite(point.y) || !isfinite(point.depth))
+                continue;
+            float px0 = point.x - s->hx, px1 = point.x + s->hx;
+            float py0 = point.y - s->hy, py1 = point.y + s->hy;
+            if (px0 < min_x) min_x = px0;
+            if (px1 > max_x) max_x = px1;
+            if (py0 < min_y) min_y = py0;
+            if (py1 > max_y) max_y = py1;
+            proj_buf[proj_used++] = (proj_rec){point.x, point.y, point.depth, voxel_idx};
+        }
+        s->count = proj_used - s->start;
+    }
+    if (!proj_used)
+        goto fail;
 
-    for (unsigned pass = 0; pass < 2; ++pass) {
-        for (size_t o = 0; o < cvr->object_count; ++o) {
-            const smac_cvr_object *obj = &cvr->objects[o];
-            if (!obj->lod_count || obj->lod_offset >= cvr->lod_count)
-                continue;
-            const smac_cvr_lod *lod = &cvr->lods[obj->lod_offset];
-            if (lod->voxel_offset > cvr->voxel_count ||
-                lod->voxel_count > cvr->voxel_count - lod->voxel_offset)
-                continue;
-            const smac_cvr_frame *frame = smac_cvr_object_frame(cvr, obj, frame_index);
-            if (!frame)
-                continue;
-            float scale = lod->voxel_scale;
-            if (!(scale > 0.0f) || !isfinite(scale))
-                scale = 1.0f;
-            float hx, hy;
-            voxel_half_extents(frame, scale, cy, sy, &hx, &hy);
-            obj_xform xf;
-            init_obj_xform(&xf, frame, scale, cy, sy);
-            float sx_half = (hx * fit > 0.0f) ? hx * fit : 0.0f;
-            float sy_half = (hy * fit > 0.0f) ? hy * fit : 0.0f;
+    float span_x = max_x - min_x, span_y = max_y - min_y;
+    if (span_x < 1e-4f)
+        span_x = 1.0f;
+    if (span_y < 1e-4f)
+        span_y = 1.0f;
+    float fx = (sprite_w - 4) / span_x, fy = (sprite_h - 4) / span_y;
+    float fit = fx < fy ? fx : fy;
+    float center_x = min_x * 0.5f + max_x * 0.5f;
+    float center_y = min_y * 0.5f + max_y * 0.5f;
+    size_t pixels = (size_t)sprite_w * sprite_h;
+    rgba = calloc(pixels, sizeof(*rgba));
+    if (!rgba)
+        goto fail;
+    if (pixels > sizeof zbuf_stack / sizeof zbuf_stack[0]) {
+        zbuf_heap = malloc(pixels * sizeof(*zbuf_heap));
+        if (!zbuf_heap)
+            goto fail;
+        zbuf = zbuf_heap;
+    }
+    for (size_t i = 0; i < pixels; ++i)
+        zbuf[i] = -FLT_MAX;
 
-            for (size_t i = 0; i < lod->voxel_count; ++i) {
-                const smac_cvr_voxel *v = &cvr->voxels[lod->voxel_offset + i];
-                projected_voxel point = project_xf(v, &xf);
-                if (!isfinite(point.x) || !isfinite(point.y) || !isfinite(point.depth))
-                    continue;
-                if (pass == 0) {
-                    float px0 = point.x - hx, px1 = point.x + hx;
-                    float py0 = point.y - hy, py1 = point.y + hy;
-                    if (px0 < min_x) min_x = px0;
-                    if (px1 > max_x) max_x = px1;
-                    if (py0 < min_y) min_y = py0;
-                    if (py1 > max_y) max_y = py1;
-                    ++valid_count;
-                    continue;
-                }
-                float x = (point.x - center_x) * fit + sprite_w * 0.5f;
-                float y = (point.y - center_y) * fit + sprite_h * 0.5f;
-                float lf = x - sx_half, rf = x + sx_half;
-                float tf = y - sy_half, bf = y + sy_half;
-                if (!(lf < (float)sprite_w && rf >= 0.0f && tf < (float)sprite_h && bf >= 0.0f))
-                    continue;
-                int x0 = lf <= 0.0f ? 0 : (int)lf;
-                int x1 = rf >= (float)(sprite_w - 1) ? (int)(sprite_w - 1) : (int)rf;
-                int y0 = tf <= 0.0f ? 0 : (int)tf;
-                int y1 = bf >= (float)(sprite_h - 1) ? (int)(sprite_h - 1) : (int)bf;
-                uint32_t color = 0;
-                for (int py = y0; py <= y1; ++py) {
-                    size_t row_off = (size_t)py * sprite_w;
-                    for (int px = x0; px <= x1; ++px) {
-                        size_t p = row_off + (size_t)px;
-                        if (point.depth > zbuf[p]) {
-                            if (!color)
-                                color = voxel_color(&cvr->palette, v, cy, sy, faction_rgb);
-                            zbuf[p] = point.depth;
-                            rgba[p] = color;
-                        }
+    for (size_t o = 0; o < cvr->object_count; ++o) {
+        const obj_slice *s = &slices[o];
+        if (!s->count)
+            continue;
+        float sx_half = (s->hx * fit > 0.0f) ? s->hx * fit : 0.0f;
+        float sy_half = (s->hy * fit > 0.0f) ? s->hy * fit : 0.0f;
+        for (size_t i = s->start; i < s->start + s->count; ++i) {
+            const proj_rec rec = proj_buf[i];
+            float x = (rec.x - center_x) * fit + sprite_w * 0.5f;
+            float y = (rec.y - center_y) * fit + sprite_h * 0.5f;
+            float lf = x - sx_half, rf = x + sx_half;
+            float tf = y - sy_half, bf = y + sy_half;
+            if (!(lf < (float)sprite_w && rf >= 0.0f && tf < (float)sprite_h && bf >= 0.0f))
+                continue;
+            int x0 = lf <= 0.0f ? 0 : (int)lf;
+            int x1 = rf >= (float)(sprite_w - 1) ? (int)(sprite_w - 1) : (int)rf;
+            int y0 = tf <= 0.0f ? 0 : (int)tf;
+            int y1 = bf >= (float)(sprite_h - 1) ? (int)(sprite_h - 1) : (int)bf;
+            uint32_t color = 0;
+            for (int py = y0; py <= y1; ++py) {
+                size_t row_off = (size_t)py * sprite_w;
+                for (int px = x0; px <= x1; ++px) {
+                    size_t p = row_off + (size_t)px;
+                    if (rec.depth > zbuf[p]) {
+                        if (!color)
+                            color = voxel_color(&cvr->palette, &cvr->voxels[rec.voxel_idx],
+                                                cy, sy, faction_rgb);
+                        zbuf[p] = rec.depth;
+                        rgba[p] = color;
                     }
                 }
             }
         }
-        if (pass == 0) {
-            if (!valid_count)
-                return -1;
-            float span_x = max_x - min_x, span_y = max_y - min_y;
-            if (span_x < 1e-4f)
-                span_x = 1.0f;
-            if (span_y < 1e-4f)
-                span_y = 1.0f;
-            float fx = (sprite_w - 4) / span_x, fy = (sprite_h - 4) / span_y;
-            fit = fx < fy ? fx : fy;
-            center_x = min_x * 0.5f + max_x * 0.5f;
-            center_y = min_y * 0.5f + max_y * 0.5f;
-            size_t pixels = (size_t)sprite_w * sprite_h;
-            rgba = calloc(pixels, sizeof(*rgba));
-            if (pixels <= sizeof zbuf_stack / sizeof zbuf_stack[0]) {
-                zbuf = zbuf_stack;
-            } else {
-                zbuf_heap = malloc(pixels * sizeof(*zbuf_heap));
-                zbuf = zbuf_heap;
-            }
-            if (!rgba || !zbuf) {
-                free(rgba);
-                free(zbuf_heap);
-                return -1;
-            }
-            for (size_t i = 0; i < pixels; ++i)
-                zbuf[i] = -FLT_MAX;
-        }
     }
     free(zbuf_heap);
+    free(proj_heap);
+    free(slices_heap);
     smac_voxel_sprite_free(out);
     *out = (smac_voxel_sprite){
         .width = sprite_w, .height = sprite_h,
@@ -242,6 +283,13 @@ int smac_voxel_rasterize(const smac_cvr *cvr, uint32_t frame_index,
         .rgba = rgba
     };
     return 0;
+
+fail:
+    free(rgba);
+    free(zbuf_heap);
+    free(proj_heap);
+    free(slices_heap);
+    return -1;
 }
 
 void smac_voxel_cache_init(smac_voxel_cache *c)
@@ -257,6 +305,38 @@ void smac_voxel_cache_free(smac_voxel_cache *c)
     for (size_t i = 0; i < SMAC_VOXEL_CACHE_CAPACITY; ++i)
         smac_voxel_sprite_free(&c->entries[i].sprite);
     smac_voxel_cache_init(c);
+}
+
+static int cache_entry_matches(const smac_voxel_cache_entry *entry, uint64_t model_key,
+                               uint32_t frame_index, uint8_t facing_octant,
+                               uint32_t faction_rgb, uint16_t sprite_w, uint16_t sprite_h)
+{
+    return entry->used && entry->model_key == model_key && entry->frame_index == frame_index &&
+           entry->facing_octant == facing_octant && entry->faction_rgb == faction_rgb &&
+           entry->sprite_w == sprite_w && entry->sprite_h == sprite_h;
+}
+
+const smac_voxel_sprite *smac_voxel_cache_peek(smac_voxel_cache *c,
+                                              uint64_t model_key,
+                                              uint32_t frame_index,
+                                              uint8_t facing_octant,
+                                              uint32_t faction_rgb,
+                                              uint16_t sprite_w,
+                                              uint16_t sprite_h)
+{
+    if (!c)
+        return NULL;
+    facing_octant &= 7u;
+    faction_rgb &= 0x00FFFFFFu;
+    for (size_t i = 0; i < SMAC_VOXEL_CACHE_CAPACITY; ++i) {
+        smac_voxel_cache_entry *entry = &c->entries[i];
+        if (cache_entry_matches(entry, model_key, frame_index, facing_octant,
+                                faction_rgb, sprite_w, sprite_h)) {
+            entry->last_used = ++c->tick;
+            return &entry->sprite;
+        }
+    }
+    return NULL;
 }
 
 const smac_voxel_sprite *smac_voxel_cache_get(smac_voxel_cache *c,
@@ -279,9 +359,8 @@ const smac_voxel_sprite *smac_voxel_cache_get(smac_voxel_cache *c,
         if (!entry->used) {
             if (unused == SMAC_VOXEL_CACHE_CAPACITY)
                 unused = i;
-        } else if (entry->model_key == model_key && entry->frame_index == frame_index &&
-                   entry->facing_octant == facing_octant && entry->faction_rgb == faction_rgb &&
-                   entry->sprite_w == sprite_w && entry->sprite_h == sprite_h) {
+        } else if (cache_entry_matches(entry, model_key, frame_index, facing_octant,
+                                       faction_rgb, sprite_w, sprite_h)) {
             entry->last_used = ++c->tick;
             return &entry->sprite;
         } else if (entry->last_used < c->entries[oldest].last_used) {

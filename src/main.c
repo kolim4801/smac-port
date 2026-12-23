@@ -36,14 +36,91 @@ struct app {
   SDL_AudioDeviceID audio_dev;
   int has_session;
   int dirty;
+  int uploaded;
 };
+
+static void resize_view(struct app *a, unsigned w, unsigned h)
+{
+  if (!a->ren)
+    return;
+  if (a->has_session) {
+    smac_session *s = &a->session;
+    unsigned old_w = s->vw, old_h = s->vh;
+    if (w == old_w && h == old_h)
+      return;
+
+    /* Hold the previous frame until both resizes have succeeded. */
+    uint32_t *old_fb = s->fb;
+    s->fb = NULL;
+    if (smac_session_resize(s, w, h) != 0) {
+      s->fb = old_fb;
+      return;
+    }
+    if (smac_renderer_resize(a->ren, w, h) != 0) {
+      free(s->fb);
+      s->fb = old_fb;
+      s->vw = old_w;
+      s->vh = old_h;
+      smac_ui_resize(&s->ui, old_w, old_h);
+      return;
+    }
+    free(old_fb);
+  } else {
+    if (w == a->scene.w && h == a->scene.h)
+      return;
+    if (smac_renderer_resize(a->ren, w, h) != 0)
+      return;
+    smac_scene_test_pattern(&a->scene, w, h);
+  }
+  a->dirty = 1;
+  a->uploaded = 0;
+}
+
+static void sync_input_viewport(struct app *a)
+{
+  if (a->input == NULL)
+    return;
+  unsigned vw = a->has_session ? a->session.vw : a->scene.w;
+  unsigned vh = a->has_session ? a->session.vh : a->scene.h;
+  if (vw > 0 && vh > 0)
+    smac_input_set_viewport(a->input, vw, vh);
+}
+
+static void sync_input_map_mode(struct app *a)
+{
+  smac_input_set_map_mode(a->input,
+                          a->has_session && !a->session.movie.active &&
+                          a->session.ui.screen == SMAC_UI_SCREEN_MAP &&
+                          !a->session.ui.radial_open &&
+                          !a->session.ui.cheat_sheet_open);
+}
 
 static void on_event(void *user, const void *sdl_event)
 {
   struct app *a = user;
   const SDL_Event *ev = sdl_event;
 
+  sync_input_map_mode(a);
   smac_input_handle_sdl(a->input, sdl_event);
+
+  if (ev && ev->type == SDL_WINDOWEVENT &&
+      (ev->window.event == SDL_WINDOWEVENT_SIZE_CHANGED ||
+       ev->window.event == SDL_WINDOWEVENT_RESIZED) &&
+      ev->window.data1 > 0 && ev->window.data2 > 0) {
+    unsigned w = (unsigned)ev->window.data1, h = (unsigned)ev->window.data2;
+    w = w < 320u ? 320u : (w > 4096u ? 4096u : w);
+    h = h < 240u ? 240u : (h > 4096u ? 4096u : h);
+    resize_view(a, w, h);
+    sync_input_viewport(a);
+  }
+
+  if (a->has_session && ev && ev->type == SDL_WINDOWEVENT &&
+      (ev->window.event == SDL_WINDOWEVENT_FOCUS_LOST ||
+       ev->window.event == SDL_WINDOWEVENT_MINIMIZED ||
+       ev->window.event == SDL_WINDOWEVENT_HIDDEN)) {
+    a->session.ui.cam_vel_x = 0.0f;
+    a->session.ui.cam_vel_y = 0.0f;
+  }
 
   if (a->has_session && ev && ev->type == SDL_KEYDOWN && !ev->key.repeat) {
     SDL_Keymod mods = (SDL_Keymod)ev->key.keysym.mod;
@@ -118,10 +195,14 @@ static void on_tick(void *user, uint32_t index)
     if (smac_session_tick(&a->session, dt_ms) > 0)
       a->dirty = 1;
     if (a->session.ui.screen == SMAC_UI_SCREEN_MAP &&
-        (a->session.ui.anim_tick % 6u) == 0u)
+        !a->session.movie.active &&
+        (a->session.assets.voxel_bake_deferred ||
+         (a->session.ui.anim_tick % 6u) == 0u ||
+         (a->session.ui.anim_tick % 4u) == 0u))
       a->dirty = 1;
   }
   /* time-driven input (touch long-press) + drain the command stream */
+  sync_input_map_mode(a);
   smac_input_poll(a->input);
   if (a->has_session &&
       smac_ui_sync_seats(&a->session.ui, &a->session.world, smac_input_seats(a->input)) > 0)
@@ -148,6 +229,7 @@ static void on_tick(void *user, uint32_t index)
 
     a->session.ui.screenshot_requested = 0;
     if (a->dirty) {
+      a->uploaded = 0;
       if (smac_session_render(&a->session) == 0)
         a->dirty = 0;
     }
@@ -161,11 +243,13 @@ static void on_tick(void *user, uint32_t index)
     }
   }
   if (a->has_session && a->audio_dev != 0) {
-    if (SDL_GetQueuedAudioSize(a->audio_dev) < (uint32_t)SMAC_AUDIO_SAMPLE_RATE) {
-      int16_t pcm[512 * 2];
+    int16_t pcm[512 * 2];
+    for (unsigned chunk = 0; chunk < 2u && SDL_GetQueuedAudioSize(a->audio_dev) <
+         (uint32_t)SMAC_AUDIO_SAMPLE_RATE / 4u; chunk++) {
       size_t mixed = smac_session_mix_audio(&a->session, pcm, 512u);
-      if (mixed > 0u)
-        (void)SDL_QueueAudio(a->audio_dev, pcm, (uint32_t)(mixed * 2u * sizeof(int16_t)));
+      if (mixed == 0u || SDL_QueueAudio(a->audio_dev, pcm,
+                                       (uint32_t)(mixed * 2u * sizeof *pcm)) != 0)
+        break;
     }
   }
 }
@@ -174,14 +258,27 @@ static void on_render(void *user, double alpha)
 {
   struct app *a = user;
 
-  (void)alpha;
   if (a->has_session) {
-    if (a->dirty && smac_session_render(&a->session) == 0)
+    const smac_ui_state *ui = &a->session.ui;
+    int interp_active = ui->cam_smooth_enabled && ui->screen == SMAC_UI_SCREEN_MAP &&
+                        !a->session.movie.active &&
+                        (ui->anim_unit_id != 0 || ui->cam_glide_x != 0.0f ||
+                         ui->cam_glide_y != 0.0f || ui->cam_glide_prev_x != 0.0f ||
+                         ui->cam_glide_prev_y != 0.0f);
+    if ((a->dirty || interp_active) && smac_session_render_interp(&a->session, alpha) == 0) {
       a->dirty = 0;
-    if (smac_renderer_draw_rgba(a->ren, a->session.fb,
-                               a->session.vw, a->session.vh) != 0 ||
-        smac_renderer_present(a->ren) != 0)
-      smac_log(SMAC_LOG_WARN, "render", "frame dropped (draw/present)");
+      a->uploaded = 0;
+    }
+    if (!a->uploaded) {
+      if (smac_renderer_draw_rgba(a->ren, a->session.fb, a->session.vw,
+                                  a->session.vh) == 0 &&
+          smac_renderer_present(a->ren) == 0)
+        a->uploaded = 1;
+      else
+        smac_log(SMAC_LOG_WARN, "render", "frame dropped (draw/present)");
+    } else if (smac_renderer_present_cached(a->ren) != 0) {
+      smac_log(SMAC_LOG_WARN, "render", "frame dropped (cached present)");
+    }
   } else if (smac_renderer_draw(a->ren, &a->scene) != 0 ||
              smac_renderer_present(a->ren) != 0)
     smac_log(SMAC_LOG_WARN, "render", "frame dropped (draw/present)");
@@ -895,20 +992,29 @@ int main(int argc, char **argv)
     a.session.ui.pending_smart_ai = a.session.ui.prefs.smart_ai;
     a.session.ui.pending_bugfix_rules = a.session.ui.prefs.bugfix_rules;
     a.session.ui.cam.anim_enabled = (!headless && ticks == 0) ? 1u : 0u;
+    if (!headless && ticks == 0) {
+      a.session.assets.voxel_bake_budget = 2u;
+      a.session.ui.cam_smooth_enabled = 1u;
+      a.session.ui.async_ai_turns = 1u;
+      smac_input_set_desktop_smooth(a.input, 1);
+      smac_input_set_edge_scroll(a.input, s.edge_scroll || s.fullscreen);
+    }
     a.dirty = smac_session_render(&a.session) != 0;
+    a.uploaded = 0;
     if (!headless && SDL_InitSubSystem(SDL_INIT_AUDIO) == 0) {
       SDL_AudioSpec want;
       SDL_zero(want);
       want.freq = (int)SMAC_AUDIO_SAMPLE_RATE;
       want.format = AUDIO_S16SYS;
       want.channels = (Uint8)SMAC_AUDIO_CHANNELS;
-      want.samples = 1024;
+      want.samples = 512;
       a.audio_dev = SDL_OpenAudioDevice(NULL, 0, &want, NULL, 0);
       if (a.audio_dev != 0)
         SDL_PauseAudioDevice(a.audio_dev, 0);
     }
   }
 
+  sync_input_viewport(&a);
   memset(&cfg, 0, sizeof(cfg));
   cfg.settings = &s;
   cfg.max_ticks = ticks;
@@ -917,6 +1023,7 @@ int main(int argc, char **argv)
   cfg.on_tick = on_tick;
   cfg.on_render = on_render;
   cfg.user = &a;
+  cfg.present_vsync = smac_renderer_vsync_active(a.ren);
 
   if (smac_platform_run(&cfg, &ran) != 0)
     rc = 1;

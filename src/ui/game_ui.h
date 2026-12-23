@@ -217,6 +217,17 @@ typedef struct smac_ui_state {
     uint16_t mp_port;
     char mp_host[64], mp_player_name[32], mp_status[96], mp_peers[7][48];
     void *mp_ctx;
+    float render_alpha;
+    uint8_t cam_smooth_enabled;
+    float cam_glide_x, cam_glide_y, cam_glide_prev_x, cam_glide_prev_y;
+    int32_t disp_glide_px_x, disp_glide_px_y;
+    float cam_vel_x, cam_vel_y;
+    uint16_t anim_prev_progress_ms;
+    uint8_t async_ai_turns;
+    uint8_t ai_turn_pending;
+    uint8_t ai_native_pending;
+    uint8_t ai_turn_steps;
+    smac_seats *ai_turn_seats; /* Borrowed seat registry for pending AI steps. */
 } smac_ui_state;
 
 void smac_ui_init(smac_ui_state *ui, const smac_world *w, smac_seats *seats_opt,
@@ -232,6 +243,8 @@ int smac_ui_set_save_dir(smac_ui_state *ui, const char *dir);
  * handover curtain so zero previous/next perspective leaks before confirmation. */
 int smac_ui_advance_ai_and_handover(smac_ui_state *ui, smac_world *w,
                                    smac_seats *seats_opt);
+int smac_ui_step_ai_turn(smac_ui_state *ui, smac_world *w, smac_seats *seats_opt);
+int smac_ui_tick_camera(smac_ui_state *ui, const smac_world *w);
 
 /* Processes one normalized smac_input_event through seat-authority enforcement.
  * Returns 1 if UI/world state changed, 0 if ignored/no-op, -1 on invalid args. */

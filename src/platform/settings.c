@@ -144,7 +144,8 @@ static void apply(smac_settings *s, const char *sec, const char *key, const char
         n = sizeof(s->input_bindings) - 1;
       memcpy(s->input_bindings, val, n);
       s->input_bindings[n] = '\0';
-    }
+    } else if (eq_ci(key, "edge_scroll"))
+      apply_bool(val, &s->edge_scroll, "input.edge_scroll");
   }
   /* unknown sections ignored: forward compatibility */
 }
@@ -242,6 +243,7 @@ void smac_settings_defaults(smac_settings *s)
   s->bugfix_rules = 0;
   s->audio_volume = 100;
   memcpy(s->language, "en", 3);
+  s->edge_scroll = 0;
 }
 
 int smac_settings_load(smac_settings *s, const char *path)

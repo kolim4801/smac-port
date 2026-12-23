@@ -215,6 +215,11 @@ unsigned smac_input_dropped(const struct smac_input *in);
 /* Load a bindings file over the defaults (see smac_bindings_load). */
 int smac_input_load_bindings(struct smac_input *in, const char *path);
 
+void smac_input_set_desktop_smooth(struct smac_input *in, int enable);
+void smac_input_set_map_mode(struct smac_input *in, int on_map);
+void smac_input_set_edge_scroll(struct smac_input *in, int enable);
+void smac_input_set_viewport(struct smac_input *in, unsigned w, unsigned h);
+
 /* Feed one SDL_Event (opaque const SDL_Event*, keeps callers SDL-free).
  * Translates, runs the seat-authority gate and queues surviving commands.
  * Controller add/remove events drive hotplug here (new pads auto-adopt to

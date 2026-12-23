@@ -7,6 +7,7 @@
 
 #include <SDL.h>
 #include <limits.h>
+#include <stdint.h>
 #include <stdlib.h>
 
 #include "core/log.h"
@@ -15,8 +16,10 @@ struct gles2_state {
   unsigned w, h;
   SDL_Renderer *ren;
   SDL_Texture *tex;
-  uint8_t *upload;
+  uint32_t *upload;
   int opaque_rgba;
+  int has_frame;
+  int vsync_active;
 };
 
 static int gles2_driver_index(void)
@@ -47,6 +50,7 @@ static int gles2_draw(void *v, const struct smac_scene *s)
              "invalid scene (%u quads) 2014 refusing to draw", s->nquads);
     return -1;
   }
+  st->has_frame = 0;
   SDL_SetRenderDrawBlendMode(st->ren, SDL_BLENDMODE_NONE);
   if (SDL_SetRenderDrawColor(st->ren, s->clear.r, s->clear.g, s->clear.b,
                              s->clear.a) != 0 ||
@@ -76,13 +80,6 @@ static int gles2_draw_rgba(void *v, const uint32_t *px, unsigned w, unsigned h)
       h > SIZE_MAX / 4u / w)
     return -1;
 
-  size_t count = (size_t)w * h;
-  if (!st->upload) {
-    st->upload = malloc(count * 4u);
-    if (!st->upload)
-      return -1;
-  }
-
   if (!st->tex) {
     st->tex = SDL_CreateTexture(st->ren, SDL_PIXELFORMAT_RGBA32,
                                 SDL_TEXTUREACCESS_STREAMING, (int)w, (int)h);
@@ -100,21 +97,47 @@ static int gles2_draw_rgba(void *v, const uint32_t *px, unsigned w, unsigned h)
     }
   }
 
-  for (size_t i = 0; i < count; i++) {
-    uint32_t p = px[i];
-    uint8_t *dst = st->upload + i * 4u;
-    dst[0] = (uint8_t)(p >> 24);
-    dst[1] = (uint8_t)(p >> 16);
-    dst[2] = (uint8_t)(p >> 8);
-    dst[3] = 0xFFu;
+  void *pixels;
+  int pitch;
+  int locked = SDL_LockTexture(st->tex, NULL, &pixels, &pitch) == 0;
+  st->has_frame = 0;
+  if (locked && (!pixels || pitch < (int)(w * 4u) ||
+                 (uintptr_t)pixels % 4u != 0 || pitch % 4 != 0)) {
+    SDL_UnlockTexture(st->tex);
+    locked = 0;
   }
+  if (!locked) {
+    if (!st->upload) {
+      st->upload = malloc((size_t)w * h * sizeof *st->upload);
+      if (!st->upload)
+        return -1;
+    }
+    pixels = st->upload;
+    pitch = (int)(w * 4u);
+  }
+
+  for (unsigned y = 0; y < h; y++) {
+    const uint32_t *px_row = px + (size_t)y * w;
+    uint32_t *dst32 = (uint32_t *)((uint8_t *)pixels + (size_t)y * pitch);
+    for (unsigned x = 0; x < w; x++) {
+#if SDL_BYTEORDER == SDL_LIL_ENDIAN
+      dst32[x] = SDL_Swap32(px_row[x] | 0xFFu);
+#else
+      dst32[x] = px_row[x] | 0xFFu;
+#endif
+    }
+  }
+  if (locked)
+    SDL_UnlockTexture(st->tex);
+  else if (SDL_UpdateTexture(st->tex, NULL, st->upload, pitch) != 0)
+    return -1;
 
   SDL_Rect rect = { 0, 0, (int)w, (int)h };
   if (SDL_SetRenderDrawBlendMode(st->ren, SDL_BLENDMODE_NONE) != 0 ||
-      SDL_UpdateTexture(st->tex, NULL, st->upload, (int)(w * 4u)) != 0 ||
       SDL_RenderCopy(st->ren, st->tex, NULL, &rect) != 0)
     return -1;
   st->opaque_rgba = 1;
+  st->has_frame = 1;
   return 0;
 }
 
@@ -144,6 +167,46 @@ static int gles2_present(void *v)
   return 0;
 }
 
+static int gles2_present_cached(void *v)
+{
+  struct gles2_state *st = v;
+  if (st->tex && st->has_frame) {
+    SDL_Rect rect = { 0, 0, (int)st->w, (int)st->h };
+    if (SDL_SetRenderDrawBlendMode(st->ren, SDL_BLENDMODE_NONE) != 0 ||
+        SDL_RenderCopy(st->ren, st->tex, NULL, &rect) != 0)
+      return -1;
+  }
+  return gles2_present(v);
+}
+
+static int gles2_resize(void *v, unsigned w, unsigned h)
+{
+  struct gles2_state *st = v;
+  if (w == 0 || h == 0 || w > (unsigned)INT_MAX / 4u ||
+      h > (unsigned)INT_MAX || h > SIZE_MAX / 4u / w)
+    return -1;
+  if (w == st->w && h == st->h)
+    return 0;
+
+  if (st->tex)
+    SDL_DestroyTexture(st->tex);
+  st->tex = NULL;
+  free(st->upload);
+  st->upload = NULL;
+  st->w = w;
+  st->h = h;
+  if (st->ren)
+    (void)SDL_RenderSetViewport(st->ren, NULL);
+  st->has_frame = 0;
+  st->opaque_rgba = 0;
+  return 0;
+}
+
+static int gles2_vsync_active(const void *v)
+{
+  return ((const struct gles2_state *)v)->vsync_active;
+}
+
 static void gles2_destroy(void *v)
 {
   struct gles2_state *st = v;
@@ -159,7 +222,7 @@ static void gles2_destroy(void *v)
 
 const struct smac_backend_ops smac_gles2_ops = {
   "gles2", gles2_draw, gles2_draw_rgba, gles2_readback, gles2_present,
-  gles2_destroy
+  gles2_destroy, gles2_resize, gles2_present_cached, gles2_vsync_active
 };
 
 void *smac_gles2_create(void *sdl_window, unsigned w, unsigned h, int vsync)
@@ -192,5 +255,11 @@ void *smac_gles2_create(void *sdl_window, unsigned w, unsigned h, int vsync)
   st->w = w;
   st->h = h;
   st->ren = ren;
+  SDL_RendererInfo info;
+  const char *driver = SDL_GetCurrentVideoDriver();
+  if (vsync && SDL_GetRendererInfo(ren, &info) == 0 &&
+      (info.flags & SDL_RENDERER_PRESENTVSYNC) && driver &&
+      SDL_strcmp(driver, "dummy") != 0 && SDL_strcmp(driver, "offscreen") != 0)
+    st->vsync_active = 1;
   return st;
 }

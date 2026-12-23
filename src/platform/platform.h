@@ -29,6 +29,7 @@ typedef struct {
   int32_t audio_volume; /* [audio] volume,    clamp 0..100,     default 100   */
   char language[32];    /* [ui] language string,                default "en"  */
   char input_bindings[256]; /* [input] bindings file,           default ""    */
+  int edge_scroll;      /* [input] edge_scroll bool (0/1),      default 0     */
 } smac_settings;
 
 void smac_settings_defaults(smac_settings *s);
@@ -74,6 +75,7 @@ typedef struct {
   void (*on_tick)(void *user, uint32_t tick_index);
   void (*on_render)(void *user, double alpha);
   void *user;
+  int present_vsync;
 } smac_platform_cfg;
 
 /* Seconds since first call (SDL performance counter). */
@@ -94,8 +96,8 @@ void smac_platform_shutdown(void);
 
 /* Fixed-tick loop over the open window (open_window must have run first).
  * Drawing and presenting are the on_render callback's job — platform only
- * paces: the settings' vsync flag reaches the present path via
- * smac_renderer_create; without backend vsync the loop delays towards the
+ * paces: present_vsync reports whether the backend handles frame pacing.
+ * Without backend vsync the loop delays towards the
  * next tick budget so it never spins unthrottled. Returns 0 on success (*ticks_run
  * gets the number of executed ticks) or -1 on bad cfg / missing window.
  * SMAC_PACE_INSTANT skips on_render entirely (deterministic smoke passes). */

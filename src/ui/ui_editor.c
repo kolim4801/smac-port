@@ -760,6 +760,7 @@ int smac_ui_handle_editor_map_event(smac_ui_state *ui, smac_world *w, smac_seats
             return 1;
         }
         smac_iso_camera cam = ui->cam;
+        if (ui->cam_smooth_enabled) { cam.pan_px_x += ui->disp_glide_px_x; cam.pan_px_y += ui->disp_glide_px_y; }
         cam.view_h = (lay->has_console && lay->bottom_bar.y > 0) ? (uint16_t)lay->bottom_bar.y : 0;
         if (smac_iso_pick_tile(w, &cam, ui->editor_omniscient ? 0 : ui->viewer_faction,
                                ui->viewport_w, ui->viewport_h, px, py, &tx, &ty)) return 0;

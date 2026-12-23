@@ -1,10 +1,13 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "render/iso.h"
+#include "sim/internal.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #define SHROUD 0x000000FFu
 #define SHROUD_GRID 0x081524FFu
 enum { TERRAIN, OBJECTS, HUD };
+enum { horiz_pad = 140, top_pad = 48, bot_pad = 32 };
 typedef struct {
     uint32_t *fb;
     int32_t *zrow, row;
@@ -14,9 +17,16 @@ typedef struct {
     uint32_t anim_tick;
     uint8_t anim_enabled;
     int32_t tw, th, elev;
+    int32_t tile_tx, tile_ty;
     int64_t sx, sy, cy;
+    int64_t clip_x0, clip_x1, clip_y0, clip_y1;
+    const smac_iso_tile_vtx *vtx;
+    int max_h;
 } canvas;
 static int camera_params(const smac_iso_camera *cam, canvas *c) {
+    c->clip_x0 = c->clip_y0 = 0;
+    c->clip_x1 = c->vw;
+    c->clip_y1 = c->vh;
     c->map_vh = (cam->view_h && cam->view_h < c->vh) ? cam->view_h : c->vh;
     c->anim_tick = cam->anim_tick;
     c->anim_enabled = (uint8_t)cam->anim_enabled;
@@ -28,17 +38,35 @@ static int camera_params(const smac_iso_camera *cam, canvas *c) {
 static int64_t min(int64_t a, int64_t b) { return a < b ? a : b; }
 static int64_t max(int64_t a, int64_t b) { return a > b ? a : b; }
 static void viewport_bounds(const smac_world *w, const smac_iso_camera *cam, const canvas *c,
-                            int horiz_pad, int top_pad, int bot_pad, int32_t *ty_min,
+                            int x_pad, int y_top_pad, int y_bot_pad, int32_t *ty_min,
                             int32_t *ty_max, int64_t *gx_min, int64_t *gx_max) {
     int max_elev = 4 * c->elev, hh = c->th / 2;
     int64_t origin_y = (int64_t)(c->map_vh / 2) - cam->pan_px_y;
-    int64_t low = -origin_y - hh - bot_pad;
-    int64_t high = (int64_t)c->vh - 1 - origin_y + hh + max_elev + top_pad;
+    int64_t low = -origin_y - hh - y_bot_pad;
+    int64_t high = (int64_t)c->vh - 1 - origin_y + hh + max_elev + y_top_pad;
     *ty_min = (int32_t)max(0, min(cam->center_y + low / hh + (low % hh > 0), w->axis_y));
     *ty_max = (int32_t)max(-1, min(cam->center_y + high / hh - (high % hh < 0), (int64_t)w->axis_y - 1));
     int64_t gx_center = (int64_t)cam->center_x + (2 * (int64_t)cam->pan_px_x) / c->tw;
-    int64_t gx_half = ((int64_t)c->vw + 2 * (int64_t)horiz_pad) / c->tw + 4;
+    int64_t gx_half = ((int64_t)c->vw + 2 * (int64_t)x_pad) / c->tw + 4;
     *gx_min = gx_center - gx_half; *gx_max = gx_center + gx_half;
+}
+static void rect_bounds(const smac_world *w, const smac_iso_camera *cam, const canvas *c,
+                        int64_t rx0, int64_t ry0, int64_t rx1, int64_t ry1,
+                        int32_t *ty_min, int32_t *ty_max, int64_t *gx_min, int64_t *gx_max)
+{
+    viewport_bounds(w, cam, c, horiz_pad, top_pad, bot_pad, ty_min, ty_max, gx_min, gx_max);
+    int hw = c->tw / 2, hh = c->th / 2;
+    int64_t origin_y = (int64_t)(c->map_vh / 2) - cam->pan_px_y;
+    int64_t low = ry0 - origin_y - hh - bot_pad;
+    int64_t high = ry1 - 1 - origin_y + hh + max(4 * c->elev + top_pad, c->max_h);
+    *ty_min = (int32_t)max(*ty_min, min(cam->center_y + (low / hh) + (low % hh > 0), w->axis_y));
+    *ty_max = (int32_t)min(*ty_max, max(cam->center_y + (high / hh) - (high % hh < 0), -1));
+
+    int64_t origin_x = (int64_t)(c->vw / 2) - cam->pan_px_x;
+    low = rx0 - origin_x - hw - horiz_pad;
+    high = rx1 - 1 - origin_x + hw + horiz_pad;
+    *gx_min = max(*gx_min, cam->center_x + low / hw + (low % hw > 0));
+    *gx_max = min(*gx_max, cam->center_x + high / hw - (high % hw < 0));
 }
 static int32_t wrapped_x(const smac_world *w, int64_t gx) {
     return smac_world_wrap_x(w, (int32_t)(gx % (int64_t)w->axis_x));
@@ -107,12 +135,17 @@ int smac_iso_tile_to_screen(const smac_world *w, const smac_iso_camera *cam,
 }
 static int tile_mesh(const smac_world *w, const smac_iso_camera *cam, canvas *c,
                      int32_t x, int32_t y, uint8_t viewer_faction, int64_t gx,
-                     point p[4], int horiz_pad) {
+                     point p[4], int x_pad, const smac_iso_tile_vtx *vtx) {
     int hw = c->tw / 2, hh = c->th / 2;
     c->sx = (int64_t)(c->vw / 2) + (gx - (int64_t)cam->center_x) * hw - cam->pan_px_x;
     c->sy = (int64_t)(c->map_vh / 2) + ((int64_t)y - cam->center_y) * hh - cam->pan_px_y;
-    if (c->sx + hw + horiz_pad < 0 || c->sx - hw - horiz_pad >= c->vw) return -1;
-    int h[4]; tile_corner_elevations(w, viewer_faction, x, y, c->elev, h);
+    if (c->sx + hw + x_pad < 0 || c->sx - hw - x_pad >= c->vw) return -1;
+    int h[4];
+    if (vtx) {
+        for (int k = 0; k < 4; ++k) h[k] = vtx->h[k];
+    } else {
+        tile_corner_elevations(w, viewer_faction, x, y, c->elev, h);
+    }
     c->cy = c->sy - (h[1] + h[3]) / 2;
     p[0] = (point){0, -hh - h[0], -hh}; p[1] = (point){hw, -h[1], 0};
     p[2] = (point){0, hh - h[2], hh}; p[3] = (point){-hw, -h[3], 0};
@@ -145,7 +178,7 @@ int smac_iso_pick_tile(const smac_world *w, const smac_iso_camera *cam,
         for (int64_t gx = gx_max - ((gx_max + ty) & 1); gx >= gx_min; gx -= 2) {
             int32_t tx = wrapped_x(w, gx);
             point p[4];
-            if (!smac_world_tile_at_const(w, tx, ty) || tile_mesh(w, cam, &c, tx, ty, viewer_faction, gx, p, 0)) continue;
+            if (!smac_world_tile_at_const(w, tx, ty) || tile_mesh(w, cam, &c, tx, ty, viewer_faction, gx, p, 0, NULL)) continue;
             int64_t x = px - c.sx, y = py - c.sy;
             if (!point_in_mesh(p, x, y)) continue;
             *out_tx = tx; *out_ty = ty;
@@ -173,11 +206,11 @@ static enum smac_iso_biome pick_biome(const smac_sim_tile *t, int sight) {
 }
 static void pixel(const canvas *c, int32_t x, int32_t y, uint32_t color) {
     int64_t px = c->sx + x, py = c->sy + y;
-    if (px < 0 || px >= c->vw || py < 0 || py >= c->vh) return;
+    if (px < c->clip_x0 || px >= c->clip_x1 || py < c->clip_y0 || py >= c->clip_y1) return;
     size_t i = (size_t)py * c->vw + (size_t)px;
-    if (c->pass == OBJECTS && c->zrow[i] > c->row) return;
+    if (c->zrow && c->pass == OBJECTS && c->zrow[i] > c->row) return;
     c->fb[i] = color;
-    if (c->pass == TERRAIN) c->zrow[i] = c->row;
+    if (c->zrow && c->pass == TERRAIN) c->zrow[i] = c->row;
 }
 static void diamond(const canvas *c, int x, int y, int hw, int hh, uint32_t color) {
     for (int dy = -hh; dy <= hh; ++dy) {
@@ -347,7 +380,9 @@ static uint32_t overlay_pixel(uint32_t color, const terrain_overlay *o, int u, i
     unsigned a = p & 255u;
     if (!a) return color;
     if (o->green) p = mix_rgba(p, 0x74AC4EFFu, 32);
-    return mix_rgba(color, p, (int)(a * (unsigned)alpha + 127u) / 255);
+    unsigned value = a * (unsigned)alpha + 127u;
+    int m = (int)((value + 1u + ((value + 1u) >> 8)) >> 8);
+    return mix_rgba(color, p, m);
 }
 static void terrain_overlays(terrain_paint *paint, const smac_world *w, const smac_sim_tile *t,
                               int32_t tx, int32_t ty, uint8_t viewer, uint32_t items)
@@ -421,6 +456,20 @@ static terrain_paint terrain_material(const smac_iso_assets *a, const smac_sim_t
         .world_v = (-(int64_t)tx + ty) / 2 * 56};
     return paint;
 }
+static uint8_t water_mix_lut[221], rain_row_lut[256];
+static uint16_t rain_alpha_lut[256];
+static int terrain_lut_ready;
+static void init_terrain_luts(void)
+{
+    for (unsigned d = 0; d <= 220u; ++d)
+        water_mix_lut[d] = (uint8_t)(d * 184u / 220u);
+    for (unsigned r = 0; r < 256u; ++r) {
+        unsigned scaled = r * 7u, row = scaled / 255u, frac = scaled - row * 255u;
+        rain_row_lut[r] = (uint8_t)row;
+        rain_alpha_lut[r] = (uint16_t)((frac * 256u + 127u) / 255u);
+    }
+    terrain_lut_ready = 1;
+}
 static uint32_t terrain_color(const terrain_paint *paint, int u, int v,
                                int contour, int rain, int shade, int *water)
 {
@@ -428,7 +477,8 @@ static uint32_t terrain_color(const terrain_paint *paint, int u, int v,
      * noise agrees exactly on shared edges, including cylindrical wrap. */
     static const int8_t wave[8] = {0, 9, 13, 9, 0, -9, -13, -9};
     uint64_t phase = (paint->anim_enabled && paint->anim_tick) ? (uint64_t)((paint->anim_tick / 6u) & 7u) : 0u;
-    int64_t wu = paint->world_u + u * 56 / 55, wv = paint->world_v + v * 56 / 55;
+    if (!terrain_lut_ready) init_terrain_luts();
+    int64_t wu = paint->world_u + u + (u == 55), wv = paint->world_v + v + (v == 55);
     int wobble = wave[((uint64_t)wu + phase) & 7u] + wave[((uint64_t)wv + phase) & 7u];
     int cp = contour + wobble;
     *water = cp < 960;
@@ -440,18 +490,22 @@ static uint32_t terrain_color(const terrain_paint *paint, int u, int v,
         deep = (((((deep >> 24) & 255u) * 225u) >> 8) << 24) |
                (((((deep >> 16) & 255u) * 168u) >> 8) << 16) |
                (((((deep >> 8) & 255u) * 226u) >> 8) << 8) | 255u;
-        color = depth < 220 ? mix_rgba(deep, shelf, (220 - depth) * 184 / 220) : deep;
-        if (depth >= 240) color = shade_mul256(color, (uint32_t)max(224, 256 - (depth - 240) / 36));
+        color = depth < 220 ? mix_rgba(deep, shelf, water_mix_lut[220 - depth]) : deep;
+        if (depth >= 240) {
+            uint32_t shade_m = depth >= 1392 ? 224u :
+                256u - (((uint32_t)(depth - 240) * 1821u) >> 16);
+            color = shade_mul256(color, shade_m);
+        }
         color = overlay_pixel(color, &paint->sea_fungus, u, v, 92);
     } else {
         color = sample_terrain_px(paint->land, paint->fill, u, v);
         if (paint->atlases) {
-            int scaled = rain * 7, row = scaled / 255, frac = scaled - row * 255;
+            int row = rain_row_lut[rain];
             const uint32_t *lo = paint->assets->land_swatches[row][paint->col];
             const uint32_t *hi = paint->assets->land_swatches[row < 7 ? row + 1 : row][paint->col];
             size_t idx = (size_t)v * 56 + (unsigned)u;
             if (lo) color = lo[idx] | 255u;
-            if (hi && frac) color = mix_rgba(color, hi[idx], (frac * 256 + 127) / 255);
+            if (hi && rain_alpha_lut[rain]) color = mix_rgba(color, hi[idx], rain_alpha_lut[rain]);
         }
         if (cp < 996) color = shade_mul256(color, 196);
         for (unsigned i = 0; i < paint->overlay_count; ++i)
@@ -483,10 +537,10 @@ static void draw_tri(const canvas *c, point a, point b, point d,
         int t = bu; bu = du; du = t; t = bv; bv = dv; dv = t;
         area = -area;
     }
-    int64_t left = max(-c->sx, min(a.x, min(b.x, d.x)));
-    int64_t right = min((int64_t)c->vw - c->sx - 1, max(a.x, max(b.x, d.x)));
-    int64_t top = max(-c->sy, min(a.y, min(b.y, d.y)));
-    int64_t bottom = min((int64_t)c->vh - c->sy - 1, max(a.y, max(b.y, d.y)));
+    int64_t left = max(c->clip_x0 - c->sx, min(a.x, min(b.x, d.x)));
+    int64_t right = min(c->clip_x1 - c->sx - 1, max(a.x, max(b.x, d.x)));
+    int64_t top = max(c->clip_y0 - c->sy, min(a.y, min(b.y, d.y)));
+    int64_t bottom = min(c->clip_y1 - c->sy - 1, max(a.y, max(b.y, d.y)));
     if (left > right || top > bottom) return;
     int64_t wa_row = cross(b, d, left, top), wb_row = cross(d, a, left, top), wd_row = cross(a, b, left, top);
     int64_t ax = b.y - d.y, bx = d.y - a.y, dx = a.y - b.y;
@@ -504,6 +558,10 @@ static void draw_tri(const canvas *c, point a, point b, point d,
         int64_t wa = wa_row, wb = wb_row, wd = wd_row;
         int64_t u = up.row, v = vp.row, contour = cp.row, rain = rp.row, shade = sp.row;
         size_t idx = (size_t)(c->sy + y) * c->vw + (size_t)(c->sx + left);
+        int64_t dash_rem = ((int64_t)c->tile_tx * (c->tw / 2) + left +
+                            (int64_t)c->tile_ty * (c->th / 2) + y) % 6;
+        if (dash_rem < 0) dash_rem += 6;
+        unsigned dash = (unsigned)dash_rem;
         for (int64_t x = left; x <= right; ++x, ++idx) {
             if ((wa | wb | wd) >= 0) {
                 int outer = wa < edge_width, water = 0;
@@ -517,7 +575,6 @@ static void draw_tri(const canvas *c, point a, point b, point d,
                     if (outer && (edge == 0 || edge == 3) && paint->grid)
                         color = mix_rgba(color, 0x04080EFFu, water ? 14 : 44);
                     if (outer && (paint->border_mask & (1u << edge))) {
-                        unsigned dash = (unsigned)(c->sx + x + c->sy + y) % 6u;
                         if (dash < 3) color = paint->edges[edge];
                         else if (dash == 3) color = mix_rgba(color, 0x04080EFFu, 112);
                     }
@@ -527,6 +584,7 @@ static void draw_tri(const canvas *c, point a, point b, point d,
                 c->zrow[idx] = c->row;
             }
             wa += ax; wb += bx; wd += dx;
+            if (++dash == 6u) dash = 0u;
             u += up.dx; v += vp.dx; contour += cp.dx; rain += rp.dx; shade += sp.dx;
         }
         wa_row += ay; wb_row += by; wd_row += dy;
@@ -559,7 +617,7 @@ void smac_iso_draw_tile_preview(const smac_world *w, smac_iso_assets *assets,
 }
 static void improvement_pixel(const canvas *c, const point m[4], int x, int y, uint32_t color) {
     int64_t px = c->sx + x, py = c->cy + y;
-    if (px < 0 || px >= c->vw || py < 0 || py >= c->vh ||
+    if (px < c->clip_x0 || px >= c->clip_x1 || py < c->clip_y0 || py >= c->clip_y1 ||
         !point_in_mesh(m, x, py - c->sy)) return;
     c->fb[(size_t)py * c->vw + (size_t)px] = color;
 }
@@ -690,6 +748,35 @@ static unsigned model_slot(const smac_world *w, const smac_sim_unit *u) {
     if (p && p->triad == 1) return SMAC_ISO_MODEL_FOIL;
     return p && p->speed >= 2 ? SMAC_ISO_MODEL_ROVER : SMAC_ISO_MODEL_INFANTRY;
 }
+static uint16_t unit_sprite_width(int32_t tw)
+{
+    return (uint16_t)max(32, min(96, (int64_t)tw * 3 / 4));
+}
+
+static const smac_voxel_sprite *resolve_unit_voxel(smac_iso_assets *a, unsigned slot,
+                                                  uint32_t frame_idx, uint32_t color,
+                                                  uint16_t uw, uint16_t uh)
+{
+    if (!a || !a->has_model[slot])
+        return NULL;
+    smac_voxel_cache *cache = &a->voxel_cache;
+    uint64_t key = slot + 1u;
+    if (a->voxel_bake_budget == 0u)
+        return smac_voxel_cache_get(cache, key, &a->models[slot], frame_idx, 1, color, uw, uh);
+
+    const smac_voxel_sprite *sprite = smac_voxel_cache_peek(cache, key, frame_idx, 1, color, uw, uh);
+    if (sprite)
+        return sprite;
+    if (a->voxel_bakes_this_frame < a->voxel_bake_budget) {
+        sprite = smac_voxel_cache_get(cache, key, &a->models[slot], frame_idx, 1, color, uw, uh);
+        ++a->voxel_bakes_this_frame;
+        return sprite;
+    }
+
+    a->voxel_bake_deferred = 1u;
+    return frame_idx > 0u ? smac_voxel_cache_peek(cache, key, 0u, 1, color, uw, uh) : NULL;
+}
+
 static void draw_centered_label(const canvas *c, smac_iso_assets *a, int64_t y,
                                 const char *label, uint32_t color, int font_role) {
     int32_t width = smac_iso_measure_text_ex(a, font_role, label);
@@ -764,12 +851,11 @@ static void draw_base_and_units(const canvas *c, const smac_world *w, smac_iso_a
     if (!u) return;
     unsigned slot = model_slot(w, u);
     uint32_t color = smac_iso_faction_color_ex(a, u->faction_id, SMAC_ISO_COLOR_VEHICLE);
-    uint16_t uw = (uint16_t)max(32, min(96, (int64_t)c->tw * 3 / 4));
+    uint16_t uw = unit_sprite_width(c->tw);
     uint16_t uh = (uint16_t)(uw * 3u / 4u);
     uint32_t frame_idx = (a && a->has_model[slot] && a->models[slot].frame_count > 1u && c->anim_tick > 0u) ?
         ((c->anim_tick / 6u + u->id) % a->models[slot].frame_count) : 0u;
-    const smac_voxel_sprite *s = a && a->has_model[slot] ?
-        smac_voxel_cache_get(&a->voxel_cache, slot + 1u, &a->models[slot], frame_idx, 1, color, uw, uh) : NULL;
+    const smac_voxel_sprite *s = resolve_unit_voxel(a, slot, frame_idx, color, uw, uh);
     int offset = b ? -3 : 4;
     if (hud) {
         int hp = u->max_hp > 0 && u->hp > 0 ? (int)min(14, 14 * (int32_t)u->hp / u->max_hp) : 0;
@@ -808,6 +894,33 @@ static void draw_base_and_units(const canvas *c, const smac_world *w, smac_iso_a
         diamond(c, 0, 0, 5, 4, color << 8 | 255u);
     }
 }
+void smac_iso_draw_unit_at(const smac_world *w, smac_iso_assets *assets,
+                           const smac_iso_camera *cam, const smac_sim_unit *u,
+                           uint32_t *fb, unsigned vw, unsigned vh,
+                           int32_t sx, int32_t sy, int32_t clip_max_y,
+                           int32_t depth_row)
+{
+    if (!w || !cam || !u || !fb || !vw || !vh || clip_max_y <= 0) return;
+    if ((unsigned)clip_max_y > vh) clip_max_y = (int32_t)vh;
+    canvas c = {
+        .fb = fb, .vw = vw, .vh = (unsigned)clip_max_y,
+        .sx = sx, .sy = sy, .cy = sy, .pass = OBJECTS,
+    };
+    if (camera_params(cam, &c)) return;
+    c.map_vh = c.vh;
+    if (assets && assets->scratch_enabled && assets->zrow_scratch &&
+        assets->zrow_vw == vw && assets->zrow_vh == vh &&
+        assets->zrow_cap >= (size_t)vw * vh) {
+        c.zrow = assets->zrow_scratch;
+        c.row = depth_row;
+    }
+    draw_base_and_units(&c, w, assets, NULL, u, 0, 0);
+    c.pass = HUD;
+    if (!c.zrow || (sx >= 0 && (unsigned)sx < vw && sy >= 0 && sy < clip_max_y &&
+                    c.zrow[(size_t)sy * vw + (size_t)sx] <= depth_row))
+        draw_base_and_units(&c, w, assets, NULL, u, 0, 1);
+}
+
 static int8_t tile_known_owner(const smac_world *w, int32_t x, int32_t y, uint8_t viewer_faction)
 {
     const smac_sim_tile *t = smac_world_tile_at_const(w, x, y);
@@ -819,9 +932,288 @@ static int8_t tile_known_owner(const smac_world *w, int32_t x, int32_t y, uint8_
     return -1;
 }
 
+static int reserve_world_scratch(smac_iso_assets *assets, size_t count, size_t tile_count)
+{
+    if (count > assets->zrow_cap) {
+        int32_t *nb = realloc(assets->zrow_scratch, count * sizeof *nb);
+        if (!nb) return -1;
+        assets->zrow_scratch = nb;
+        assets->zrow_cap = count;
+    }
+    if (tile_count > assets->tile_cap) {
+        int32_t *nb_base = realloc(assets->tile_base_scratch, tile_count * sizeof *nb_base);
+        if (!nb_base) return -1;
+        assets->tile_base_scratch = nb_base;
+        int32_t *nb_unit = realloc(assets->tile_unit_scratch, tile_count * sizeof *nb_unit);
+        if (!nb_unit) return -1;
+        assets->tile_unit_scratch = nb_unit;
+        assets->tile_cap = tile_count;
+    }
+    return 0;
+}
+
+static uint64_t fnv_mix_bytes(uint64_t hash, const void *data, size_t count)
+{
+    const unsigned char *p = data;
+    for (size_t i = 0; i < count; ++i) hash = (hash ^ p[i]) * UINT64_C(1099511628211);
+    return hash;
+}
+static uint64_t fnv_mix_u64(uint64_t hash, uint64_t value)
+{
+    for (int i = 0; i < 8; ++i) {
+        unsigned char byte = (unsigned char)value;
+        hash = fnv_mix_bytes(hash, &byte, 1);
+        value >>= 8;
+    }
+    return hash;
+}
+static uint64_t compute_terrain_world_hash(const smac_world *w, uint8_t viewer_faction)
+{
+    uint64_t h = UINT64_C(14695981039346656037);
+#define MIX(v) (h = fnv_mix_u64(h, (uint64_t)(v)))
+    MIX(w->axis_x); MIX(w->axis_y); MIX(w->tile_count); MIX(w->base_count);
+    MIX(w->unit_count); MIX(viewer_faction);
+    for (size_t i = 0; i < w->tile_count; ++i) {
+        const smac_sim_tile *t = &w->tiles[i];
+        MIX(t->altitude_level); MIX(t->contour); MIX(t->rainfall_raw); MIX(t->rockiness);
+        MIX(t->sav_climate); MIX(t->owner); MIX(t->visibility_mask); MIX(t->items); MIX(t->landmarks);
+    }
+    for (size_t i = 0; i < w->base_count; ++i) if (w->bases[i].alive) {
+        MIX(w->bases[i].faction_id); MIX(w->bases[i].x); MIX(w->bases[i].y);
+    }
+    for (size_t i = 0; i < w->unit_count; ++i) if (w->units[i].alive) {
+        MIX(w->units[i].faction_id); MIX(w->units[i].x); MIX(w->units[i].y);
+    }
+#undef MIX
+    return h;
+}
+static int reserve_terrain_cache(smac_iso_assets *assets, size_t count)
+{
+    if (count > assets->terrain_fb_cap) {
+        uint32_t *fb = realloc(assets->terrain_fb, count * sizeof *fb);
+        if (!fb) return -1;
+        assets->terrain_fb = fb;
+        assets->terrain_cache_valid = 0;
+        int32_t *zrow = realloc(assets->terrain_zrow, count * sizeof *zrow);
+        if (!zrow) return -1;
+        assets->terrain_zrow = zrow;
+        assets->terrain_fb_cap = count;
+    }
+    return 0;
+}
+static int prepare_tile_vtx_cache(const smac_world *w, smac_iso_assets *assets,
+                                  uint8_t viewer, int elev, uint64_t whash)
+{
+    if (!w->tile_count) return 0;
+    if (w->tile_count > SIZE_MAX / sizeof *assets->tile_vtx_cache) return -1;
+    if (w->tile_count > assets->tile_vtx_cap) {
+        smac_iso_tile_vtx *v = realloc(assets->tile_vtx_cache, w->tile_count * sizeof *v);
+        if (!v) return -1;
+        memset(v + assets->tile_vtx_cap, 0, (w->tile_count - assets->tile_vtx_cap) * sizeof *v);
+        assets->tile_vtx_cache = v;
+        assets->tile_vtx_cap = w->tile_count;
+        assets->vtx_cache_valid = 0;
+    }
+    if (assets->vtx_cache_valid && assets->vtx_world_hash == whash &&
+        assets->vtx_viewer == viewer && assets->vtx_elev == (uint16_t)elev &&
+        assets->vtx_gen != 0) return 0;
+    if (++assets->vtx_gen == 0) {
+        assets->vtx_gen = 1u;
+        memset(assets->tile_vtx_cache, 0, assets->tile_vtx_cap * sizeof *assets->tile_vtx_cache);
+    }
+    assets->vtx_world_hash = whash; assets->vtx_viewer = viewer;
+    assets->vtx_elev = (uint16_t)elev; assets->vtx_cache_valid = 1u;
+    return 0;
+}
+static const smac_iso_tile_vtx *get_tile_vtx(const smac_world *w, smac_iso_assets *assets,
+                                             size_t tile, int32_t tx, int32_t ty, uint8_t viewer, int elev)
+{
+    if (!assets || !assets->tile_vtx_cache || !assets->vtx_gen || tile >= assets->tile_vtx_cap) return NULL;
+    smac_iso_tile_vtx *v = &assets->tile_vtx_cache[tile];
+    if (v->gen == assets->vtx_gen) return v;
+    const smac_sim_tile *t = &w->tiles[tile];
+    int h[4];
+    tile_corner_elevations(w, viewer, tx, ty, elev, h);
+    for (int k = 0; k < 4; ++k) v->h[k] = (int16_t)h[k];
+    v->explored = (uint8_t)(!viewer || smac_world_tile_visible(w, tx, ty, viewer));
+    v->sight = (uint8_t)(v->explored && (!viewer || smac_world_tile_in_sight(w, tx, ty, viewer)));
+    if (v->explored) {
+        for (int k = 0; k < 4; ++k) {
+            terrain_vertex a = corner_vertex(w, viewer, t, tx, ty, k);
+            v->vc_contour[k] = (int16_t)a.contour; v->vc_rain[k] = (int16_t)a.rain; v->vc_shade[k] = (int16_t)a.shade;
+        }
+        terrain_vertex a = center_vertex(w, viewer, t, tx, ty);
+        v->center_contour = (int16_t)a.contour; v->center_rain = (int16_t)a.rain; v->center_shade = (int16_t)a.shade;
+    }
+    v->gen = assets->vtx_gen;
+    return v;
+}
+static void render_terrain_rect(const smac_world *w, smac_iso_assets *assets,
+                                const smac_iso_camera *cam, canvas *c, uint8_t viewer_faction,
+                                int32_t cursor_x, int32_t cursor_y,
+                                int64_t rx0, int64_t ry0, int64_t rx1, int64_t ry1)
+{
+    rx0 = max(0, rx0); ry0 = max(0, ry0); rx1 = min(c->vw, rx1); ry1 = min(c->vh, ry1);
+    if (rx0 >= rx1 || ry0 >= ry1) return;
+    c->clip_x0 = rx0; c->clip_x1 = rx1; c->clip_y0 = ry0; c->clip_y1 = ry1; c->pass = TERRAIN;
+    for (int64_t y = ry0; y < ry1; ++y)
+        for (int64_t x = rx0; x < rx1; ++x) {
+            size_t i = (size_t)y * c->vw + (size_t)x;
+            c->fb[i] = SHROUD; c->zrow[i] = INT32_MIN;
+        }
+    int32_t ty_min, ty_max; int64_t gx_min, gx_max;
+    rect_bounds(w, cam, c, rx0, ry0, rx1, ry1, &ty_min, &ty_max, &gx_min, &gx_max);
+    for (int32_t ty = ty_min; ty <= ty_max; ++ty)
+        for (int64_t gx = gx_min + ((gx_min + ty) & 1); gx <= gx_max; gx += 2) {
+            int32_t tx = wrapped_x(w, gx); size_t tile; point p[4];
+            if (smac_world_tile_index(w, tx, ty, &tile)) continue;
+            const smac_sim_tile *t = &w->tiles[tile];
+            const smac_iso_tile_vtx *vtx = c->vtx ? get_tile_vtx(w, assets, tile, tx, ty, viewer_faction, c->elev) : NULL;
+            int explored = vtx ? vtx->explored : (!viewer_faction || smac_world_tile_visible(w, tx, ty, viewer_faction));
+            int sight = vtx ? vtx->sight : (explored && (!viewer_faction || smac_world_tile_in_sight(w, tx, ty, viewer_faction)));
+            if (tile_mesh(w, cam, c, tx, ty, viewer_faction, gx, p, horiz_pad, vtx)) continue;
+            c->row = ty;
+            uint32_t vis_items = !explored ? 0 : sight ? t->items : (t->items & KNOWN_TERRAIN_ITEMS);
+            int light = (int)max(55, min(145, 100 + (p[3].y - p[1].y) * 4 + (c->th + p[0].y - p[2].y) * 3));
+            if (!sight) light = light * 68 / 100;
+                terrain_paint paint = terrain_material(assets, t, tx, ty, explored, sight);
+                paint.anim_tick = c->anim_tick;
+                paint.anim_enabled = c->anim_enabled;
+                paint.grid = !cam->hide_grid;
+                terrain_vertex vc[4] = {{30,28,256},{30,28,256},{30,28,256},{30,28,256}}, vcenter = vc[0];
+                if (explored) {
+                    for (int k = 0; k < 4; ++k) vc[k] = vtx ? (terrain_vertex){vtx->vc_contour[k], vtx->vc_rain[k], vtx->vc_shade[k]} : corner_vertex(w, viewer_faction, t, tx, ty, k);
+                    vcenter = vtx ? (terrain_vertex){vtx->center_contour, vtx->center_rain, vtx->center_shade} : center_vertex(w, viewer_faction, t, tx, ty);
+                    terrain_overlays(&paint, w, t, tx, ty, viewer_faction, vis_items);
+                }
+                if (tx == cursor_x && ty == cursor_y) {
+                    unsigned phase = (cam->anim_tick / 4u) & 7u;
+                    int brightness = 72 + (int)(phase <= 4u ? phase : 8u - phase) * 7;
+                    paint.cursor = cam->anim_tick ? shade_rgb(0xFFD848FFu, brightness, 100) : 0xFFD848FFu;
+                } else if (explored) {
+                    int8_t own = tile_known_owner(w, tx, ty, viewer_faction);
+                    if (own > 0) {
+                        /* Subtriangle edge order: NE, SE, SW, NW. */
+                        static const int eoff[4][2] = {{1, -1}, {1, 1}, {-1, 1}, {-1, -1}};
+                        for (int ei = 0; ei < 4; ++ei) {
+                            int32_t nx = wrapped_x(w, (int64_t)tx + eoff[ei][0]);
+                            if (tile_known_owner(w, nx, ty + eoff[ei][1], viewer_faction) != own) {
+                                paint.border_mask |= (1u << ei);
+                                paint.edges[ei] = shade_rgb((smac_iso_faction_color_ex(assets, (uint8_t)own,
+                                    SMAC_ISO_COLOR_BORDER) << 8) | 255u, sight ? 105 : 74, 100);
+                            }
+                        }
+                    }
+                }
+                point center = {0, (int)(((int64_t)p[0].y + p[1].y + p[2].y + p[3].y) / 4), 0};
+                c->tile_tx = tx; c->tile_ty = ty;
+                draw_tri(c, center, p[0], p[1], vcenter, vc[0], vc[1],  0,  0, 55,  0, &paint, 0); /* NE */
+                draw_tri(c, center, p[1], p[2], vcenter, vc[1], vc[2], 55,  0, 55, 55, &paint, 1); /* SE */
+                draw_tri(c, center, p[2], p[3], vcenter, vc[2], vc[3], 55, 55,  0, 55, &paint, 2); /* SW */
+                draw_tri(c, center, p[3], p[0], vcenter, vc[3], vc[0],  0, 55,  0,  0, &paint, 3); /* NW */
+                draw_improvements(c, p, assets, t, vis_items, light);
+                if (!(assets && assets->has_terrain_atlases) && (vis_items & SMAC_ITEM_MAGTUBE))
+                    draw_magtube(c, p, w, tx, ty, viewer_faction, light);
+        }
+}
+
+static uint8_t terrain_anim_phase(const smac_iso_camera *cam)
+{
+    return (cam->anim_enabled && cam->anim_tick > 0) ?
+        (uint8_t)(((cam->anim_tick / 6u) & 7u) | (((cam->anim_tick / 4u) & 7u) << 4)) : 0u;
+}
+
+void smac_iso_prewarm(const smac_world *w, smac_iso_assets *assets,
+                      const smac_iso_camera *cam, uint8_t viewer_faction, unsigned vw, unsigned vh)
+{
+    if (!w || !assets || !cam)
+        return;
+    smac_iso_prewarm_fonts(assets);
+    if (assets->scratch_enabled && vh && vw <= SIZE_MAX / sizeof(int32_t) / vh &&
+        w->tile_count <= SIZE_MAX / sizeof(int32_t))
+        {
+            (void)reserve_world_scratch(assets, (size_t)vw * vh, w->tile_count);
+            (void)reserve_terrain_cache(assets, (size_t)vw * vh);
+        }
+
+    uint16_t uw = unit_sprite_width(cam->tile_w ? cam->tile_w : SMAC_ISO_DEFAULT_TILE_W);
+    uint16_t uh = (uint16_t)(uw * 3u / 4u);
+    enum { max_pairs = 20 };
+    struct { unsigned slot; uint32_t color; } seen[max_pairs];
+    size_t pairs = 0;
+    for (size_t i = 0; i < w->unit_count && pairs < max_pairs &&
+                       assets->voxel_cache.count < max_pairs; ++i) {
+        const smac_sim_unit *u = &w->units[i];
+        if (!u->alive)
+            continue;
+        unsigned slot = model_slot(w, u);
+        if (!assets->has_model[slot])
+            continue;
+        uint32_t color = smac_iso_faction_color_ex(assets, u->faction_id, SMAC_ISO_COLOR_VEHICLE);
+        size_t j = 0;
+        while (j < pairs && (seen[j].slot != slot || seen[j].color != color))
+            ++j;
+        if (j < pairs)
+            continue;
+        seen[pairs].slot = slot;
+        seen[pairs].color = color;
+        ++pairs;
+        (void)smac_voxel_cache_get(&assets->voxel_cache, slot + 1u, &assets->models[slot],
+                                   0u, 1, color, uw, uh);
+    }
+    uint8_t console_fac = viewer_faction ? viewer_faction : w->active_faction;
+    enum { max_console = 6 };
+    unsigned console_seen[max_console];
+    size_t console_count = 0;
+    for (size_t i = 0; i < w->unit_count && console_count < max_console &&
+                       assets->voxel_cache.count + 2u <= 32u; ++i) {
+        const smac_sim_unit *u = &w->units[i];
+        if (!u->alive || u->faction_id != console_fac)
+            continue;
+        unsigned slot = model_slot(w, u);
+        if (!assets->has_model[slot])
+            continue;
+        size_t j = 0;
+        while (j < console_count && console_seen[j] != slot)
+            ++j;
+        if (j < console_count)
+            continue;
+        console_seen[console_count++] = slot;
+        uint32_t color = smac_iso_faction_color_ex(assets, u->faction_id, SMAC_ISO_COLOR_VEHICLE);
+        (void)smac_voxel_cache_get(&assets->voxel_cache, slot + 1u, &assets->models[slot],
+                                   0u, 1, color, 56u, 42u);
+        (void)smac_voxel_cache_get(&assets->voxel_cache, slot + 1u, &assets->models[slot],
+                                   0u, 1, color, 38u, 28u);
+    }
+    if (assets->scratch_enabled && !assets->terrain_cache_disabled && vw && vh && w->tiles &&
+        w->axis_x >= 2 && !(w->axis_x % 2) && w->axis_x <= INT32_MAX && w->axis_y <= INT32_MAX &&
+        vw <= SIZE_MAX / sizeof(uint32_t) / vh && !reserve_terrain_cache(assets, (size_t)vw * vh) &&
+        assets->terrain_fb && assets->terrain_zrow) {
+        canvas tc = {.fb = assets->terrain_fb, .zrow = assets->terrain_zrow, .vw = vw, .vh = vh};
+        if (!camera_params(cam, &tc)) {
+            uint64_t whash = compute_terrain_world_hash(w, viewer_faction);
+            if (!prepare_tile_vtx_cache(w, assets, viewer_faction, tc.elev, whash)) {
+                tc.vtx = assets->tile_vtx_cache; tc.max_h = 10 * tc.elev + top_pad;
+                render_terrain_rect(w, assets, cam, &tc, viewer_faction, -1, -1, 0, 0, vw, vh);
+                assets->cache_ox = (int64_t)cam->center_x * (tc.tw / 2) + cam->pan_px_x;
+                assets->cache_oy = (int64_t)cam->center_y * (tc.th / 2) + cam->pan_px_y;
+                assets->terrain_world_hash = whash; assets->cache_vw = vw; assets->cache_vh = vh;
+                assets->cache_map_vh = tc.map_vh; assets->cache_tw = (uint16_t)tc.tw; assets->cache_th = (uint16_t)tc.th;
+                assets->cache_elev = (uint16_t)tc.elev; assets->cache_viewer = viewer_faction;
+                assets->cache_hide_grid = cam->hide_grid; assets->cache_anim_phase = terrain_anim_phase(cam);
+                assets->cache_assets_gen = assets->terrain_assets_gen; assets->terrain_cache_valid = 1u;
+            }
+        }
+    }
+}
+
 int smac_iso_render_world(const smac_world *w, smac_iso_assets *assets, const smac_iso_camera *cam,
                           uint8_t viewer_faction, int32_t cursor_x, int32_t cursor_y,
                           uint32_t *fb, unsigned vw, unsigned vh) {
+    if (assets) {
+        assets->voxel_bakes_this_frame = 0u;
+        assets->voxel_bake_deferred = 0u;
+    }
     canvas c = {.fb = fb, .vw = vw, .vh = vh};
     if (!w || !w->tiles || !cam || !fb || !vw || !vh || vw > SIZE_MAX / sizeof *fb / vh ||
         w->axis_x < 2 || w->axis_x % 2 || w->axis_x > INT32_MAX || w->axis_y > INT32_MAX ||
@@ -829,7 +1221,7 @@ int smac_iso_render_world(const smac_world *w, smac_iso_assets *assets, const sm
         w->base_count > (size_t)INT32_MAX + 1u || w->unit_count > (size_t)INT32_MAX + 1u ||
         camera_params(cam, &c)) return -1;
     int32_t ty_min, ty_max; int64_t gx_min, gx_max;
-    const int horiz_pad = 140, top_pad = 48, bot_pad = 32;
+    c.max_h = 4 * c.elev + top_pad; c.vtx = NULL;
     viewport_bounds(w, cam, &c, horiz_pad, top_pad, bot_pad, &ty_min, &ty_max, &gx_min, &gx_max);
     size_t count = (size_t)vw * vh;
     int use_scratch = (assets != NULL && assets->scratch_enabled);
@@ -837,21 +1229,7 @@ int smac_iso_render_world(const smac_world *w, smac_iso_assets *assets, const sm
     int32_t *tile_base = NULL;
     int32_t *tile_unit = NULL;
     if (use_scratch) {
-        if (count > assets->zrow_cap) {
-            int32_t *nb = realloc(assets->zrow_scratch, count * sizeof *nb);
-            if (!nb) return -1;
-            assets->zrow_scratch = nb;
-            assets->zrow_cap = count;
-        }
-        if (w->tile_count > assets->tile_cap) {
-            int32_t *nb_base = realloc(assets->tile_base_scratch, w->tile_count * sizeof *nb_base);
-            if (!nb_base) return -1;
-            assets->tile_base_scratch = nb_base;
-            int32_t *nb_unit = realloc(assets->tile_unit_scratch, w->tile_count * sizeof *nb_unit);
-            if (!nb_unit) return -1;
-            assets->tile_unit_scratch = nb_unit;
-            assets->tile_cap = w->tile_count;
-        }
+        if (reserve_world_scratch(assets, count, w->tile_count)) return -1;
         zrow = assets->zrow_scratch;
         tile_base = w->tile_count ? assets->tile_base_scratch : NULL;
         tile_unit = w->tile_count ? assets->tile_unit_scratch : NULL;
@@ -876,6 +1254,7 @@ int smac_iso_render_world(const smac_world *w, smac_iso_assets *assets, const sm
     }
     for (size_t i = 0; i < w->unit_count; ++i) {
         const smac_sim_unit *u = &w->units[i];
+        if (cam->hide_unit_id && u->id == cam->hide_unit_id) continue;
         size_t tile;
         if (!u->alive || u->x < 0 || (uint32_t)u->x >= w->axis_x ||
             smac_world_tile_index(w, u->x, u->y, &tile)) continue;
@@ -885,9 +1264,81 @@ int smac_iso_render_world(const smac_world *w, smac_iso_assets *assets, const sm
             tile_unit[tile] = (int32_t)i;
     }
     c.zrow = zrow;
-    for (size_t i = 0; i < count; ++i) fb[i] = SHROUD;
-    for (size_t i = 0; i < count; ++i) zrow[i] = INT32_MIN;
-    for (c.pass = TERRAIN; c.pass <= HUD; ++c.pass)
+    int terrain_done = 0;
+    if (use_scratch && !assets->terrain_cache_disabled) {
+        uint64_t whash = compute_terrain_world_hash(w, viewer_faction);
+        if (!reserve_terrain_cache(assets, count) &&
+            !prepare_tile_vtx_cache(w, assets, viewer_faction, c.elev, whash)) {
+            c.vtx = assets->tile_vtx_cache;
+            c.max_h = 10 * c.elev + top_pad;
+            int64_t cam_ox = (int64_t)cam->center_x * (c.tw / 2) + cam->pan_px_x;
+            int64_t cam_oy = (int64_t)cam->center_y * (c.th / 2) + cam->pan_px_y;
+            uint8_t phase = terrain_anim_phase(cam);
+            int match = assets->terrain_cache_valid && assets->terrain_world_hash == whash &&
+                assets->cache_vw == vw && assets->cache_vh == vh && assets->cache_map_vh == c.map_vh &&
+                assets->cache_tw == c.tw && assets->cache_th == c.th && assets->cache_elev == c.elev &&
+                assets->cache_viewer == viewer_faction && assets->cache_hide_grid == cam->hide_grid &&
+                assets->cache_anim_phase == phase && assets->cache_assets_gen == assets->terrain_assets_gen;
+            canvas tc = c; tc.fb = assets->terrain_fb; tc.zrow = assets->terrain_zrow;
+            int redraw = !match;
+            if (match) {
+                int64_t wrap_px = (int64_t)(w->axis_x / 2u) * c.tw;
+                int64_t sx = cam_ox - assets->cache_ox, sy = cam_oy - assets->cache_oy;
+                if ((int64_t)vw < wrap_px) {
+                    sx %= wrap_px;
+                    if (sx < -(wrap_px / 2)) sx += wrap_px;
+                    if (sx >= wrap_px - wrap_px / 2) sx -= wrap_px;
+                }
+                if (sx || sy) {
+                    if (llabs(sx) < (int64_t)vw && llabs(sy) < (int64_t)vh) {
+                        int64_t x0 = max(0, -sx), x1 = min(vw, (int64_t)vw - sx);
+                        int64_t y0 = max(0, -sy), y1 = min(vh, (int64_t)vh - sy);
+                        for (int64_t j = 0; j < y1 - y0; ++j) {
+                            int64_t y = sy >= 0 ? y0 + j : y1 - 1 - j;
+                            size_t dst = (size_t)y * vw + (size_t)x0;
+                            size_t src = (size_t)(y + sy) * vw + (size_t)(x0 + sx);
+                            memmove(tc.fb + dst, tc.fb + src, (size_t)(x1 - x0) * sizeof *tc.fb);
+                            memmove(tc.zrow + dst, tc.zrow + src, (size_t)(x1 - x0) * sizeof *tc.zrow);
+                        }
+                        if (sy > 0) render_terrain_rect(w, assets, cam, &tc, viewer_faction, -1, -1, 0, vh - sy, vw, vh);
+                        if (sy < 0) render_terrain_rect(w, assets, cam, &tc, viewer_faction, -1, -1, 0, 0, vw, -sy);
+                        if (sx > 0) render_terrain_rect(w, assets, cam, &tc, viewer_faction, -1, -1, vw - sx, y0, vw, y1);
+                        if (sx < 0) render_terrain_rect(w, assets, cam, &tc, viewer_faction, -1, -1, 0, y0, -sx, y1);
+                    } else redraw = 1;
+                }
+            }
+            if (redraw) render_terrain_rect(w, assets, cam, &tc, viewer_faction, -1, -1, 0, 0, vw, vh);
+            assets->cache_ox = cam_ox; assets->cache_oy = cam_oy;
+            assets->terrain_world_hash = whash; assets->cache_vw = vw; assets->cache_vh = vh;
+            assets->cache_map_vh = c.map_vh; assets->cache_tw = (uint16_t)c.tw; assets->cache_th = (uint16_t)c.th;
+            assets->cache_elev = (uint16_t)c.elev; assets->cache_viewer = viewer_faction;
+            assets->cache_hide_grid = cam->hide_grid; assets->cache_anim_phase = phase;
+            assets->cache_assets_gen = assets->terrain_assets_gen; assets->terrain_cache_valid = 1u;
+            memcpy(fb, tc.fb, count * sizeof *fb); memcpy(zrow, tc.zrow, count * sizeof *zrow);
+            size_t tile;
+            if (cursor_x >= 0 && cursor_y >= 0 && cursor_y >= ty_min && cursor_y <= ty_max &&
+                smac_world_tile_at_const(w, cursor_x, cursor_y) &&
+                !smac_world_tile_index(w, cursor_x, cursor_y, &tile)) {
+                for (int64_t gx = gx_min; gx <= gx_max; ++gx) {
+                    if (wrapped_x(w, gx) != cursor_x || ((gx + cursor_y) & 1)) continue;
+                    point p[4];
+                    const smac_iso_tile_vtx *cvtx = c.vtx ? get_tile_vtx(w, assets, tile, cursor_x, cursor_y, viewer_faction, c.elev) : NULL;
+                    if (tile_mesh(w, cam, &c, cursor_x, cursor_y, viewer_faction, gx, p, horiz_pad, cvtx)) continue;
+                    int64_t py0 = min(min(p[0].y, p[1].y), min(p[2].y, p[3].y));
+                    int64_t py1 = max(max(p[0].y, p[1].y), max(p[2].y, p[3].y));
+                    render_terrain_rect(w, assets, cam, &c, viewer_faction, cursor_x, cursor_y,
+                        max(0, c.sx - c.tw / 2 - 2), max(0, c.sy + py0 - 2),
+                        min(vw, c.sx + c.tw / 2 + 3), min(vh, c.sy + py1 + 3));
+                }
+            }
+            terrain_done = 1;
+        }
+    }
+    if (!terrain_done)
+        render_terrain_rect(w, assets, cam, &c, viewer_faction, cursor_x, cursor_y, 0, 0, vw, vh);
+    if (use_scratch) { assets->zrow_vw = vw; assets->zrow_vh = vh; }
+    c.clip_x0 = 0; c.clip_y0 = 0; c.clip_x1 = vw; c.clip_y1 = vh;
+    for (c.pass = OBJECTS; c.pass <= HUD; ++c.pass)
         for (int32_t ty = ty_min; ty <= ty_max; ++ty)
             for (int64_t gx = gx_min + ((gx_min + ty) & 1); gx <= gx_max; gx += 2) {
                 int32_t tx = wrapped_x(w, gx);
@@ -895,16 +1346,17 @@ int smac_iso_render_world(const smac_world *w, smac_iso_assets *assets, const sm
                 point p[4];
                 if (smac_world_tile_index(w, tx, ty, &tile)) continue;
                 const smac_sim_tile *t = &w->tiles[tile];
-                int explored = !viewer_faction || smac_world_tile_visible(w, tx, ty, viewer_faction);
+                const smac_iso_tile_vtx *vtx = c.vtx ? get_tile_vtx(w, assets, tile, tx, ty, viewer_faction, c.elev) : NULL;
+                int explored = vtx ? vtx->explored : (!viewer_faction || smac_world_tile_visible(w, tx, ty, viewer_faction));
                 if (c.pass == OBJECTS && !explored) continue;
-                int sight = explored && (!viewer_faction || smac_world_tile_in_sight(w, tx, ty, viewer_faction));
+                int sight = vtx ? vtx->sight : (explored && (!viewer_faction || smac_world_tile_in_sight(w, tx, ty, viewer_faction)));
                 if (c.pass == HUD && !sight) continue;
-                if (tile_mesh(w, cam, &c, tx, ty, viewer_faction, gx, p, horiz_pad)) continue;
+                if (tile_mesh(w, cam, &c, tx, ty, viewer_faction, gx, p, horiz_pad, vtx)) continue;
                 c.row = ty;
                 uint32_t vis_items = !explored ? 0 : sight ? t->items : (t->items & KNOWN_TERRAIN_ITEMS);
                 int light = max(55, min(145, 100 + (p[3].y - p[1].y) * 4 + (c.th + p[0].y - p[2].y) * 3));
                 if (!sight) light = light * 68 / 100;
-                if (c.pass != TERRAIN) {
+                {
                     c.sy = c.cy;
                     if (c.pass == OBJECTS && vis_items)
                         draw_tile_objects(&c, assets, t, vis_items, light);
@@ -918,43 +1370,6 @@ int smac_iso_render_world(const smac_world *w, smac_iso_assets *assets, const sm
                     }
                     continue;
                 }
-                terrain_paint paint = terrain_material(assets, t, tx, ty, explored, sight);
-                paint.anim_tick = c.anim_tick;
-                paint.anim_enabled = c.anim_enabled;
-                paint.grid = !cam->hide_grid;
-                terrain_vertex vc[4] = {{30,28,256},{30,28,256},{30,28,256},{30,28,256}}, vcenter = vc[0];
-                if (explored) {
-                    for (int k = 0; k < 4; ++k) vc[k] = corner_vertex(w, viewer_faction, t, tx, ty, k);
-                    vcenter = center_vertex(w, viewer_faction, t, tx, ty);
-                    terrain_overlays(&paint, w, t, tx, ty, viewer_faction, vis_items);
-                }
-                if (tx == cursor_x && ty == cursor_y) {
-                    unsigned phase = (cam->anim_tick / 4u) & 7u;
-                    int brightness = 72 + (int)(phase <= 4u ? phase : 8u - phase) * 7;
-                    paint.cursor = cam->anim_tick ? shade_rgb(0xFFD848FFu, brightness, 100) : 0xFFD848FFu;
-                } else if (explored) {
-                    int8_t own = tile_known_owner(w, tx, ty, viewer_faction);
-                    if (own > 0) {
-                        /* Subtriangle edge order: NE, SE, SW, NW. */
-                        static const int eoff[4][2] = {{1, -1}, {1, 1}, {-1, 1}, {-1, -1}};
-                        for (int ei = 0; ei < 4; ++ei) {
-                            int32_t nx = wrapped_x(w, (int64_t)tx + eoff[ei][0]);
-                            if (tile_known_owner(w, nx, ty + eoff[ei][1], viewer_faction) != own) {
-                                paint.border_mask |= (1u << ei);
-                                paint.edges[ei] = shade_rgb((smac_iso_faction_color_ex(assets, (uint8_t)own,
-                                    SMAC_ISO_COLOR_BORDER) << 8) | 255u, sight ? 105 : 74, 100);
-                            }
-                        }
-                    }
-                }
-                point center = {0, (int)(((int64_t)p[0].y + p[1].y + p[2].y + p[3].y) / 4), 0};
-                draw_tri(&c, center, p[0], p[1], vcenter, vc[0], vc[1],  0,  0, 55,  0, &paint, 0); /* NE */
-                draw_tri(&c, center, p[1], p[2], vcenter, vc[1], vc[2], 55,  0, 55, 55, &paint, 1); /* SE */
-                draw_tri(&c, center, p[2], p[3], vcenter, vc[2], vc[3], 55, 55,  0, 55, &paint, 2); /* SW */
-                draw_tri(&c, center, p[3], p[0], vcenter, vc[3], vc[0],  0, 55,  0,  0, &paint, 3); /* NW */
-                draw_improvements(&c, p, assets, t, vis_items, light);
-                if (!(assets && assets->has_terrain_atlases) && (vis_items & SMAC_ITEM_MAGTUBE))
-                    draw_magtube(&c, p, w, tx, ty, viewer_faction, light);
             }
     if (cam->show_yields != 0) {
         uint8_t y_faction = viewer_faction ? viewer_faction : w->active_faction;
@@ -964,9 +1379,10 @@ int smac_iso_render_world(const smac_world *w, smac_iso_assets *assets, const sm
                 size_t tile;
                 point p[4];
                 if (smac_world_tile_index(w, tx, ty, &tile)) continue;
-                int explored = !viewer_faction || smac_world_tile_visible(w, tx, ty, viewer_faction);
+                const smac_iso_tile_vtx *vtx = c.vtx ? get_tile_vtx(w, assets, tile, tx, ty, viewer_faction, c.elev) : NULL;
+                int explored = vtx ? vtx->explored : (!viewer_faction || smac_world_tile_visible(w, tx, ty, viewer_faction));
                 if (!explored || tile_base[tile] >= 0) continue;
-                if (tile_mesh(w, cam, &c, tx, ty, viewer_faction, gx, p, horiz_pad)) continue;
+                if (tile_mesh(w, cam, &c, tx, ty, viewer_faction, gx, p, horiz_pad, vtx)) continue;
                 if (c.sx < 16 || c.sx >= (int64_t)vw - 16 || c.cy < 8 || c.cy >= (int64_t)c.map_vh - 12) continue;
                 smac_tile_yield y;
                 if (smac_world_tile_yield(w, tx, ty, y_faction, &y) != 0) continue;

@@ -10,6 +10,7 @@
 #include "core/log.h"
 
 #include <SDL2/SDL.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -33,7 +34,19 @@ struct smac_input {
     Sint16 ax_lx, ax_ly, ax_rx, ax_ry;
   } pad[SMAC_INPUT_MAX_DEVICES];
   float cursor_x, cursor_y;
+  int desktop_smooth;
+  int map_mode;
+  int edge_scroll;
+  int drag_btn;         /* 0 = none, SDL_BUTTON_RIGHT or SDL_BUTTON_MIDDLE */
+  int drag_active;      /* 1 once travel >= 5px */
+  float drag_x0, drag_y0, drag_lx, drag_ly;
+  unsigned held_wasd;   /* bits: 1=W, 2=A, 4=S, 8=D */
+  unsigned held_arrow;  /* bits: 1=UP, 2=LEFT, 4=DOWN, 8=RIGHT */
+  unsigned arrow_hold_ticks;
+  int pointer_in_window;
   unsigned w, h;
+  unsigned win_w, win_h;
+  int viewport_locked;
   smac_input_event queue[SMAC_INPUT_QUEUE_CAP];
   unsigned head, count, dropped;
   uint64_t epoch_seen; /* last handover epoch handled by the tick pass */
@@ -48,6 +61,21 @@ struct smac_input {
   int tfinger_used[2];
   int sdl_inited;
 };
+
+static void clear_pointer_state(struct smac_input *in)
+{
+  in->drag_btn = 0;
+  in->drag_active = 0;
+  in->pointer_in_window = 0;
+}
+
+static void clear_desktop_state(struct smac_input *in)
+{
+  clear_pointer_state(in);
+  in->held_wasd = 0;
+  in->held_arrow = 0;
+  in->arrow_hold_ticks = 0;
+}
 
 static void clamp_cursor(struct smac_input *in, float x, float y)
 {
@@ -228,6 +256,7 @@ static void handover_sync(struct smac_input *in)
 {
   if (in->epoch_seen != in->seats.epoch) {
     in->epoch_seen = in->seats.epoch;
+    clear_desktop_state(in);
     for (int i = 0; i < SMAC_INPUT_MAX_DEVICES; i++)
       pad_state_clear(in, i);
     smac_touch_init(&in->touch);
@@ -242,6 +271,8 @@ static void handover_sync(struct smac_input *in)
       in->dev_player_seen[i] = owner;
       in->dev_gen_seen[i] = gen;
       pad_state_clear(in, i);
+      if (in->seats.dev[i].kind == SMAC_DEV_MOUSE_KB)
+        clear_desktop_state(in);
       if (in->seats.dev[i].kind == SMAC_DEV_TOUCH) {
         /* Gestures belong to their owner too: a touch gesture begun under
          * the previous owner must not fire commands for the new one. */
@@ -333,9 +364,28 @@ static void mouse_move(struct smac_input *in, Sint32 x, Sint32 y)
    * at (AGENTS.md rule 3). */
   if (idx < 0 || !smac_seats_authoritative(&in->seats, idx))
     return;
+  if (in->desktop_smooth)
+    in->pointer_in_window = 1;
   px = in->cursor_x;
   py = in->cursor_y;
   clamp_cursor(in, (float)x, (float)y);
+  if (in->desktop_smooth && in->map_mode && in->drag_btn != 0) {
+    if (!in->drag_active &&
+        fabsf(in->cursor_x - in->drag_x0) +
+        fabsf(in->cursor_y - in->drag_y0) >= 5.0f) {
+      in->drag_active = 1;
+      in->drag_lx = in->drag_x0;
+      in->drag_ly = in->drag_y0;
+    }
+    if (in->drag_active) {
+      queue_event(in, idx, SMAC_CMD_PAN, in->cursor_x, in->cursor_y,
+                  -(in->cursor_x - in->drag_lx),
+                  -(in->cursor_y - in->drag_ly), 0.0f);
+      in->drag_lx = in->cursor_x;
+      in->drag_ly = in->cursor_y;
+    }
+    return;
+  }
   queue_event(in, idx, SMAC_CMD_CURSOR, in->cursor_x, in->cursor_y,
               in->cursor_x - px, in->cursor_y - py, 0.0f);
 }
@@ -350,6 +400,16 @@ static void mouse_button(struct smac_input *in, Sint32 x, Sint32 y, Uint8 button
   if (idx < 0 || !smac_seats_authoritative(&in->seats, idx))
     return;
   clamp_cursor(in, (float)x, (float)y);
+  if (in->desktop_smooth && in->map_mode &&
+      (button == SDL_BUTTON_RIGHT || button == SDL_BUTTON_MIDDLE)) {
+    if (in->drag_btn != 0)
+      return;
+    in->drag_btn = button;
+    in->drag_active = 0;
+    in->drag_x0 = in->drag_lx = in->cursor_x;
+    in->drag_y0 = in->drag_ly = in->cursor_y;
+    return;
+  }
   switch (button) {
   case SDL_BUTTON_LEFT:
     queue_event(in, idx, SMAC_CMD_SELECT, in->cursor_x, in->cursor_y, 0.0f,
@@ -366,6 +426,28 @@ static void mouse_button(struct smac_input *in, Sint32 x, Sint32 y, Uint8 button
   default:
     break;
   }
+}
+
+static void mouse_button_up(struct smac_input *in, Uint8 button)
+{
+  int idx;
+
+  if (!in->desktop_smooth || !in->map_mode ||
+      (button != SDL_BUTTON_RIGHT && button != SDL_BUTTON_MIDDLE) ||
+      in->drag_btn != (int)button)
+    return;
+  idx = smac_seats_find_kind(&in->seats, SMAC_DEV_MOUSE_KB);
+  if (idx < 0 || !smac_seats_authoritative(&in->seats, idx)) {
+    in->drag_btn = 0;
+    in->drag_active = 0;
+    return;
+  }
+  if (!in->drag_active)
+    queue_event(in, idx,
+                button == SDL_BUTTON_RIGHT ? SMAC_CMD_CONTEXT : SMAC_CMD_CANCEL,
+                in->cursor_x, in->cursor_y, 0.0f, 0.0f, 0.0f);
+  in->drag_btn = 0;
+  in->drag_active = 0;
 }
 
 static void mouse_wheel(struct smac_input *in, Sint32 y, Uint32 direction)
@@ -395,6 +477,66 @@ static void kb_key(struct smac_input *in, int scancode)
       return;
     queue_event(in, idx, cmd, in->cursor_x, in->cursor_y, 0.0f, 0.0f, 0.0f);
   }
+}
+
+static unsigned wasd_bit(SDL_Scancode scancode)
+{
+  switch (scancode) {
+  case SDL_SCANCODE_W: return 1u;
+  case SDL_SCANCODE_A: return 2u;
+  case SDL_SCANCODE_S: return 4u;
+  case SDL_SCANCODE_D: return 8u;
+  default: return 0u;
+  }
+}
+
+static unsigned arrow_bit(SDL_Scancode scancode)
+{
+  switch (scancode) {
+  case SDL_SCANCODE_UP: return 1u;
+  case SDL_SCANCODE_LEFT: return 2u;
+  case SDL_SCANCODE_DOWN: return 4u;
+  case SDL_SCANCODE_RIGHT: return 8u;
+  default: return 0u;
+  }
+}
+
+static smac_command arrow_default_cmd(SDL_Scancode scancode)
+{
+  switch (scancode) {
+  case SDL_SCANCODE_UP: return SMAC_CMD_CURSOR_UP;
+  case SDL_SCANCODE_DOWN: return SMAC_CMD_CURSOR_DOWN;
+  case SDL_SCANCODE_LEFT: return SMAC_CMD_CURSOR_LEFT;
+  case SDL_SCANCODE_RIGHT: return SMAC_CMD_CURSOR_RIGHT;
+  default: return SMAC_CMD_NONE;
+  }
+}
+
+static void kb_key_down(struct smac_input *in, const SDL_KeyboardEvent *key)
+{
+  SDL_Scancode scancode = key->keysym.scancode;
+
+  if (key->repeat)
+    return;
+  if (in->desktop_smooth && in->map_mode) {
+    unsigned wasd = wasd_bit(scancode);
+    unsigned arrow = arrow_bit(scancode);
+    smac_kb_key mapped = map_sdl_key((int)scancode);
+    int idx = smac_seats_find_kind(&in->seats, SMAC_DEV_MOUSE_KB);
+    int can_pan = idx >= 0 && smac_seats_authoritative(&in->seats, idx) &&
+                  !(key->keysym.mod & (KMOD_CTRL | KMOD_ALT));
+
+    if (wasd && can_pan &&
+        !(mapped != SMAC_KB_COUNT && in->bindings.kb[mapped] != SMAC_CMD_NONE)) {
+      in->held_wasd |= wasd;
+      return;
+    }
+    if (arrow && can_pan && mapped != SMAC_KB_COUNT &&
+        in->bindings.kb[mapped] == arrow_default_cmd(scancode)) {
+      in->held_arrow |= arrow;
+    }
+  }
+  kb_key(in, (int)scancode);
 }
 
 /* SDL finger -> recognizer slot: a (touchId, fingerId) pair maps to the
@@ -438,8 +580,10 @@ static void touch_event(struct smac_input *in, Uint32 type,
   f = touch_slot(in, type, touch_id, finger_id);
   if (f == 2u)
     return;
-  x = nx * (float)in->w;
-  y = ny * (float)in->h;
+  x = nx * (float)(in->win_w ? in->win_w : in->w);
+  y = ny * (float)(in->win_h ? in->win_h : in->h);
+  x = fmaxf(0.0f, fminf(x, in->w > 0 ? (float)(in->w - 1) : 0.0f));
+  y = fmaxf(0.0f, fminf(y, in->h > 0 ? (float)(in->h - 1) : 0.0f));
   switch (type) {
   case SDL_FINGERDOWN:
     smac_touch_down(&in->touch, f, x, y, timestamp);
@@ -472,6 +616,8 @@ struct smac_input *smac_input_create(unsigned w, unsigned h)
     h = 1;
   in->w = w;
   in->h = h;
+  in->win_w = w;
+  in->win_h = h;
   in->cursor_x = (float)(w / 2);
   in->cursor_y = (float)(h / 2);
   smac_seats_init(&in->seats);
@@ -552,9 +698,54 @@ unsigned smac_input_dropped(const struct smac_input *in)
 
 int smac_input_load_bindings(struct smac_input *in, const char *path)
 {
+  int result;
+
   if (in == NULL)
     return -1;
-  return smac_bindings_load(&in->bindings, path);
+  result = smac_bindings_load(&in->bindings, path);
+  if (result == 0)
+    clear_desktop_state(in);
+  return result;
+}
+
+void smac_input_set_desktop_smooth(struct smac_input *in, int enable)
+{
+  if (in == NULL)
+    return;
+  in->desktop_smooth = enable != 0;
+  if (!enable)
+    clear_desktop_state(in);
+}
+
+void smac_input_set_map_mode(struct smac_input *in, int on_map)
+{
+  if (in == NULL)
+    return;
+  in->map_mode = on_map != 0;
+  if (!on_map)
+    clear_desktop_state(in);
+}
+
+void smac_input_set_edge_scroll(struct smac_input *in, int enable)
+{
+  if (in != NULL)
+    in->edge_scroll = enable != 0;
+}
+
+void smac_input_set_viewport(struct smac_input *in, unsigned w, unsigned h)
+{
+  if (in == NULL || w == 0 || h == 0)
+    return;
+  in->viewport_locked = 1;
+  if (w != in->w || h != in->h) {
+    in->w = w;
+    in->h = h;
+    clear_desktop_state(in);
+    clamp_cursor(in, in->cursor_x, in->cursor_y);
+    smac_touch_init(&in->touch);
+    in->tfinger_used[0] = 0;
+    in->tfinger_used[1] = 0;
+  }
 }
 
 void smac_input_handle_sdl(struct smac_input *in, const void *sdl_event)
@@ -585,12 +776,21 @@ void smac_input_handle_sdl(struct smac_input *in, const void *sdl_event)
     if (ev->button.which != SDL_TOUCH_MOUSEID)
       mouse_button(in, ev->button.x, ev->button.y, ev->button.button);
     break;
+  case SDL_MOUSEBUTTONUP:
+    if (ev->button.which != SDL_TOUCH_MOUSEID)
+      mouse_button_up(in, ev->button.button);
+    break;
   case SDL_MOUSEWHEEL:
     mouse_wheel(in, ev->wheel.y, ev->wheel.direction);
     break;
   case SDL_KEYDOWN:
-    if (ev->key.repeat == 0)
-      kb_key(in, (int)ev->key.keysym.scancode);
+    kb_key_down(in, &ev->key);
+    break;
+  case SDL_KEYUP:
+    in->held_wasd &= ~wasd_bit(ev->key.keysym.scancode);
+    in->held_arrow &= ~arrow_bit(ev->key.keysym.scancode);
+    if (in->held_arrow == 0)
+      in->arrow_hold_ticks = 0;
     break;
   case SDL_FINGERDOWN:
   case SDL_FINGERMOTION:
@@ -603,7 +803,9 @@ void smac_input_handle_sdl(struct smac_input *in, const void *sdl_event)
      * so all held device state is void from here (SDL re-sends state on
      * the next real input). */
     if (ev->window.event == SDL_WINDOWEVENT_FOCUS_LOST ||
-        ev->window.event == SDL_WINDOWEVENT_MINIMIZED) {
+        ev->window.event == SDL_WINDOWEVENT_MINIMIZED ||
+        ev->window.event == SDL_WINDOWEVENT_HIDDEN) {
+      clear_desktop_state(in);
       for (int i = 0; i < SMAC_INPUT_MAX_DEVICES; i++)
         pad_state_clear(in, i);
       smac_touch_init(&in->touch);
@@ -611,30 +813,88 @@ void smac_input_handle_sdl(struct smac_input *in, const void *sdl_event)
       in->tfinger_used[1] = 0;
       break;
     }
+    if (ev->window.event == SDL_WINDOWEVENT_ENTER)
+      in->pointer_in_window = 1;
+    if (ev->window.event == SDL_WINDOWEVENT_LEAVE)
+      clear_pointer_state(in);
     /* Touch coordinates are normalized [0,1] and scale with the CURRENT
      * window size — a resize must re-base that mapping. */
     if (ev->window.event == SDL_WINDOWEVENT_SIZE_CHANGED ||
         ev->window.event == SDL_WINDOWEVENT_RESIZED) {
       unsigned nw = (unsigned)ev->window.data1, nh = (unsigned)ev->window.data2;
 
-      if (nw > 0 && nh > 0 && (nw != in->w || nh != in->h)) {
-        in->w = nw;
-        in->h = nh;
-        clamp_cursor(in, in->cursor_x, in->cursor_y); /* shrink pulls the
-          cursor back in range, so positional commands stay reachable */
-        /* In-flight gestures carry pixel state in the OLD geometry; the
-         * next motion already scales with the new size and would drift.
-         * Gestures are cancelled — the next touch starts clean. */
-        smac_touch_init(&in->touch);
-        in->tfinger_used[0] = 0;
-        in->tfinger_used[1] = 0;
-        smac_log(SMAC_LOG_DEBUG, "input", "window resize %ux%u", nw, nh);
+      clear_pointer_state(in);
+      if (nw > 0 && nh > 0) {
+        if (nw != in->win_w || nh != in->win_h) {
+          in->win_w = nw;
+          in->win_h = nh;
+          smac_touch_init(&in->touch);
+          in->tfinger_used[0] = 0;
+          in->tfinger_used[1] = 0;
+          smac_log(SMAC_LOG_DEBUG, "input", "window resize %ux%u", nw, nh);
+        }
+        if (!in->viewport_locked && (nw != in->w || nh != in->h)) {
+          in->w = nw;
+          in->h = nh;
+          clamp_cursor(in, in->cursor_x, in->cursor_y);
+        }
       }
     }
     break;
   default:
     break;
   }
+}
+
+static void desktop_pan_poll(struct smac_input *in)
+{
+  int midx = smac_seats_find_kind(&in->seats, SMAC_DEV_MOUSE_KB);
+  float pdx = 0.0f, pdy = 0.0f;
+  float speed = 14.0f;
+  unsigned vis_w = (in->win_w > 0 && in->win_w < in->w) ? in->win_w : in->w;
+  unsigned vis_h = (in->win_h > 0 && in->win_h < in->h) ? in->win_h : in->h;
+
+  if (midx < 0 || !smac_seats_authoritative(&in->seats, midx)) {
+    clear_desktop_state(in);
+    return;
+  }
+  if (in->held_wasd & 1u)
+    pdy -= 1.0f;
+  if (in->held_wasd & 2u)
+    pdx -= 1.0f;
+  if (in->held_wasd & 4u)
+    pdy += 1.0f;
+  if (in->held_wasd & 8u)
+    pdx += 1.0f;
+  if (in->held_arrow != 0 && ++in->arrow_hold_ticks >= 10u) {
+    if (in->held_arrow & 1u)
+      pdy -= 1.0f;
+    if (in->held_arrow & 2u)
+      pdx -= 1.0f;
+    if (in->held_arrow & 4u)
+      pdy += 1.0f;
+    if (in->held_arrow & 8u)
+      pdx += 1.0f;
+  }
+  if (pdx == 0.0f && pdy == 0.0f && in->edge_scroll && !in->drag_btn &&
+      in->pointer_in_window && vis_w >= 64u && vis_h >= 64u) {
+    if (in->cursor_x < 10.0f)
+      pdx -= 1.0f;
+    else if (in->cursor_x >= (float)(vis_w - 10u))
+      pdx += 1.0f;
+    if (in->cursor_y < 10.0f)
+      pdy -= 1.0f;
+    else if (in->cursor_y >= (float)(vis_h - 10u))
+      pdy += 1.0f;
+    speed = 12.0f;
+  }
+  if (pdx != 0.0f && pdy != 0.0f) {
+    pdx *= 0.70710678f;
+    pdy *= 0.70710678f;
+  }
+  if (pdx != 0.0f || pdy != 0.0f)
+    queue_event(in, midx, SMAC_CMD_PAN, in->cursor_x, in->cursor_y,
+                pdx * speed, pdy * speed, 0.0f);
 }
 
 void smac_input_poll(struct smac_input *in)
@@ -644,6 +904,8 @@ void smac_input_poll(struct smac_input *in)
   if (in == NULL)
     return;
   handover_sync(in);
+  if (in->desktop_smooth && in->map_mode)
+    desktop_pan_poll(in);
   { /* time-driven touch recognition (long-press) */
     int idx = smac_seats_find_kind(&in->seats, SMAC_DEV_TOUCH);
 

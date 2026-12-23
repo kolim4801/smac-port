@@ -81,6 +81,27 @@ int smac_renderer_present(struct smac_renderer *r)
   return r->ops->present(r->state);
 }
 
+int smac_renderer_resize(struct smac_renderer *r, unsigned w, unsigned h)
+{
+  if (!r || !r->ops || !r->ops->resize)
+    return -1;
+  return r->ops->resize(r->state, w, h);
+}
+
+int smac_renderer_present_cached(struct smac_renderer *r)
+{
+  if (!r || !r->ops || !r->ops->present_cached)
+    return -1;
+  return r->ops->present_cached(r->state);
+}
+
+int smac_renderer_vsync_active(const struct smac_renderer *r)
+{
+  if (!r || !r->ops || !r->ops->vsync_active)
+    return 0;
+  return r->ops->vsync_active(r->state);
+}
+
 const char *smac_renderer_name(const struct smac_renderer *r)
 {
   return r->ops->name;

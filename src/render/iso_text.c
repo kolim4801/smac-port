@@ -49,6 +49,9 @@ void smac_iso_assets_free(smac_iso_assets *a)
     free(a->zrow_scratch);
     free(a->tile_base_scratch);
     free(a->tile_unit_scratch);
+    free(a->terrain_fb);
+    free(a->terrain_zrow);
+    free(a->tile_vtx_cache);
     if (a->has_font) smac_ttf_close(&a->font);
     if (a->has_bold_font) smac_ttf_close(&a->bold_font);
     if (a->has_title_font) smac_ttf_close(&a->title_font);
@@ -264,6 +267,8 @@ commit:
             a->has_biome[i] = next[i].rgba != NULL;
             next[i].rgba = NULL;
         }
+        ++a->terrain_assets_gen;
+        a->terrain_cache_valid = 0;
     }
 done:
     free_terrain_atlases(&atlas);
@@ -508,6 +513,20 @@ static int lookup_glyph(smac_ttf *f, smac_iso_font_cache *fc, uint32_t cp,
         return 0;
     }
     return smac_ttf_rasterize_glyph(f, cp, SMAC_TTF_RENDER_GRAY, out);
+}
+
+void smac_iso_prewarm_fonts(smac_iso_assets *assets)
+{
+    if (!assets) return;
+    for (int role = 0; role < 3; ++role) {
+        smac_iso_font_cache *fc = NULL;
+        smac_ttf *f = resolve_font_slot(assets, role, &fc);
+        if (!f || !fc) continue;
+        for (uint32_t cp = SMAC_ISO_ASCII_CACHE_FIRST; cp <= SMAC_ISO_ASCII_CACHE_LAST; ++cp) {
+            smac_ttf_glyph g;
+            (void)lookup_glyph(f, fc, cp, &g);
+        }
+    }
 }
 
 void smac_iso_draw_text_ex(smac_iso_assets *assets, int font_role, uint32_t *fb, unsigned vw,
