@@ -24,7 +24,4 @@
 6. **Licences.** Our code: GPL-3.0-or-later. Our docs: CC BY 4.0. Optional runtime
    dependencies (e.g. video codec libraries via dlopen) are never bundled; nothing LGPL
    is linked statically into release binaries.
-7. **Compatibility scope.** Local hotseat supports up to 6 humans mixed with AI,
-   plus lossless plaintext legacy v86 `.sav`/`.SC` interchange. No online/network
-   multiplayer server, split-screen, remote/PBEM modes or 7th human are included.
-   Parity claims must carry this qualification; unqualified “full parity” is not claimed.
+7. **Compatibility scope.** Local hotseat supports up to 6 humans mixed with AI, lossless plaintext legacy v86 `.sav`/`.SC` interchange, offline passworded `.smacpbem` PBEM turns, and peer-hosted LAN TCP 7744 / UDP 7745 discovery/relay with turn-sync verification. No central online matchmaker/server, split-screen, or 7th human are included. Parity claims must carry this qualification; unqualified “full parity” is not claimed.
