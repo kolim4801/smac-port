@@ -49,6 +49,8 @@ enum smac_render_path {
   SMAC_RENDER_AUTO   /* GLES2 first, soft fallback — never the reverse    */
 };
 
+struct smac_rect { unsigned x, y, w, h; };
+
 struct smac_renderer;
 
 /* sdl_window is an opaque SDL_Window* (void* keeps this header SDL-free).
@@ -75,6 +77,18 @@ int smac_renderer_draw_video(struct smac_renderer *r, const uint32_t *src_px,
                              unsigned src_w, unsigned src_h, int dx, int dy,
                              unsigned dw, unsigned dh, const uint32_t *bar_px,
                              unsigned bar_h);
+int smac_renderer_draw_rgba_rects(struct smac_renderer *r, const uint32_t *px,
+                                  unsigned w, unsigned h,
+                                  const struct smac_rect *rects, size_t count);
+int smac_renderer_draw_video_rgba32(struct smac_renderer *r,
+                                    const uint8_t *src_rgba32,
+                                    unsigned src_w, unsigned src_h, int dx, int dy,
+                                    unsigned dw, unsigned dh, const uint32_t *bar_px,
+                                    unsigned bar_h, int linear_filter);
+int smac_renderer_set_shader_mode(struct smac_renderer *r, uint8_t mode);
+int smac_renderer_draw_rgba_zoom(struct smac_renderer *r, const uint32_t *px,
+                                 unsigned w, unsigned h, unsigned map_h,
+                                 float zoom_scale, float anchor_x, float anchor_y);
 /* Read the current frame back as w*h 0xRRGGBBAA pixels; n must be >= w*h. */
 int smac_renderer_readback(struct smac_renderer *r, uint32_t *px, size_t n);
 int smac_renderer_present(struct smac_renderer *r);

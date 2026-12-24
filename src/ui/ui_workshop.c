@@ -417,7 +417,7 @@ static void draw_workshop_radar(const smac_ui_state *ui, const smac_world *w,
         }
         uint8_t facing = (uint8_t)((ui->anim_tick / 8u) & 7u);
         uint32_t rgb = smac_iso_faction_color_ex(assets, w->active_faction, SMAC_ISO_COLOR_VEHICLE);
-        const smac_voxel_sprite *voxel = smac_voxel_cache_get(&assets->voxel_cache,
+        const smac_voxel_sprite *voxel = smac_voxel_cache_get(&assets->ui_voxel_cache,
             slot + 1u, &assets->models[slot], 0, facing, rgb, (uint16_t)req_w, (uint16_t)req_h);
         if (voxel) {
             smac_iso_sprite sprite = {.rgba = voxel->rgba, .w = voxel->width, .h = voxel->height};

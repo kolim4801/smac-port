@@ -49,6 +49,7 @@ typedef struct {
 typedef struct {
   char *rel;
   char *lower;
+  uint64_t path_hash;
   int from_overlay;
   dev_t st_dev;
   ino_t st_ino;
@@ -75,6 +76,8 @@ struct smac_vfs {
   size_t overlay_count;
   vfs_entry *entries;
   size_t count;
+  size_t *hash_slots;
+  size_t hash_cap;
   vfs_strset base_files;
   vfs_strset base_dirs;
   vfs_strset overlay_dirs;
@@ -83,6 +86,23 @@ struct smac_vfs {
 const char *smac_vfs_component(void)
 {
   return "vfs";
+}
+
+uint64_t smac_vfs_path_hash(const char *path)
+{
+  if (path == NULL || *path == 0)
+    return 0u;
+  uint64_t hash = UINT64_C(14695981039346656037);
+  for (const unsigned char *p = (const unsigned char *)path; *p != 0u; p++) {
+    unsigned char c = *p;
+    if (c == 0x5cu)
+      c = '/';
+    else if (c >= 'A' && c <= 'Z')
+      c = (unsigned char)(c + ('a' - 'A'));
+    hash ^= c;
+    hash *= UINT64_C(1099511628211);
+  }
+  return hash;
 }
 
 static char ascii_lower(char c)
@@ -768,6 +788,39 @@ smac_vfs *smac_vfs_open_overlays(const char *base_root,
       memset(&merged, 0, sizeof merged);
     }
   }
+  if (cur.count > 0u) {
+    size_t cap = 16u;
+    if (cur.count > SIZE_MAX / 2u) {
+      errno = ENOMEM;
+      goto fail;
+    }
+    while (cap < 2u * cur.count) {
+      if (cap > SIZE_MAX / 2u) {
+        errno = ENOMEM;
+        goto fail;
+      }
+      cap *= 2u;
+    }
+    if (cap > SIZE_MAX / sizeof *vfs->hash_slots) {
+      errno = ENOMEM;
+      goto fail;
+    }
+    vfs->hash_slots = malloc(cap * sizeof *vfs->hash_slots);
+    if (vfs->hash_slots == NULL)
+      goto fail;
+    vfs->hash_cap = cap;
+    for (size_t i = 0u; i < cap; i++)
+      vfs->hash_slots[i] = SIZE_MAX;
+    for (size_t i = 0u; i < cur.count; i++) {
+      cur.items[i].path_hash = smac_vfs_path_hash(cur.items[i].lower);
+      if (cur.items[i].path_hash == 0u)
+        continue;
+      size_t slot = (size_t)(cur.items[i].path_hash & (uint64_t)(cap - 1u));
+      while (vfs->hash_slots[slot] != SIZE_MAX)
+        slot = (slot + 1u) & (cap - 1u);
+      vfs->hash_slots[slot] = i;
+    }
+  }
   vfs->entries = cur.items;
   vfs->count = cur.count;
   vfs->base_files = base_files;
@@ -796,6 +849,22 @@ smac_vfs *smac_vfs_open(const char *base_root, const char *overlay_root)
       (overlay_root && *overlay_root) ? 1u : 0u);
 }
 
+const char *smac_vfs_find_by_hash(const smac_vfs *vfs, uint64_t path_hash)
+{
+  if (vfs == NULL || path_hash == 0u || vfs->hash_slots == NULL ||
+      vfs->hash_cap == 0u)
+    return NULL;
+  size_t slot = (size_t)(path_hash & (uint64_t)(vfs->hash_cap - 1u));
+  size_t best = SIZE_MAX;
+  while (vfs->hash_slots[slot] != SIZE_MAX) {
+    size_t idx = vfs->hash_slots[slot];
+    if (vfs->entries[idx].path_hash == path_hash && idx < best)
+      best = idx;
+    slot = (slot + 1u) & (vfs->hash_cap - 1u);
+  }
+  return best == SIZE_MAX ? NULL : vfs->entries[best].rel;
+}
+
 void smac_vfs_close(smac_vfs *vfs)
 {
   if (vfs == NULL)
@@ -805,6 +874,8 @@ void smac_vfs_close(smac_vfs *vfs)
     if (vfs->root_fds[i] >= 0)
       close(vfs->root_fds[i]);
   }
+  free(vfs->hash_slots);
+  vfs->hash_cap = 0u;
   vfs_free_entries(vfs->entries, vfs->count);
   vfs_strset_free(&vfs->base_files);
   vfs_strset_free(&vfs->base_dirs);

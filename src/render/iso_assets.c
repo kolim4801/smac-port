@@ -200,6 +200,7 @@ int smac_iso_assets_load_interface_pcx(smac_iso_assets *a, const uint8_t *pcx,
     }
     extract_sprite(&img, 296, 711, 185, 134, 0, 0, mask, &a->popup_chrome);
     smac_pcx_free(&img);
+    a->console_surface_valid = 0;
     return 0;
 }
 
@@ -228,6 +229,7 @@ int smac_iso_assets_load_newicons_pcx(smac_iso_assets *a, const uint8_t *pcx,
         faces[i] = (smac_iso_sprite){0};
     }
     result = 0;
+    a->console_surface_valid = 0;
 done:
     for (unsigned i = 0; i < 3; ++i)
         sprite_free(&faces[i]);
@@ -256,6 +258,7 @@ int smac_iso_assets_load_console_extras_pcx(smac_iso_assets *a, const uint8_t *p
         extract_sprite(&img, 747, 1, 15, 528, 0, 0, mask, &a->pillar_right);
     }
     smac_pcx_free(&img);
+    a->console_surface_valid = 0;
     return 0;
 }
 

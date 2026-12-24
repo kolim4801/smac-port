@@ -26,6 +26,7 @@ static int set_status(smac_ui_state *ui, const char *status)
 void smac_ui_center_on(smac_ui_state *ui, const smac_world *w, int32_t tx, int32_t ty)
 {
     if (!ui || !w || !w->axis_x || !w->axis_y) return;
+    ui->pan_rem_x = ui->pan_rem_y = 0.0f;
     if (ty < 0) ty = 0;
     if ((uint32_t)ty >= w->axis_y) ty = (int32_t)(w->axis_y - 1);
     tx = smac_world_wrap_x(w, tx);

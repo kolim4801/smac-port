@@ -9,6 +9,7 @@ void smac_iso_assets_init(smac_iso_assets *a)
     if (!a) return;
     memset(a, 0, sizeof(*a));
     smac_voxel_cache_init(&a->voxel_cache);
+    smac_voxel_cache_init(&a->ui_voxel_cache);
     a->scratch_enabled = 1u;
 }
 
@@ -45,8 +46,10 @@ void smac_iso_assets_free(smac_iso_assets *a)
     for (unsigned i = 0; i < SMAC_ISO_BIOME_COUNT; ++i) free(a->biomes[i].rgba);
     for (unsigned i = 0; i < SMAC_ISO_MODEL_COUNT; ++i) smac_cvr_free(&a->models[i]);
     smac_voxel_cache_free(&a->voxel_cache);
+    smac_voxel_cache_free(&a->ui_voxel_cache);
     for (unsigned i = 0; i < 3u; ++i) free_font_cache(&a->font_cache[i]);
     free(a->console_scaled_rgba);
+    free(a->console_surface_rgba);
     free(a->console_row_opaque);
     free(a->minimap_cache);
     a->zrow_active = NULL;
@@ -292,6 +295,9 @@ int smac_iso_assets_load_model_cvr(smac_iso_assets *a, unsigned slot,
     a->has_model[slot] = 1;
     smac_voxel_cache_free(&a->voxel_cache);
     smac_voxel_cache_init(&a->voxel_cache);
+    smac_voxel_cache_free(&a->ui_voxel_cache);
+    smac_voxel_cache_init(&a->ui_voxel_cache);
+    a->console_surface_valid = 0;
     return 0;
 }
 
@@ -314,22 +320,28 @@ static int load_font_slot(const uint8_t *data, size_t len, uint16_t pixel_size,
 int smac_iso_assets_load_font_ttf(smac_iso_assets *a, const uint8_t *data,
                                   size_t len, uint16_t pixel_size)
 {
-    return a ? load_font_slot(data, len, pixel_size, &a->font, &a->has_font,
-                              &a->font_cache[0]) : -1;
+    if (!a || load_font_slot(data, len, pixel_size, &a->font, &a->has_font,
+                             &a->font_cache[0]) != 0) return -1;
+    a->console_surface_valid = 0;
+    return 0;
 }
 
 int smac_iso_assets_load_bold_font_ttf(smac_iso_assets *a, const uint8_t *data,
                                        size_t len, uint16_t pixel_size)
 {
-    return a ? load_font_slot(data, len, pixel_size, &a->bold_font, &a->has_bold_font,
-                              &a->font_cache[1]) : -1;
+    if (!a || load_font_slot(data, len, pixel_size, &a->bold_font, &a->has_bold_font,
+                             &a->font_cache[1]) != 0) return -1;
+    a->console_surface_valid = 0;
+    return 0;
 }
 
 int smac_iso_assets_load_title_font_ttf(smac_iso_assets *a, const uint8_t *data,
                                         size_t len, uint16_t pixel_size)
 {
-    return a ? load_font_slot(data, len, pixel_size, &a->title_font, &a->has_title_font,
-                              &a->font_cache[2]) : -1;
+    if (!a || load_font_slot(data, len, pixel_size, &a->title_font, &a->has_title_font,
+                             &a->font_cache[2]) != 0) return -1;
+    a->console_surface_valid = 0;
+    return 0;
 }
 
 static smac_ttf *resolve_font_slot(smac_iso_assets *assets, int font_role,

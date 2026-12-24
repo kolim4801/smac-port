@@ -91,6 +91,46 @@ int smac_renderer_draw_video(struct smac_renderer *r, const uint32_t *src_px,
                             bar_px, bar_h);
 }
 
+int smac_renderer_draw_rgba_rects(struct smac_renderer *r, const uint32_t *px,
+                                  unsigned w, unsigned h,
+                                  const struct smac_rect *rects, size_t count)
+{
+  if (!r || !px || !rects || !count || count > 8 || !r->ops ||
+      !r->ops->draw_rgba_rects)
+    return -1;
+  return r->ops->draw_rgba_rects(r->state, px, w, h, rects, count);
+}
+
+int smac_renderer_draw_video_rgba32(struct smac_renderer *r,
+                                    const uint8_t *src_rgba32,
+                                    unsigned src_w, unsigned src_h, int dx, int dy,
+                                    unsigned dw, unsigned dh, const uint32_t *bar_px,
+                                    unsigned bar_h, int linear_filter)
+{
+  if (!r || !src_rgba32 || (bar_h && !bar_px) || !r->ops ||
+      !r->ops->draw_video_rgba32)
+    return -1;
+  return r->ops->draw_video_rgba32(r->state, src_rgba32, src_w, src_h, dx, dy,
+                                   dw, dh, bar_px, bar_h, linear_filter);
+}
+
+int smac_renderer_set_shader_mode(struct smac_renderer *r, uint8_t mode)
+{
+  if (!r || mode > 2 || !r->ops || !r->ops->set_shader_mode)
+    return -1;
+  return r->ops->set_shader_mode(r->state, mode);
+}
+
+int smac_renderer_draw_rgba_zoom(struct smac_renderer *r, const uint32_t *px,
+                                 unsigned w, unsigned h, unsigned map_h,
+                                 float zoom_scale, float anchor_x, float anchor_y)
+{
+  if (!r || !r->ops || !r->ops->draw_rgba_zoom)
+    return -1;
+  return r->ops->draw_rgba_zoom(r->state, px, w, h, map_h, zoom_scale,
+                                anchor_x, anchor_y);
+}
+
 int smac_renderer_readback(struct smac_renderer *r, uint32_t *px, size_t n)
 {
   return r->ops->readback(r->state, px, n);

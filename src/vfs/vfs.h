@@ -44,6 +44,8 @@ smac_vfs *smac_vfs_open_overlays(const char *base_root,
 void smac_vfs_close(smac_vfs *vfs);
 
 size_t smac_vfs_count(const smac_vfs *vfs);
+uint64_t smac_vfs_path_hash(const char *path);
+const char *smac_vfs_find_by_hash(const smac_vfs *vfs, uint64_t path_hash);
 /* Returns canonical normalized relative path (overlay precedence applied,
  * sorted lexicographically by ASCII-lowercase key); NULL if idx >= count. */
 const char *smac_vfs_entry_path(const smac_vfs *vfs, size_t idx);

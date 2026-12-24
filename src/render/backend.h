@@ -23,7 +23,17 @@ struct smac_backend_ops {
   void (*destroy)(void *state);
   int (*resize)(void *state, unsigned w, unsigned h);
   int (*present_cached)(void *state);
-  int (*vsync_active)(const void *state);
+int (*vsync_active)(const void *state);
+int (*draw_rgba_rects)(void *state, const uint32_t *px, unsigned w, unsigned h,
+                       const struct smac_rect *rects, size_t count);
+int (*draw_video_rgba32)(void *state, const uint8_t *src_rgba32,
+                         unsigned src_w, unsigned src_h, int dx, int dy,
+                         unsigned dw, unsigned dh, const uint32_t *bar_px,
+                         unsigned bar_h, int linear_filter);
+int (*set_shader_mode)(void *state, uint8_t mode);
+int (*draw_rgba_zoom)(void *state, const uint32_t *px, unsigned w, unsigned h,
+                      unsigned map_h, float zoom_scale, float anchor_x,
+                      float anchor_y);
 };
 
 /* Both return NULL on failure (reason logged). soft_create tolerates

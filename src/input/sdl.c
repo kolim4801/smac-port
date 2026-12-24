@@ -35,6 +35,7 @@ struct smac_input {
   } pad[SMAC_INPUT_MAX_DEVICES];
   float cursor_x, cursor_y;
   float wheel_y_accum;
+  float pan_scale;
   int desktop_smooth;
   int map_mode;
   int edge_scroll;
@@ -44,6 +45,7 @@ struct smac_input {
   unsigned held_wasd;   /* bits: 1=W, 2=A, 4=S, 8=D */
   unsigned held_arrow;  /* bits: 1=UP, 2=LEFT, 4=DOWN, 8=RIGHT */
   unsigned arrow_hold_ticks;
+  unsigned edge_hold_ticks;
   int pointer_in_window;
   unsigned w, h;
   unsigned win_w, win_h;
@@ -68,6 +70,7 @@ static void clear_pointer_state(struct smac_input *in)
   in->drag_btn = 0;
   in->drag_active = 0;
   in->pointer_in_window = 0;
+  in->edge_hold_ticks = 0u;
 }
 
 static void clear_desktop_state(struct smac_input *in)
@@ -76,6 +79,7 @@ static void clear_desktop_state(struct smac_input *in)
   in->held_wasd = 0;
   in->held_arrow = 0;
   in->arrow_hold_ticks = 0;
+  in->edge_hold_ticks = 0u;
   in->wheel_y_accum = 0.0f;
 }
 
@@ -388,6 +392,21 @@ static void mouse_move(struct smac_input *in, Sint32 x, Sint32 y)
     }
     return;
   }
+  if (in->desktop_smooth && in->count > 0) {
+    smac_input_event *tail =
+      &in->queue[(in->head + in->count - 1u) % SMAC_INPUT_QUEUE_CAP];
+    if (tail->cmd == SMAC_CMD_CURSOR && tail->device == idx &&
+        tail->player == in->seats.dev[idx].player &&
+        tail->epoch == in->seats.epoch &&
+        tail->instance == in->seats.dev[idx].instance &&
+        tail->generation == in->seats.dev[idx].generation) {
+      tail->x = in->cursor_x;
+      tail->y = in->cursor_y;
+      tail->dx += in->cursor_x - px;
+      tail->dy += in->cursor_y - py;
+      return;
+    }
+  }
   queue_event(in, idx, SMAC_CMD_CURSOR, in->cursor_x, in->cursor_y,
               in->cursor_x - px, in->cursor_y - py, 0.0f);
 }
@@ -659,6 +678,7 @@ struct smac_input *smac_input_create(unsigned w, unsigned h)
   in->h = h;
   in->win_w = w;
   in->win_h = h;
+  in->pan_scale = 1.0f;
   in->cursor_x = (float)(w / 2);
   in->cursor_y = (float)(h / 2);
   smac_seats_init(&in->seats);
@@ -773,6 +793,19 @@ void smac_input_set_edge_scroll(struct smac_input *in, int enable)
     in->edge_scroll = enable != 0;
 }
 
+void smac_input_set_pan_scale(struct smac_input *in, float scale)
+{
+  if (in == NULL)
+    return;
+  if (!(scale > 0.0f) || !isfinite(scale))
+    scale = 1.0f;
+  if (scale < 0.5f)
+    scale = 0.5f;
+  if (scale > 3.0f)
+    scale = 3.0f;
+  in->pan_scale = scale;
+}
+
 void smac_input_set_viewport(struct smac_input *in, unsigned w, unsigned h)
 {
   if (in == NULL || w == 0 || h == 0)
@@ -823,6 +856,29 @@ void smac_input_handle_sdl(struct smac_input *in, const void *sdl_event)
     break;
   case SDL_MOUSEWHEEL:
     mouse_wheel(in, &ev->wheel);
+    break;
+  case SDL_MULTIGESTURE:
+    if (in->desktop_smooth && in->map_mode && ev->mgesture.numFingers == 2 &&
+        fabsf(ev->mgesture.dDist) > 1e-4f) {
+      int idx = smac_seats_find_kind(&in->seats, SMAC_DEV_MOUSE_KB);
+      if (idx >= 0 && smac_seats_authoritative(&in->seats, idx)) {
+        float factor = 1.0f + ev->mgesture.dDist * 4.0f;
+        float ax = in->cursor_x, ay = in->cursor_y;
+        if (factor < 0.5f)
+          factor = 0.5f;
+        if (factor > 2.0f)
+          factor = 2.0f;
+        if (ev->mgesture.x > 0.0f || ev->mgesture.y > 0.0f) {
+          ax = ev->mgesture.x * (float)(in->win_w ? in->win_w : in->w);
+          ay = ev->mgesture.y * (float)(in->win_h ? in->win_h : in->h);
+          if (ax < 0.0f) ax = 0.0f;
+          if (ay < 0.0f) ay = 0.0f;
+          if (ax > (float)(in->w - 1u)) ax = (float)(in->w - 1u);
+          if (ay > (float)(in->h - 1u)) ay = (float)(in->h - 1u);
+        }
+        queue_event(in, idx, SMAC_CMD_ZOOM, ax, ay, 0.0f, 0.0f, factor);
+      }
+    }
     break;
   case SDL_KEYDOWN:
     kb_key_down(in, &ev->key);
@@ -891,7 +947,8 @@ static void desktop_pan_poll(struct smac_input *in)
 {
   int midx = smac_seats_find_kind(&in->seats, SMAC_DEV_MOUSE_KB);
   float pdx = 0.0f, pdy = 0.0f;
-  float speed = 14.0f;
+  float speed = 14.0f * in->pan_scale;
+  int edge_active = 0;
   unsigned vis_w = (in->win_w > 0 && in->win_w < in->w) ? in->win_w : in->w;
   unsigned vis_h = (in->win_h > 0 && in->win_h < in->h) ? in->win_h : in->h;
 
@@ -927,8 +984,17 @@ static void desktop_pan_poll(struct smac_input *in)
       pdy -= 1.0f;
     else if (in->cursor_y >= (float)(vis_h - 10u))
       pdy += 1.0f;
-    speed = 12.0f;
+    if (pdx != 0.0f || pdy != 0.0f) {
+      float ramp;
+      edge_active = 1;
+      if (in->edge_hold_ticks < 10u)
+        in->edge_hold_ticks++;
+      ramp = 0.45f + 0.55f * ((float)in->edge_hold_ticks / 10.0f);
+      speed = 12.0f * in->pan_scale * ramp;
+    }
   }
+  if (!edge_active)
+    in->edge_hold_ticks = 0u;
   if (pdx != 0.0f && pdy != 0.0f) {
     pdx *= 0.70710678f;
     pdy *= 0.70710678f;

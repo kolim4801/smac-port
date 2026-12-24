@@ -6,6 +6,7 @@
 
 #include <SDL.h>
 #include <limits.h>
+#include <math.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -15,6 +16,9 @@
 struct soft_state {
   unsigned w, h;
   uint32_t *fb;
+  uint8_t shader_mode;
+  uint32_t *raw_fb;
+  size_t raw_cap;
   struct smac_rgba8 clear; /* scene clear: window background beyond the blit */
   SDL_Renderer *ren;
   SDL_Texture *tex;
@@ -24,6 +28,38 @@ struct soft_state {
   int tex_dirty;
   int vsync_active;
 };
+
+static uint8_t s1_lut_val(unsigned v)
+{
+  return v < 128u ? (uint8_t)(v * 90u / 100u)
+                  : (uint8_t)(v + (255u - v) * 10u / 100u);
+}
+
+static uint32_t apply_soft_shader_px(uint32_t px, unsigned x, unsigned y,
+                                     uint8_t mode)
+{
+  unsigned r = px >> 24, g = (px >> 16) & 255u, b = (px >> 8) & 255u;
+  if (mode == 1) {
+    r = s1_lut_val(r); g = s1_lut_val(g); b = s1_lut_val(b);
+  } else if (mode == 2) {
+    unsigned scale = (y & 1u) ? 199u : (x % 3u == 0u ? 240u : 255u);
+    r = (r * scale + 127u) / 255u; g = (g * scale + 127u) / 255u; b = (b * scale + 127u) / 255u;
+  }
+  return (uint32_t)r << 24 | (uint32_t)g << 16 | (uint32_t)b << 8 | 0xFFu;
+}
+
+static int ensure_raw_fb(struct soft_state *st)
+{
+  size_t n = (size_t)st->w * st->h;
+  if (st->raw_cap < n) {
+    uint32_t *p = realloc(st->raw_fb, n * sizeof *p);
+    if (!p)
+      return -1;
+    st->raw_fb = p;
+    st->raw_cap = n;
+  }
+  return 0;
+}
 
 static uint32_t pack_rgba(const struct smac_rgba8 *c)
 {
@@ -92,8 +128,12 @@ static int soft_draw_rgba(void *v, const uint32_t *px, unsigned w, unsigned h)
   if (!px || w != st->w || h != st->h)
     return -1;
   st->clear = (struct smac_rgba8){0, 0, 0, 255};
-  for (size_t i = 0; i < (size_t)w * h; ++i)
-    st->fb[i] = px[i] | 0xFFu;
+  for (unsigned y = 0; y < h; y++)
+    for (unsigned x = 0; x < w; x++) {
+      size_t i = (size_t)y * w + x;
+      if (st->raw_fb) st->raw_fb[i] = px[i] | 0xFFu;
+      st->fb[i] = apply_soft_shader_px(px[i], x, y, st->shader_mode);
+    }
   st->tex_dirty = 1;
   st->dirty_full = 1;
   st->has_dirty_rect = 0;
@@ -110,8 +150,11 @@ static int soft_draw_rgba_rect(void *v, const uint32_t *px, unsigned w,
       h > (unsigned)INT_MAX || h > SIZE_MAX / 4u / w)
     return -1;
   for (unsigned y = ry; y < ry + rh; y++)
-    for (unsigned x = rx; x < rx + rw; x++)
-      st->fb[(size_t)y * w + x] = px[(size_t)y * w + x] | 0xFFu;
+    for (unsigned x = rx; x < rx + rw; x++) {
+      size_t i = (size_t)y * w + x;
+      if (st->raw_fb) st->raw_fb[i] = px[i] | 0xFFu;
+      st->fb[i] = apply_soft_shader_px(px[i], x, y, st->shader_mode);
+    }
   if (!st->dirty_full) {
     SDL_Rect rect = { (int)rx, (int)ry, (int)rw, (int)rh };
     if (st->has_dirty_rect) {
@@ -137,9 +180,13 @@ static int soft_draw_video(void *v, const uint32_t *src_px, unsigned src_w,
       src_h > SIZE_MAX / 4u / src_w || dw > (unsigned)INT_MAX ||
       dh > (unsigned)INT_MAX || (bar_h && (!bar_px || bar_h > st->h)))
     return -1;
-  for (size_t i = 0; i < (size_t)st->w * st->h; i++)
-    st->fb[i] = 0x04070BFFu;
-  st->clear = (struct smac_rgba8){ 4, 7, 11, 255 };
+  for (unsigned y = 0; y < st->h; y++)
+    for (unsigned x = 0; x < st->w; x++)
+      st->fb[(size_t)y * st->w + x] =
+          apply_soft_shader_px(0x04070BFFu, x, y, st->shader_mode);
+  st->clear = st->shader_mode == 1u ?
+      (struct smac_rgba8){ s1_lut_val(4), s1_lut_val(7), s1_lut_val(11), 255 } :
+      (struct smac_rgba8){ 4, 7, 11, 255 };
   int64_t x0 = dx > 0 ? dx : 0, y0 = dy > 0 ? dy : 0;
   int64_t x1 = (int64_t)dx + dw, y1 = (int64_t)dy + dh;
   if (x1 > st->w)
@@ -151,13 +198,144 @@ static int soft_draw_video(void *v, const uint32_t *src_px, unsigned src_w,
     for (int64_t x = x0; x < x1; x++) {
       unsigned sx = (unsigned)((uint64_t)(x - dx) * src_w / dw);
       st->fb[(size_t)y * st->w + (size_t)x] =
-          src_px[(size_t)sy * src_w + sx] | 0xFFu;
+          apply_soft_shader_px(src_px[(size_t)sy * src_w + sx] | 0xFFu,
+                               (unsigned)x, (unsigned)y, st->shader_mode);
     }
   }
   for (unsigned y = 0; y < bar_h; y++)
+    for (unsigned x = 0; x < st->w; x++) {
+      unsigned dst_y = st->h - bar_h + y;
+      st->fb[(size_t)dst_y * st->w + x] = apply_soft_shader_px(
+          bar_px[(size_t)y * st->w + x] | 0xFFu, x, dst_y, st->shader_mode);
+    }
+  st->tex_dirty = 1;
+  st->dirty_full = 1;
+  st->has_dirty_rect = 0;
+  return 0;
+}
+
+static int soft_draw_rgba_rects(void *v, const uint32_t *px, unsigned w,
+                                unsigned h, const struct smac_rect *rects,
+                                size_t count)
+{
+  struct soft_state *st = v;
+  if (!px || w != st->w || h != st->h || !rects || !count || count > 8 ||
+      !w || w > (unsigned)INT_MAX / 4u || h > (unsigned)INT_MAX ||
+      h > SIZE_MAX / 4u / w)
+    return -1;
+  for (size_t i = 0; i < count; i++) {
+    unsigned x = rects[i].x, y = rects[i].y;
+    unsigned rw = rects[i].w, rh = rects[i].h;
+    if (!rw || !rh || x >= w || y >= h || rw > w - x || rh > h - y)
+      return -1;
+  }
+  for (size_t i = 0; i < count; i++)
+    (void)soft_draw_rgba_rect(v, px, w, h, rects[i].x, rects[i].y,
+                              rects[i].w, rects[i].h);
+  return 0;
+}
+
+static int soft_draw_video_rgba32(void *v, const uint8_t *src, unsigned src_w,
+                                  unsigned src_h, int dx, int dy, unsigned dw,
+                                  unsigned dh, const uint32_t *bar_px,
+                                  unsigned bar_h, int linear_filter)
+{
+  struct soft_state *st = v;
+  (void)linear_filter;
+  if (!src || !src_w || !src_h || !dw || !dh ||
+      src_w > (unsigned)INT_MAX / 4u || src_h > (unsigned)INT_MAX ||
+      src_h > SIZE_MAX / 4u / src_w || dw > (unsigned)INT_MAX ||
+      dh > (unsigned)INT_MAX || (bar_h && (!bar_px || bar_h > st->h)))
+    return -1;
+  for (unsigned y = 0; y < st->h; y++)
     for (unsigned x = 0; x < st->w; x++)
-      st->fb[(size_t)(st->h - bar_h + y) * st->w + x] =
-          bar_px[(size_t)y * st->w + x] | 0xFFu;
+      st->fb[(size_t)y * st->w + x] =
+          apply_soft_shader_px(0x04070BFFu, x, y, st->shader_mode);
+  st->clear = st->shader_mode == 1u ?
+      (struct smac_rgba8){ s1_lut_val(4), s1_lut_val(7), s1_lut_val(11), 255 } :
+      (struct smac_rgba8){ 4, 7, 11, 255 };
+  int64_t x0 = dx > 0 ? dx : 0, y0 = dy > 0 ? dy : 0;
+  int64_t x1 = (int64_t)dx + dw, y1 = (int64_t)dy + dh;
+  if (x1 > st->w) x1 = st->w;
+  if (y1 > st->h) y1 = st->h;
+  for (int64_t y = y0; y < y1; y++) {
+    unsigned sy = (unsigned)((uint64_t)(y - dy) * src_h / dh);
+    for (int64_t x = x0; x < x1; x++) {
+      unsigned sx = (unsigned)((uint64_t)(x - dx) * src_w / dw);
+      const uint8_t *p = src + ((size_t)sy * src_w + sx) * 4u;
+      uint32_t pixel = (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 |
+                       (uint32_t)p[2] << 8 | 0xFFu;
+      st->fb[(size_t)y * st->w + (size_t)x] =
+          apply_soft_shader_px(pixel, (unsigned)x, (unsigned)y, st->shader_mode);
+    }
+  }
+  for (unsigned y = 0; y < bar_h; y++)
+    for (unsigned x = 0; x < st->w; x++) {
+      unsigned dst_y = st->h - bar_h + y;
+      st->fb[(size_t)dst_y * st->w + x] = apply_soft_shader_px(
+          bar_px[(size_t)y * st->w + x], x, dst_y, st->shader_mode);
+    }
+  st->tex_dirty = 1;
+  st->dirty_full = 1;
+  st->has_dirty_rect = 0;
+  return 0;
+}
+
+static int soft_set_shader_mode(void *v, uint8_t mode)
+{
+  struct soft_state *st = v;
+  if (mode > 2) return -1;
+  st->shader_mode = mode;
+  return 0;
+}
+
+static int soft_draw_rgba_zoom(void *v, const uint32_t *px, unsigned w,
+                               unsigned h, unsigned map_h, float zoom_scale,
+                               float anchor_x, float anchor_y)
+{
+  struct soft_state *st = v;
+  if (w != st->w || h != st->h || !w || !h ||
+      w > (unsigned)INT_MAX / 4u || h > (unsigned)INT_MAX ||
+      h > SIZE_MAX / 4u / w || map_h > h ||
+      !isfinite(zoom_scale) || zoom_scale < 0.0f)
+    return -1;
+  if (px) {
+    if (ensure_raw_fb(st) != 0) return -1;
+    for (size_t i = 0; i < (size_t)w * h; i++)
+      st->raw_fb[i] = px[i] | 0xFFu;
+  } else if (!st->raw_fb) {
+    return -1;
+  }
+  int src_x = 0, src_y = 0, src_w = (int)w, src_h = (int)map_h;
+  if (zoom_scale > 1.0001f && map_h) {
+    float z = zoom_scale > 3.2f ? 3.2f : zoom_scale;
+    float sw = (float)w / z, sh = (float)map_h / z;
+    float ax = isfinite(anchor_x) ? anchor_x : 0.0f;
+    float ay = isfinite(anchor_y) ? anchor_y : 0.0f;
+    ax = fmaxf(0.0f, fminf(ax, (float)w));
+    ay = fmaxf(0.0f, fminf(ay, (float)map_h));
+    float sx = fmaxf(0.0f, fminf(ax - ax / z, (float)w - sw));
+    float sy = fmaxf(0.0f, fminf(ay - ay / z, (float)map_h - sh));
+    src_x = (int)floorf(sx + 0.5f); src_y = (int)floorf(sy + 0.5f);
+    src_w = (int)(sw + 0.5f); src_h = (int)(sh + 0.5f);
+    if (src_x >= (int)w) src_x = (int)w - 1;
+    if (src_y >= (int)map_h) src_y = (int)map_h - 1;
+    if (src_w < 1) src_w = 1;
+    if (src_h < 1) src_h = 1;
+    if (src_w > (int)w - src_x) src_w = (int)w - src_x;
+    if (src_h > (int)map_h - src_y) src_h = (int)map_h - src_y;
+  }
+  for (unsigned y = 0; y < h; y++)
+    for (unsigned x = 0; x < w; x++) {
+      unsigned sx = x, sy = y;
+      if (y < map_h) {
+        sx = (unsigned)src_x + (unsigned)((uint64_t)x * (unsigned)src_w / w);
+        sy = (unsigned)src_y + (unsigned)((uint64_t)y * (unsigned)src_h / map_h);
+      }
+      st->fb[(size_t)y * w + x] = apply_soft_shader_px(
+          st->raw_fb[(size_t)sy * w + sx], x, y, st->shader_mode);
+    }
+  st->clear = (struct smac_rgba8){0, 0, 0, 255};
   st->tex_dirty = 1;
   st->dirty_full = 1;
   st->has_dirty_rect = 0;
@@ -242,6 +420,9 @@ static int soft_resize(void *v, unsigned w, unsigned h)
   if (st->tex)
     SDL_DestroyTexture(st->tex);
   free(st->fb);
+  free(st->raw_fb);
+  st->raw_fb = NULL;
+  st->raw_cap = 0;
   st->fb = new_fb;
   st->tex = new_tex;
   st->w = w;
@@ -269,13 +450,16 @@ static void soft_destroy(void *v)
   if (st->ren)
     SDL_DestroyRenderer(st->ren);
   free(st->fb);
+  free(st->raw_fb);
   free(st);
 }
 
 const struct smac_backend_ops smac_soft_ops = {
   "soft", soft_draw, soft_draw_rgba, soft_draw_rgba_rect, soft_draw_video,
   soft_readback, soft_present, soft_destroy,
-  soft_resize, soft_present_cached, soft_vsync_active
+  soft_resize, soft_present_cached, soft_vsync_active,
+  soft_draw_rgba_rects, soft_draw_video_rgba32, soft_set_shader_mode,
+  soft_draw_rgba_zoom
 };
 
 void *smac_soft_create(void *sdl_window, unsigned w, unsigned h, int vsync)

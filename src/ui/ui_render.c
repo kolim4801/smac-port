@@ -458,8 +458,8 @@ static uint32_t faction_color(canvas c, uint8_t faction)
     return (smac_iso_faction_color_ex(c.assets, faction, SMAC_ISO_COLOR_PRIMARY) << 8) | 0xFFu;
 }
 
-static void draw_minimap(canvas c, smac_ui_rect r, const smac_world *w, uint8_t f,
-                          const smac_iso_camera *cam, unsigned map_vh, uint32_t border_rgba)
+static void draw_minimap_interior(canvas c, smac_ui_rect r, const smac_world *w, uint8_t f,
+                                  uint32_t border_rgba)
 {
     smac_iso_draw_rect(c.fb, c.vw, c.vh, r.x, r.y, r.w, r.h, 0x060A10FFu);
     smac_iso_draw_rect(c.fb, c.vw, c.vh, r.x, r.y, r.w, 1, border_rgba);
@@ -549,6 +549,14 @@ static void draw_minimap(canvas c, smac_ui_rect r, const smac_world *w, uint8_t 
         smac_iso_draw_rect(c.fb, c.vw, c.vh, r.x + 1 + x0, r.y + 1 + y0,
                            bw, bh, faction_color(c, b->faction_id));
     }
+}
+
+static void draw_minimap_footprint(canvas c, smac_ui_rect r, const smac_world *w,
+                                   const smac_iso_camera *cam, unsigned map_vh)
+{
+    int32_t width = r.w - 2, height = r.h - 2;
+    uint32_t cols = w->axis_x / 2u, rows = w->axis_y;
+    if (!cols || !rows || width <= 0 || height <= 0) return;
     int32_t tw = cam->tile_w ? cam->tile_w : SMAC_ISO_DEFAULT_TILE_W;
     int32_t th = cam->tile_h ? cam->tile_h : SMAC_ISO_DEFAULT_TILE_H;
     int32_t hw = tw / 2, hh = th / 2;
@@ -582,6 +590,13 @@ static void draw_minimap(canvas c, smac_ui_rect r, const smac_world *w, uint8_t 
         smac_iso_draw_rect(c.fb, c.vw, c.vh, r.x + 1 + x0, r.y + 1 + y, 1, 1, 0xE8F4FFFFu);
         smac_iso_draw_rect(c.fb, c.vw, c.vh, r.x + 1 + x1, r.y + 1 + y, 1, 1, 0xE8F4FFFFu);
     }
+}
+
+static void draw_minimap(canvas c, smac_ui_rect r, const smac_world *w, uint8_t f,
+                         const smac_iso_camera *cam, unsigned map_vh, uint32_t border_rgba)
+{
+    draw_minimap_interior(c, r, w, f, border_rgba);
+    draw_minimap_footprint(c, r, w, cam, map_vh);
 }
 
 static void draw_bars(canvas c, const smac_ui_layout *lay, const smac_ui_state *ui,
@@ -678,11 +693,13 @@ static void draw_console_unit(canvas c, smac_ui_rect r, const smac_sim_unit *u,
     else if (p && p->speed >= 2) slot = SMAC_ISO_MODEL_ROVER;
 
     smac_iso_assets *a = c.assets;
+    if (a && a->has_model[slot] && a->models[slot].frame_count > 1u)
+        a->last_frame_has_ui_anim = 1u;
     uint32_t frame_idx = (a && a->has_model[slot] && a->models[slot].frame_count > 1u && ui->anim_tick > 0u)
         ? ((ui->anim_tick / 6u + u->id) % a->models[slot].frame_count) : 0u;
     if (!a || !a->has_model[slot]) return;
     uint32_t rgb = smac_iso_faction_color_ex(a, u->faction_id, SMAC_ISO_COLOR_VEHICLE);
-    const smac_voxel_sprite *s = smac_voxel_cache_get(&a->voxel_cache, slot + 1u,
+    const smac_voxel_sprite *s = smac_voxel_cache_get(&a->ui_voxel_cache, slot + 1u,
                                                     &a->models[slot], frame_idx, 1, rgb, 56, 42);
     if (!s) return;
     smac_iso_sprite sprite = {.rgba = s->rgba, .w = s->width, .h = s->height};
@@ -941,12 +958,15 @@ static void draw_stack_card(canvas c, smac_ui_rect r, const smac_ui_state *ui,
         else if (p && p->triad == 2) slot = SMAC_ISO_MODEL_AIR;
         else if (p && p->triad == 1) slot = SMAC_ISO_MODEL_FOIL;
         else if (p && p->speed >= 2) slot = SMAC_ISO_MODEL_ROVER;
+        smac_iso_assets *a = c.assets;
+        if (a && a->has_model[slot] && a->models[slot].frame_count > 1u)
+            a->last_frame_has_ui_anim = 1u;
         if (c.assets && c.assets->has_model[slot]) {
             uint32_t rgb = smac_iso_faction_color_ex(c.assets, u->faction_id, SMAC_ISO_COLOR_VEHICLE);
             uint32_t fidx = (c.assets->models[slot].frame_count > 1u && ui->anim_tick > 0u)
                 ? ((ui->anim_tick / 6u + u->id) % c.assets->models[slot].frame_count) : 0u;
             const smac_voxel_sprite *vs = smac_voxel_cache_get(
-                &c.assets->voxel_cache, slot + 1u, &c.assets->models[slot], fidx, 1, rgb, 38, 28);
+                &c.assets->ui_voxel_cache, slot + 1u, &c.assets->models[slot], fidx, 1, rgb, 38, 28);
             if (vs) {
                 smac_iso_sprite sp = {.rgba = vs->rgba, .w = vs->width, .h = vs->height};
                 smac_iso_blit_sprite(c.fb, c.vw, c.vh, &sp,
@@ -976,9 +996,9 @@ static void draw_stack_card(canvas c, smac_ui_rect r, const smac_ui_state *ui,
     }
 }
 
-static void draw_console(canvas c, const smac_ui_layout *lay, const smac_ui_state *ui,
-                         const smac_world *w, const smac_sim_faction *f, uint8_t id,
-                         uint8_t map_viewer)
+static void draw_console_contents(canvas c, const smac_ui_layout *lay, const smac_ui_state *ui,
+                                  const smac_world *w, const smac_sim_faction *f, uint8_t id,
+                                  uint8_t map_viewer, int draw_footprint)
 {
     int32_t by = lay->console_panel.y;
     uint32_t bh = (uint32_t)lay->console_panel.h;
@@ -1105,11 +1125,12 @@ static void draw_console(canvas c, const smac_ui_layout *lay, const smac_ui_stat
         button(c, et_r, ui->confirm_end_turn ? "End Turn?" : "TURN COMPLETE", et_lit);
     }
 
-    if (ui->show_minimap)
-        draw_minimap(c, lay->minimap, w, map_viewer, &ui->cam,
-                     lay->bottom_bar.y > 0 ? (unsigned)lay->bottom_bar.y : c.vh,
-                     0xCCD8E4FFu);
-    else
+    if (ui->show_minimap) {
+        draw_minimap_interior(c, lay->minimap, w, map_viewer, 0xCCD8E4FFu);
+        if (draw_footprint)
+            draw_minimap_footprint(c, lay->minimap, w, &ui->cam,
+                                   lay->bottom_bar.y > 0 ? (unsigned)lay->bottom_bar.y : c.vh);
+    } else
         draw_crt_outline(c, lay->minimap, 0x2E4B32FFu);
 
     smac_ui_rect rdiv = console_rect(scale, 786, 207, 1012, 208);
@@ -1139,6 +1160,191 @@ static void draw_console(canvas c, const smac_ui_layout *lay, const smac_ui_stat
                              (uint32_t)lay->console_grid_btn.h);
     else
         button(c, lay->console_grid_btn, "#", ui->prefs.show_grid);
+}
+
+static uint64_t mix_u64(uint64_t h, uint64_t v)
+{
+    h ^= v + UINT64_C(0x9e3779b97f4a7c15) + (h << 6) + (h >> 2);
+    return h;
+}
+
+static uint64_t mix_str(uint64_t h, const char *s)
+{
+    while (*s) h = mix_u64(h, (unsigned char)*s++);
+    return mix_u64(h, 0);
+}
+
+static uint64_t mix_console_unit(uint64_t h, const smac_world *w,
+                                 const smac_iso_assets *a, const smac_ui_state *ui,
+                                 const smac_sim_unit *u, int *has_anim)
+{
+    h = mix_u64(h, u != NULL);
+    if (!u) return h;
+#define MIX_UNIT(field) h = mix_u64(h, (uint64_t)u->field)
+    MIX_UNIT(id); MIX_UNIT(proto_id); MIX_UNIT(hp); MIX_UNIT(max_hp);
+    MIX_UNIT(moves_thirds); MIX_UNIT(order); MIX_UNIT(morale);
+    MIX_UNIT(faction_id); MIX_UNIT(home_base_id);
+#undef MIX_UNIT
+    if (u->home_base_id >= 0 && (size_t)u->home_base_id < w->base_count) {
+        const smac_sim_base *b = &w->bases[u->home_base_id];
+        h = mix_u64(h, b->alive);
+        if (b->alive) h = mix_str(h, b->name);
+    }
+    const smac_sim_proto *p = u->proto_id < w->proto_count ? &w->protos[u->proto_id] : NULL;
+    unsigned slot = SMAC_ISO_MODEL_INFANTRY;
+    if (p) {
+        h = mix_str(h, p->name);
+        h = mix_u64(h, (uint64_t)p->offense); h = mix_u64(h, (uint64_t)p->defense);
+        h = mix_u64(h, p->speed); h = mix_u64(h, p->plan);
+        h = mix_u64(h, p->triad); h = mix_u64(h, p->is_psi_weapon);
+    }
+    if (p && p->plan == 8) slot = SMAC_ISO_MODEL_COLONY;
+    else if (p && p->plan == 9) slot = SMAC_ISO_MODEL_FORMER;
+    else if (!u->faction_id || (p && p->is_psi_weapon)) slot = SMAC_ISO_MODEL_NATIVE;
+    else if (p && p->triad == 2) slot = SMAC_ISO_MODEL_AIR;
+    else if (p && p->triad == 1) slot = SMAC_ISO_MODEL_FOIL;
+    else if (p && p->speed >= 2) slot = SMAC_ISO_MODEL_ROVER;
+    h = mix_u64(h, a->has_model[slot]);
+    if (a->has_model[slot] && a->models[slot].frame_count > 1u) {
+        if (has_anim) *has_anim = 1;
+        h = mix_u64(h, ui->anim_tick / 6u);
+    }
+    return h;
+}
+
+static void draw_console(canvas c, const smac_ui_layout *lay, const smac_ui_state *ui,
+                         const smac_world *w, const smac_sim_faction *f, uint8_t id,
+                         uint8_t map_viewer)
+{
+    int has_ui_anim = 0;
+    int32_t by = lay->console_panel.y;
+    int32_t height = lay->console_panel.h;
+    if (!c.assets || !c.assets->scratch_enabled || by < 0 || height <= 0 ||
+        (uint64_t)(unsigned)by + (unsigned)height > c.vh ||
+        c.vw > SIZE_MAX / sizeof(uint32_t) / (unsigned)height) {
+        draw_console_contents(c, lay, ui, w, f, id, map_viewer, 1);
+        return;
+    }
+    unsigned bh = (unsigned)height;
+    uint64_t key = UINT64_C(0xcbf29ce484222325);
+#define MIX(v) (key = mix_u64(key, (uint64_t)(v)))
+    MIX(c.vw); MIX(bh); MIX(by); MIX(id); MIX(map_viewer);
+    MIX(w->year); MIX(w->base_count); MIX(w->unit_count);
+    MIX(f != NULL);
+    if (f) {
+        MIX(f->energy_credits); MIX(f->alloc_econ); MIX(f->alloc_psych); MIX(f->alloc_labs);
+        MIX(f->tech_count); MIX(f->research_target); key = mix_str(key, f->formal_name);
+        if (f->research_target >= 0 && w->rules && w->rules->techs &&
+            (uint32_t)f->research_target < w->rules->tech_count)
+            key = mix_str(key, w->rules->techs[f->research_target].name);
+    }
+    MIX(ui->cursor_x); MIX(ui->cursor_y); MIX(ui->selected_unit_id);
+    MIX(ui->bar_focus); MIX(ui->bar_index); MIX(ui->confirm_end_turn);
+    MIX(ui->show_minimap); MIX(ui->prefs.show_grid); MIX(ui->editor_paint_mode);
+    key = mix_str(key, ui->status_msg);
+    MIX(c.assets->console_assets_gen); MIX(c.assets->faction_assets_gen);
+    MIX(c.assets->terrain_assets_gen); MIX(c.assets->has_font); MIX(c.assets->has_bold_font);
+    MIX(c.assets->terrain_cache_valid && c.assets->cache_viewer == map_viewer ?
+        c.assets->terrain_world_hash : smac_iso_world_terrain_hash(w, map_viewer));
+    const smac_sim_base *tile_base = NULL;
+    const smac_sim_unit *stack_units[6] = {0};
+    uint32_t stack_cnt = gather_tile_stack(w, ui->cursor_x, ui->cursor_y, id, map_viewer,
+                                           &tile_base, stack_units, 6);
+    size_t fac_bases = 0, fac_units = 0;
+    int has_movable = 0;
+    for (size_t i = 0; i < w->base_count; ++i) {
+        const smac_sim_base *b = &w->bases[i];
+        MIX(b->alive);
+        if (!b->alive) continue;
+        MIX(b->id); MIX(b->faction_id); MIX(b->x); MIX(b->y);
+        if (b->faction_id == id) ++fac_bases;
+        if (b == tile_base || b->faction_id == id) {
+            key = mix_str(key, b->name); MIX(b->pop_size);
+        }
+    }
+    for (size_t i = 0; i < w->unit_count; ++i) {
+        const smac_sim_unit *u = &w->units[i];
+        if (u->alive && u->faction_id == id) {
+            ++fac_units;
+            if (u->moves_thirds > 0 && u->order == SMAC_ORDER_NONE) has_movable = 1;
+        }
+    }
+    MIX(fac_bases); MIX(fac_units); MIX(has_movable);
+    const smac_sim_tile *tile = smac_world_tile_at_const(w, ui->cursor_x, ui->cursor_y);
+    MIX(tile != NULL);
+    if (tile) {
+        MIX(tile->altitude_level); MIX(tile->contour); MIX(tile->region);
+        MIX(tile->rockiness); MIX(tile->rainfall_raw); MIX(tile->sav_climate);
+        MIX(tile->items); MIX(tile->landmarks); MIX(tile->visibility_mask); MIX(tile->owner);
+        MIX(smac_world_tile_visible(w, ui->cursor_x, ui->cursor_y, id));
+        MIX(smac_world_tile_in_sight(w, ui->cursor_x, ui->cursor_y, id));
+        smac_tile_yield yield;
+        int result = smac_world_tile_yield(w, ui->cursor_x, ui->cursor_y, id, &yield);
+        MIX(result);
+        if (result == 0) { MIX(yield.nutrients); MIX(yield.minerals); MIX(yield.energy); }
+    }
+    key = mix_console_unit(key, w, c.assets, ui, smac_ui_find_unit(w, ui->selected_unit_id),
+                           &has_ui_anim);
+    MIX(stack_cnt);
+    for (uint32_t i = 0; i < stack_cnt && i < 6u; ++i)
+        key = mix_console_unit(key, w, c.assets, ui, stack_units[i], &has_ui_anim);
+    MIX(tile_base != NULL);
+    if (tile_base) {
+        MIX(tile_base->id); key = mix_str(key, tile_base->name);
+        MIX(tile_base->pop_size); MIX(tile_base->faction_id);
+    }
+#undef MIX
+    smac_iso_assets *a = c.assets;
+    if (has_ui_anim) a->last_frame_has_ui_anim = 1u;
+    if (!(a->console_surface_valid && a->console_surface_rgba &&
+          (!ui->show_minimap || (a->minimap_valid && a->minimap_cache)) &&
+          a->console_surface_w == c.vw && a->console_surface_h == bh &&
+          a->console_surface_y == by && a->console_surface_key == key)) {
+        size_t need = (size_t)c.vw * bh;
+        if (need > a->console_surface_cap) {
+            uint32_t *pixels = realloc(a->console_surface_rgba, need * sizeof *pixels);
+            if (!pixels) {
+                draw_console_contents(c, lay, ui, w, f, id, map_viewer, 1);
+                return;
+            }
+            a->console_surface_rgba = pixels;
+            a->console_surface_cap = need;
+        }
+        uint32_t *surf = a->console_surface_rgba;
+        if (!surf) {
+            draw_console_contents(c, lay, ui, w, f, id, map_viewer, 1);
+            return;
+        }
+        memset(surf, 0, need * sizeof *surf);
+        smac_ui_layout slay = *lay;
+        slay.console_panel.y -= by; slay.minimap.y -= by;
+        slay.console_tile_preview.y -= by;
+        for (unsigned i = 0; i < SMAC_UI_BAR_COUNT; ++i) slay.bar_buttons[i].y -= by;
+        slay.console_commlink_btn.y -= by; slay.console_m_btn.y -= by;
+        slay.console_i_btn.y -= by; slay.console_globe_btn.y -= by;
+        slay.console_grid_btn.y -= by;
+        for (unsigned i = 0; i < 6u; ++i) slay.console_stack_cards[i].y -= by;
+        canvas sc = {a, surf, c.vw, bh};
+        draw_console_contents(sc, &slay, ui, w, f, id, map_viewer, 0);
+        a->console_surface_w = c.vw; a->console_surface_h = bh;
+        a->console_surface_y = by; a->console_surface_key = key;
+        a->console_surface_valid = 1;
+    }
+    const uint32_t *surf = a->console_surface_rgba;
+    unsigned opaque_y = (a->console_scaled_rgba && a->console_scaled_w == c.vw &&
+                         a->console_scaled_h == bh) ? a->console_opaque_y : bh;
+    if (opaque_y > bh) opaque_y = bh;
+    for (unsigned y = 0; y < opaque_y; ++y)
+        for (unsigned x = 0; x < c.vw; ++x) {
+            uint32_t px = surf[(size_t)y * c.vw + x];
+            if (px & 0xFFu) c.fb[((size_t)by + y) * c.vw + x] = px;
+        }
+    for (unsigned y = opaque_y; y < bh; ++y)
+        memcpy(c.fb + ((size_t)by + y) * c.vw, surf + (size_t)y * c.vw,
+               (size_t)c.vw * sizeof(uint32_t));
+    if (ui->show_minimap)
+        draw_minimap_footprint(c, lay->minimap, w, &ui->cam,
+                               lay->bottom_bar.y > 0 ? (unsigned)lay->bottom_bar.y : c.vh);
 }
 
 static void prod_row(canvas c, smac_ui_rect r, const char *s, int selected)
@@ -1613,9 +1819,14 @@ static void draw_base_dock(canvas c, const smac_ui_layout *lay, const smac_ui_st
     else snprintf(s, sizeof s, "%zu UNITS", supported);
     console_label_colored(c, scale, 792, 224, 1006, 240, s,
                           SMAC_ISO_FONT_UI, 0x91AECEFFu, 1);
-    if (c.assets && c.assets->console_bezel.rgba)
-        smac_iso_blit_sprite(c.fb, c.vw, c.vh, &c.assets->console_bezel,
-                             dock.x, dock.y, (uint32_t)dock.w, (uint32_t)dock.h);
+    if (c.assets && c.assets->console_bezel.rgba) {
+        if (dock.x == 0 && (unsigned)dock.w == c.vw && dock.h > 0)
+            smac_iso_blit_console_bezel(c.assets, c.fb, c.vw, c.vh, dock.y,
+                                        (uint32_t)dock.w, (uint32_t)dock.h);
+        else
+            smac_iso_blit_sprite(c.fb, c.vw, c.vh, &c.assets->console_bezel,
+                                 dock.x, dock.y, (uint32_t)dock.w, (uint32_t)dock.h);
+    }
 }
 
 static void draw_base(canvas c, const smac_ui_layout *lay, const smac_ui_state *ui,
@@ -2152,6 +2363,7 @@ static void draw_cheat_sheet(canvas c, const smac_ui_state *ui)
 int smac_ui_render(smac_ui_state *ui, const smac_world *w, smac_iso_assets *assets,
                    uint32_t *fb, unsigned vw, unsigned vh)
 {
+    if (assets) assets->last_frame_has_ui_anim = 0u;
     if (!ui || !w || !assets || !fb || vw == 0 || vh == 0) return -1;
     if (vw > SIZE_MAX / sizeof *fb / vh) return -1;
     int ret = 0;
@@ -2293,7 +2505,7 @@ int smac_ui_render(smac_ui_state *ui, const smac_world *w, smac_iso_assets *asse
             }
         }
     }
-    smac_ui_apply_shader_fb(fb, vw, vh, ui->prefs.shader_mode);
+    if (!ui->gpu_shader_active) smac_ui_apply_shader_fb(fb, vw, vh, ui->prefs.shader_mode);
     return ret;
 }
 

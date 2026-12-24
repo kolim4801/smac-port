@@ -16,6 +16,7 @@ enum {
     SMAC_AUDIO_CHANNELS = 2u,
     SMAC_AUDIO_MAX_VOICES = 24u,
     SMAC_AUDIO_CACHE_SLOTS = 64u,
+    SMAC_AUDIO_RELOAD_QUEUE_CAP = 16u,
     SMAC_AUDIO_CACHE_MAX_BYTES = 16u * 1024u * 1024u,
     SMAC_AUDIO_SPEECH_QUEUE_CAP = 8u,
     SMAC_AUDIO_EVENT_LOG_CAP = 128u,
@@ -91,6 +92,7 @@ typedef struct smac_audio_sample {
     size_t byte_size;
     uint64_t last_used;
     uint8_t used;
+    uint8_t pinned;
 } smac_audio_sample;
 
 typedef struct smac_audio_voice {
@@ -130,6 +132,20 @@ typedef struct smac_audio_track_cursor {
     int8_t pan;
 } smac_audio_track_cursor;
 
+typedef struct smac_audio_pending_note {
+    uint64_t path_hash;
+    uint32_t theme_gen;
+    uint32_t note_gen;
+    uint32_t amb_flags;
+    uint32_t release_frames;
+    uint16_t gain;
+    uint8_t channel;
+    uint8_t key;
+    uint8_t track;
+    uint8_t retries;
+    int8_t pan;
+} smac_audio_pending_note;
+
 typedef struct smac_audio_amb_state {
     uint8_t active;
     uint8_t theme;
@@ -137,10 +153,13 @@ typedef struct smac_audio_amb_state {
     uint8_t fading_in;
     smac_amb amb;
     uint32_t theme_gen;
+    uint32_t note_gen_seq;
     uint32_t us_per_quarter;
     uint64_t tick_acc_rem;
     uint64_t current_tick;
     int32_t chan_program[16];
+    uint8_t key_held[16][16];
+    uint32_t key_note_gen[16][128];
     smac_audio_track_cursor tracks[SMAC_AMB_MAX_MIDI_TRACKS];
     uint32_t fade_pos;
     uint32_t fade_len;
@@ -156,6 +175,8 @@ typedef struct smac_audio_engine {
     size_t cache_bytes;
     size_t cache_limit_bytes;
     uint64_t cache_tick;
+    smac_audio_pending_note pending_notes[SMAC_AUDIO_RELOAD_QUEUE_CAP];
+    size_t pending_note_count;
     smac_audio_voice voices[SMAC_AUDIO_MAX_VOICES];
     uint64_t voice_tick;
     smac_audio_speech_item speech_queue[SMAC_AUDIO_SPEECH_QUEUE_CAP];
@@ -218,6 +239,7 @@ int smac_audio_load_amb(smac_audio_engine *eng, const uint8_t *data, size_t len,
                         smac_audio_theme theme_tag);
 int smac_audio_set_theme(smac_audio_engine *eng, smac_audio_theme theme);
 void smac_audio_stop_music(smac_audio_engine *eng);
+void smac_audio_service_reloads(smac_audio_engine *eng);
 
 size_t smac_audio_mix(smac_audio_engine *eng, int16_t *out_stereo, size_t frame_count);
 /* Caller holds the configured lock when using this entry point. */
@@ -236,6 +258,11 @@ static inline void audio_unlock(smac_audio_engine *eng)
         eng->unlock_fn(eng->lock_user);
 }
 void smac_audio_stop_music_unlocked(smac_audio_engine *eng);
+void smac_audio_unpin_all_unlocked(smac_audio_engine *eng);
+void smac_audio_set_sample_pin_unlocked(smac_audio_engine *eng, uint64_t path_hash, int pin);
+int smac_audio_preload_sample_pinned(smac_audio_engine *eng, uint64_t path_hash, int pin);
+void smac_audio_queue_pending_note_unlocked(smac_audio_engine *eng, const smac_audio_pending_note *note);
+void smac_audio_cancel_pending_note_unlocked(smac_audio_engine *eng, uint8_t channel, uint8_t key);
 void smac_audio_clear_speech_unlocked(smac_audio_engine *eng);
 int smac_audio_load_amb_unlocked(smac_audio_engine *eng, const uint8_t *data, size_t len,
                                  smac_audio_theme theme_tag);
@@ -245,6 +272,8 @@ void smac_audio_log_event(smac_audio_engine *eng, smac_audio_event_kind kind,
                           uint8_t channel, uint8_t key, uint8_t track,
                           int32_t program, uint64_t path_hash);
 const char *smac_audio_find_vfs_by_hash(const smac_vfs *vfs, uint64_t want_hash);
+int smac_audio_find_cached_sample(smac_audio_engine *eng, uint64_t path_hash);
+void smac_audio_preload_sample(smac_audio_engine *eng, uint64_t path_hash);
 int smac_audio_find_or_load_sample(smac_audio_engine *eng, uint64_t path_hash);
 int smac_audio_start_voice(smac_audio_engine *eng, int sample_slot,
                            uint64_t path_hash, int is_amb, uint8_t channel,

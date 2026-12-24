@@ -706,6 +706,8 @@ int smac_ui_handle_editor_map_event(smac_ui_state *ui, smac_world *w, smac_seats
         ui->screen = SMAC_UI_SCREEN_EDITOR; return 1;
     case SMAC_CMD_PAN: editor_pan(&ui->cam, w, (int32_t)ev->dx, (int32_t)ev->dy); return 1;
     case SMAC_CMD_ZOOM: case SMAC_CMD_ZOOM_IN: case SMAC_CMD_ZOOM_OUT: {
+        ui->cam_zoom_tw = ui->cam_zoom_prev_tw = 0.0f;
+        ui->cam_zoom_base_tw = 0u;
         float width = ui->cam.tile_w;
         if (ev->cmd == SMAC_CMD_ZOOM) width *= ev->zoom;
         else width += ev->cmd == SMAC_CMD_ZOOM_IN ? 16 : -16;
@@ -759,11 +761,12 @@ int smac_ui_handle_editor_map_event(smac_ui_state *ui, smac_world *w, smac_seats
             }
             return 1;
         }
-        smac_iso_camera cam = ui->cam;
-        if (ui->cam_smooth_enabled) { cam.pan_px_x += ui->disp_glide_px_x; cam.pan_px_y += ui->disp_glide_px_y; }
-        cam.view_h = (lay->has_console && lay->bottom_bar.y > 0) ? (uint16_t)lay->bottom_bar.y : 0;
+        smac_iso_camera cam;
+        smac_ui_display_camera(ui, lay, ui->viewport_w, ui->viewport_h, &cam);
+        int32_t bx = px, by = py;
+        smac_ui_unzoom_map_point(ui, lay, ui->viewport_w, ui->viewport_h, px, py, &bx, &by);
         if (smac_iso_pick_tile(w, &cam, ui->editor_omniscient ? 0 : ui->viewer_faction,
-                               ui->viewport_w, ui->viewport_h, px, py, &tx, &ty)) return 0;
+                               ui->viewport_w, ui->viewport_h, bx, by, &tx, &ty)) return 0;
         smac_ui_center_on(ui, w, tx, ty);
         return paint_tile(ui, w, seats_opt, tx, ty);
     }

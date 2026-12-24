@@ -23,6 +23,7 @@
 #include <ctype.h>
 #include <errno.h>
 #include <inttypes.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -35,6 +36,8 @@ struct app {
   smac_session session;
   SDL_AudioDeviceID audio_dev;
   int has_session;
+  uint8_t synced_shader_mode;
+  int zoom_was_active;
   int dirty;
   int uploaded;
   uint32_t *prev_fb;
@@ -138,6 +141,19 @@ static void sync_input_map_mode(struct app *a)
                           !a->session.ui.cheat_sheet_open);
 }
 
+static void sync_shader_mode(struct app *a)
+{
+  if (a && a->has_session && a->ren && a->session.ui.gpu_shader_active &&
+      a->synced_shader_mode != a->session.ui.prefs.shader_mode) {
+    (void)smac_renderer_set_shader_mode(a->ren, a->session.ui.prefs.shader_mode);
+    a->synced_shader_mode = a->session.ui.prefs.shader_mode;
+    a->dirty = 1;
+    a->uploaded = 0;
+    a->has_prev_fb = 0;
+    a->movie_bar_valid = 0;
+  }
+}
+
 static void on_event(void *user, const void *sdl_event)
 {
   struct app *a = user;
@@ -179,6 +195,7 @@ static void on_event(void *user, const void *sdl_event)
 
     if (sc == SDL_SCANCODE_F11 && (mods & KMOD_SHIFT)) {
       a->session.ui.prefs.shader_mode = (uint8_t)((a->session.ui.prefs.shader_mode + 1u) % 3u);
+      sync_shader_mode(a);
       snprintf(a->session.ui.status_msg, sizeof a->session.ui.status_msg, "Shader: Sharp/Integer/CRT");
       a->dirty = 1;
       return;
@@ -221,6 +238,12 @@ static void on_event(void *user, const void *sdl_event)
           smac_ui_state *ui = &a->session.ui;
           smac_ui_layout lay;
           smac_ui_compute_layout_for_ui(ui, ui->viewport_w, ui->viewport_h, &lay);
+          if (ui->gpu_zoom_preview && !ui->editor_paint_mode && lay.has_console && lay.top_bar.h == 0 && lay.console_panel.y > 0) {
+            unsigned base = (unsigned)old_tw < ui->cam.tile_w ? (unsigned)old_tw : ui->cam.tile_w;
+            if (ui->cam_zoom_base_tw >= 40u && ui->cam_zoom_base_tw < base)
+              base = ui->cam_zoom_base_tw;
+            ui->cam_zoom_base_tw = base;
+          } else { ui->cam_zoom_base_tw = 0u; }
           int vis_h = (lay.has_console && lay.bottom_bar.y > 0) ? lay.bottom_bar.y : (int)ui->viewport_h;
           ui->cam_zoom_tw = ui->cam_zoom_tw > 0.0f ? ui->cam_zoom_tw : (float)old_tw;
           ui->cam_zoom_prev_tw = ui->cam_zoom_tw;
@@ -253,15 +276,20 @@ static void on_tick(void *user, uint32_t index)
   apply_pending_resize(a);
   (void)index;
   if (a->has_session) {
+    smac_audio_service_reloads(&a->session.audio);
     ++a->session.ui.anim_tick;
     uint32_t dt_ms = (index % 3u) == 0u ? 16u : 17u;
     if (smac_session_tick(&a->session, dt_ms) > 0)
       a->dirty = 1;
+    const smac_iso_assets *as = &a->session.assets;
     if (a->session.ui.screen == SMAC_UI_SCREEN_MAP &&
         !a->session.movie.active &&
-        (a->session.assets.voxel_bake_deferred ||
-         (a->session.ui.anim_tick % 6u) == 0u ||
-         (a->session.ui.anim_tick % 4u) == 0u))
+        (as->voxel_bake_deferred ||
+         ((a->session.ui.anim_tick % 6u) == 0u &&
+          (as->last_frame_has_water_anim || as->last_frame_has_unit_anim ||
+           as->last_frame_has_ui_anim)) ||
+         ((a->session.ui.anim_tick % 4u) == 0u &&
+          (as->last_frame_cursor_visible || as->last_frame_has_mono_anim))))
       a->dirty = 1;
   }
   /* time-driven input (touch long-press) + drain the command stream */
@@ -278,6 +306,7 @@ static void on_tick(void *user, uint32_t index)
     if (a->has_session) {
       if (smac_session_handle_event(&a->session, smac_input_seats(a->input), &ev) > 0)
         a->dirty = 1;
+      sync_shader_mode(a);
       if (a->session.ui.quit_requested) {
         SDL_Event q;
 
@@ -287,19 +316,38 @@ static void on_tick(void *user, uint32_t index)
       }
     }
   }
+  if (a->has_session) {
+    float tw = (float)(a->session.ui.cam.tile_w ? a->session.ui.cam.tile_w : SMAC_ISO_DEFAULT_TILE_W);
+    float scale = (tw / 80.0f) * sqrtf((float)a->session.vw / 1024.0f);
+    smac_input_set_pan_scale(a->input, scale < 0.75f ? 0.75f : (scale > 2.0f ? 2.0f : scale));
+    if (!a->dirty && a->session.ui.screen == SMAC_UI_SCREEN_MAP &&
+        !a->session.movie.active && !a->session.ui.ai_turn_pending) {
+      smac_ui_layout lay;
+      smac_iso_camera pcam;
+      smac_ui_compute_layout_for_ui(&a->session.ui, a->session.vw, a->session.vh, &lay);
+      smac_ui_display_camera(&a->session.ui, &lay, a->session.vw, a->session.vh, &pcam);
+      int pviewer = a->session.ui.reveal_map ? 0 : a->session.ui.viewer_faction;
+      (void)smac_iso_prebake_idle_unit(&a->session.world, &a->session.assets, &pcam,
+                                       pviewer, a->session.vw, a->session.vh);
+    }
+  }
   if (a->has_session && a->session.ui.screenshot_requested) {
     char path[1024];
-
+    uint8_t shader = a->session.ui.gpu_shader_active;
+    uint8_t zoom = a->session.ui.gpu_zoom_preview;
     a->session.ui.screenshot_requested = 0;
-    if (a->dirty || a->session.movie.active) {
-      a->uploaded = 0;
-      if (smac_session_render(&a->session) == 0)
-        a->dirty = 0;
-    }
+    a->session.ui.gpu_shader_active = 0;
+    a->session.ui.gpu_zoom_preview = 0;
+    int rendered = smac_session_render(&a->session) == 0;
+    a->session.ui.gpu_shader_active = shader;
+    a->session.ui.gpu_zoom_preview = zoom;
+    a->uploaded = 0;
+    a->has_prev_fb = 0;
+    a->dirty = 1;
     if (snprintf(path, sizeof(path), "smac-shot-%u-%u.ppm",
                  (unsigned)a->session.world.turn,
                  (unsigned)a->session.ui.anim_tick) < (int)sizeof(path)) {
-      if (smac_session_write_ppm(&a->session, path) == 0)
+      if (rendered && smac_session_write_ppm(&a->session, path) == 0)
         snprintf(a->session.ui.status_msg, sizeof a->session.ui.status_msg, "Screenshot saved");
       else
         snprintf(a->session.ui.status_msg, sizeof a->session.ui.status_msg, "Screenshot failed");
@@ -315,7 +363,9 @@ static void on_render(void *user, double alpha)
   if (a->has_session) {
     smac_session *s = &a->session;
     unsigned vw = s->vw, vh = s->vh;
-    if (s->movie.active && s->movie.rgba_buf && s->ui.prefs.shader_mode == 0u) {
+    const uint8_t *raw = smac_movie_frame_rgba32(&s->movie);
+    if (s->movie.active && raw && (s->ui.gpu_shader_active || s->ui.prefs.shader_mode == 0u)) {
+      a->zoom_was_active = 0;
       int32_t dx, dy;
       uint32_t dw, dh, bar_h;
       if (!a->dirty && a->uploaded) {
@@ -341,9 +391,9 @@ static void on_render(void *user, double alpha)
             a->movie_bar_paused = s->movie.paused;
             a->movie_bar_valid = 1;
           }
-          if (smac_renderer_draw_video(a->ren, s->movie.rgba_buf, s->movie.width,
+          if (smac_renderer_draw_video_rgba32(a->ren, raw, s->movie.width,
                                        s->movie.height, dx, dy, dw, dh,
-                                       bar_h ? a->movie_bar_fb : NULL, bar_h) == 0 &&
+                                       bar_h ? a->movie_bar_fb : NULL, bar_h, 1) == 0 &&
               smac_renderer_present(a->ren) == 0) {
             a->dirty = 0;
             a->uploaded = 1;
@@ -355,15 +405,56 @@ static void on_render(void *user, double alpha)
       }
     }
     const smac_ui_state *ui = &a->session.ui;
+    float a_clamped = (float)fmax(0.0, fmin(1.0, alpha));
+    int gpu_zoom_on = !s->movie.active && smac_ui_gpu_zoom_params(ui, NULL, vw, vh, a_clamped,
+                                                                  NULL, NULL, NULL, NULL, NULL, NULL);
     int interp_active = ui->cam_smooth_enabled && ui->screen == SMAC_UI_SCREEN_MAP &&
                         !a->session.movie.active &&
                         (ui->anim_unit_id != 0 || ui->cam_glide_x != 0.0f ||
                          ui->cam_glide_y != 0.0f || ui->cam_glide_prev_x != 0.0f ||
-                         ui->cam_glide_prev_y != 0.0f || ui->cam_zoom_tw > 0.0f ||
-                         ui->cam_zoom_prev_tw > 0.0f);
+                         ui->cam_glide_prev_y != 0.0f ||
+                         (!gpu_zoom_on && (ui->cam_zoom_tw > 0.0f ||
+                                                    ui->cam_zoom_prev_tw > 0.0f)));
     if ((a->dirty || interp_active) && smac_session_render_interp(&a->session, alpha) == 0) {
       a->dirty = 0;
       a->uploaded = 0;
+    }
+    if (gpu_zoom_on) {
+      smac_ui_layout lay;
+      smac_ui_compute_layout_for_ui(ui, vw, vh, &lay);
+      unsigned map_h;
+      float zscale;
+      if (smac_ui_gpu_zoom_params(ui, &lay, vw, vh, a_clamped, &map_h, &zscale,
+                                  NULL, NULL, NULL, NULL)) {
+        s->ui.render_alpha = a_clamped;
+        int upload = !a->uploaded || !a->zoom_was_active;
+        if (smac_renderer_draw_rgba_zoom(a->ren, upload ? s->fb : NULL, vw, vh, map_h,
+                                         zscale, ui->cam_zoom_anchor_x, ui->cam_zoom_anchor_y) == 0 &&
+            smac_renderer_present(a->ren) == 0) {
+          if (upload) {
+            if (!a->prev_fb || a->prev_vw != vw || a->prev_vh != vh) {
+              uint32_t *p = realloc(a->prev_fb, (size_t)vw * vh * sizeof(*p));
+              a->has_prev_fb = 0;
+              if (p) { a->prev_fb = p; a->prev_vw = vw; a->prev_vh = vh; }
+            }
+            if (a->prev_fb && a->prev_vw == vw && a->prev_vh == vh) {
+              memcpy(a->prev_fb, s->fb, (size_t)vw * vh * sizeof(*s->fb));
+              a->has_prev_fb = 1;
+            }
+          }
+          a->uploaded = 1;
+          a->zoom_was_active = 1;
+        } else {
+          a->uploaded = 0;
+          smac_log(SMAC_LOG_WARN, "render", "frame dropped (zoom draw/present)");
+        }
+        return;
+      }
+    }
+    if (a->zoom_was_active) {
+      a->uploaded = 0;
+      a->has_prev_fb = 0;
+      a->zoom_was_active = 0;
     }
     if (!a->uploaded) {
       const uint32_t *fb = s->fb;
@@ -377,34 +468,42 @@ static void on_render(void *user, double alpha)
         }
       }
       if (a->prev_fb && a->has_prev_fb && a->prev_vw == vw && a->prev_vh == vh) {
-        unsigned min_x = vw, min_y = vh, max_x = 0, max_y = 0;
-        int any_diff = 0;
+        struct smac_rect bands[4];
+        unsigned band_count = 0, last_y = 0;
         for (unsigned y = 0; y < vh; y++) {
           size_t row = (size_t)y * vw;
           if (memcmp(fb + row, a->prev_fb + row, (size_t)vw * sizeof(*fb)) == 0)
             continue;
-          any_diff = 1;
-          if (y < min_y) min_y = y;
-          max_y = y;
-          for (unsigned x = 0; x < vw; x++) {
-            if (fb[row + x] != a->prev_fb[row + x]) {
-              if (x < min_x) min_x = x;
-              if (x > max_x) max_x = x;
-            }
+          unsigned left = 0, right = vw - 1u;
+          while (left < vw && fb[row + left] == a->prev_fb[row + left]) left++;
+          while (right > left && fb[row + right] == a->prev_fb[row + right]) right--;
+          if (band_count == 0 || (y - last_y - 1u >= 16u && band_count < 4u)) {
+            bands[band_count++] = (struct smac_rect){left, y, right - left + 1u, 1u};
+          } else {
+            struct smac_rect *r = &bands[band_count - 1u];
+            unsigned max_x = r->x + r->w - 1u;
+            if (left < r->x) r->x = left;
+            if (right > max_x) max_x = right;
+            r->w = max_x - r->x + 1u;
+            r->h = y - r->y + 1u;
           }
+          last_y = y;
         }
-        if (!any_diff) {
+        if (band_count == 0) {
           if (smac_renderer_present_cached(a->ren) == 0) a->uploaded = 1;
           else smac_log(SMAC_LOG_WARN, "render", "frame dropped (cached present)");
           return;
         }
-        unsigned rw = max_x - min_x + 1u, rh = max_y - min_y + 1u;
-        if ((uint64_t)rw * rh * 4u <= (uint64_t)vw * vh * 3u &&
-            smac_renderer_draw_rgba_rect(a->ren, fb, vw, vh, min_x, min_y, rw, rh) == 0 &&
+        uint64_t area = 0;
+        for (unsigned i = 0; i < band_count; i++)
+          area += (uint64_t)bands[i].w * bands[i].h;
+        if (area * 4u <= (uint64_t)vw * vh * 3u &&
+            smac_renderer_draw_rgba_rects(a->ren, fb, vw, vh, bands, band_count) == 0 &&
             smac_renderer_present(a->ren) == 0) {
-          for (unsigned y = min_y; y <= max_y; y++)
-            memcpy(a->prev_fb + (size_t)y * vw + min_x, fb + (size_t)y * vw + min_x,
-                   (size_t)rw * sizeof(*fb));
+          for (unsigned i = 0; i < band_count; i++)
+            for (unsigned y = bands[i].y; y < bands[i].y + bands[i].h; y++)
+              memcpy(a->prev_fb + (size_t)y * vw + bands[i].x,
+                     fb + (size_t)y * vw + bands[i].x, (size_t)bands[i].w * sizeof(*fb));
           a->uploaded = 1;
           return;
         }
@@ -1137,6 +1236,10 @@ int main(int argc, char **argv)
     if (!headless && ticks == 0) {
       a.session.assets.voxel_bake_budget = 2u;
       a.session.ui.cam_smooth_enabled = 1u;
+      a.session.ui.gpu_shader_active = 1u;
+      a.session.ui.gpu_zoom_preview = 1u;
+      a.synced_shader_mode = a.session.ui.prefs.shader_mode;
+      (void)smac_renderer_set_shader_mode(a.ren, a.synced_shader_mode);
       a.session.ui.async_ai_turns = 1u;
       a.session.ui.ai_move_anim_enabled = 1u;
       smac_input_set_desktop_smooth(a.input, 1);
@@ -1175,7 +1278,16 @@ int main(int argc, char **argv)
   if (smac_platform_run(&cfg, &ran) != 0)
     rc = 1;
   if (rc == 0 && a.has_session && screenshot_path != NULL) {
-    if ((a.dirty || a.session.movie.active) && smac_session_render(&a.session) != 0) {
+    uint8_t shader = a.session.ui.gpu_shader_active;
+    uint8_t zoom = a.session.ui.gpu_zoom_preview;
+    a.session.ui.gpu_shader_active = 0;
+    a.session.ui.gpu_zoom_preview = 0;
+    int render_rc = smac_session_render(&a.session);
+    a.session.ui.gpu_shader_active = shader;
+    a.session.ui.gpu_zoom_preview = zoom;
+    a.uploaded = 0;
+    a.has_prev_fb = 0;
+    if (render_rc != 0) {
       smac_log(SMAC_LOG_ERROR, "render", "failed to render screenshot %s",
                screenshot_path);
       rc = 1;

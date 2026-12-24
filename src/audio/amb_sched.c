@@ -43,6 +43,7 @@ static void release_existing_amb_voices(smac_audio_engine *eng, uint32_t release
 
 static void reset_amb_tracks(smac_audio_amb_state *st)
 {
+    memset(st->key_held, 0, sizeof(st->key_held));
     st->current_tick = 0u;
     st->tick_acc_rem = 0u;
     int32_t def_prog = st->amb.program_count > 0u ? st->amb.programs[0].midi_program : 0;
@@ -97,6 +98,8 @@ void smac_audio_stop_music_unlocked(smac_audio_engine *eng)
 {
     if (!eng)
         return;
+    smac_audio_unpin_all_unlocked(eng);
+    eng->pending_note_count = 0u;
     for (size_t i = 0u; i < SMAC_AUDIO_MAX_VOICES; ++i) {
         if (eng->voices[i].active && eng->voices[i].is_amb)
             eng->voices[i].active = 0u;
@@ -117,6 +120,7 @@ void smac_audio_stop_music(smac_audio_engine *eng)
 static void install_amb_unlocked(smac_audio_engine *eng, smac_amb *parsed,
                                  smac_audio_theme theme_tag)
 {
+    eng->pending_note_count = 0u;
     release_existing_amb_voices(eng, SMAC_AUDIO_CROSSFADE_MS);
     smac_amb_free(&eng->music.amb);
     memset(&eng->music, 0, sizeof(eng->music));
@@ -133,6 +137,42 @@ static void install_amb_unlocked(smac_audio_engine *eng, smac_amb *parsed,
                          0u, 0, smac_audio_theme_hash(theme_tag));
 }
 
+static void preload_amb_samples(smac_audio_engine *eng, const smac_amb *parsed)
+{
+    uint64_t seen[SMAC_AUDIO_CACHE_SLOTS];
+    size_t seen_count = 0u;
+    size_t loaded = 0u;
+    if (!eng || !eng->vfs || !parsed)
+        return;
+    for (size_t p = 0u; p < parsed->program_count; ++p) {
+        const smac_amb_program *prog = &parsed->programs[p];
+        const smac_amb_keymap *keymap = NULL;
+        if (prog->has_keymap && prog->keymap_index >= 0 &&
+            (size_t)prog->keymap_index < parsed->keymap_count)
+            keymap = &parsed->keymaps[prog->keymap_index];
+        size_t count = keymap ? keymap->zone_count : 1u;
+        for (size_t i = 0u; i < count; ++i) {
+            size_t zone = keymap ? (size_t)keymap->zone_offset + i : 0u;
+            if (keymap && zone >= parsed->zone_count)
+                break;
+            const char *path = keymap ? parsed->zones[zone].wav_path : prog->name;
+            uint64_t hash = smac_audio_path_hash(path);
+            size_t j = 0u;
+            while (j < seen_count && seen[j] != hash)
+                ++j;
+            if (!hash || j < seen_count)
+                continue;
+            if (seen_count >= SMAC_AUDIO_CACHE_SLOTS)
+                return;
+            seen[seen_count++] = hash;
+            if (smac_audio_preload_sample_pinned(eng, hash, 1) == 0)
+                ++loaded;
+            if (loaded >= SMAC_AUDIO_CACHE_SLOTS - 8u || seen_count >= SMAC_AUDIO_CACHE_SLOTS)
+                return;
+        }
+    }
+}
+
 int smac_audio_load_amb_unlocked(smac_audio_engine *eng, const uint8_t *data, size_t len,
                         smac_audio_theme theme_tag)
 {
@@ -142,6 +182,7 @@ int smac_audio_load_amb_unlocked(smac_audio_engine *eng, const uint8_t *data, si
     if (smac_amb_parse(data, len, &parsed) != SMAC_AMB_OK)
         return -1;
 
+    smac_audio_unpin_all_unlocked(eng);
     install_amb_unlocked(eng, &parsed, theme_tag);
     return 0;
 }
@@ -155,6 +196,10 @@ int smac_audio_load_amb(smac_audio_engine *eng, const uint8_t *data, size_t len,
     if (smac_amb_parse(data, len, &parsed) != SMAC_AMB_OK)
         return -1;
     audio_lock(eng);
+    smac_audio_unpin_all_unlocked(eng);
+    audio_unlock(eng);
+    preload_amb_samples(eng, &parsed);
+    audio_lock(eng);
     install_amb_unlocked(eng, &parsed, theme_tag);
     audio_unlock(eng);
     return 0;
@@ -166,6 +211,8 @@ int smac_audio_set_theme(smac_audio_engine *eng, smac_audio_theme theme)
         return -1;
     audio_lock(eng);
     if (theme == SMAC_AUDIO_THEME_NONE) {
+        smac_audio_unpin_all_unlocked(eng);
+        eng->pending_note_count = 0u;
         release_existing_amb_voices(eng, SMAC_AUDIO_CROSSFADE_MS);
         smac_amb_free(&eng->music.amb);
         memset(&eng->music, 0, sizeof(eng->music));
@@ -192,6 +239,10 @@ int smac_audio_set_theme(smac_audio_engine *eng, smac_audio_theme theme)
     if (rc != SMAC_AMB_OK)
         return -1;
     audio_lock(eng);
+    smac_audio_unpin_all_unlocked(eng);
+    audio_unlock(eng);
+    preload_amb_samples(eng, &parsed);
+    audio_lock(eng);
     if (eng->music.active && eng->music.theme == (uint8_t)theme) {
         smac_amb_free(&parsed);
         audio_unlock(eng);
@@ -206,6 +257,11 @@ static void handle_note_on(smac_audio_engine *eng, uint8_t track, uint8_t ch,
                            uint8_t key, uint8_t vel, int8_t pan)
 {
     smac_audio_amb_state *st = &eng->music;
+    uint32_t note_gen = ++st->note_gen_seq;
+    if (note_gen == 0u)
+        note_gen = ++st->note_gen_seq;
+    st->key_note_gen[ch & 15u][key & 127u] = note_gen;
+    st->key_held[ch & 15u][(key & 127u) >> 3] |= (uint8_t)(1u << (key & 7u));
     const smac_amb_program *prog = smac_amb_find_program(&st->amb, st->chan_program[ch & 15u]);
     if (!prog)
         return;
@@ -230,17 +286,24 @@ static void handle_note_on(smac_audio_engine *eng, uint8_t track, uint8_t ch,
     }
 
     uint64_t hash = smac_audio_path_hash(wav_path);
-    int sslot = smac_audio_find_or_load_sample(eng, hash);
+    int sslot = eng->lock_fn ? smac_audio_find_cached_sample(eng, hash)
+                             : smac_audio_find_or_load_sample(eng, hash);
+    uint16_t gain = (uint16_t)((uint32_t)vel * 256u / 127u);
+    if (gain == 0u)
+        gain = 1u;
+    uint32_t rframes = (uint32_t)((uint64_t)release_ms * SMAC_AUDIO_SAMPLE_RATE / 1000u);
+    if (!rframes)
+        rframes = 1u;
     if (sslot >= 0) {
-        uint16_t gain = (uint16_t)((uint32_t)vel * 256u / 127u);
-        if (gain == 0u)
-            gain = 1u;
         int vslot = smac_audio_start_voice(eng, sslot, hash, 1, ch, key, track,
                                            amb_flags, pan, gain);
-        if (vslot >= 0) {
-            uint32_t rframes = (uint32_t)((uint64_t)release_ms * SMAC_AUDIO_SAMPLE_RATE / 1000u);
-            eng->voices[vslot].release_frames = rframes ? rframes : 1u;
-        }
+        if (vslot >= 0)
+            eng->voices[vslot].release_frames = rframes;
+    } else if (eng->lock_fn && hash != 0u) {
+        smac_audio_pending_note note = {.path_hash = hash, .theme_gen = st->theme_gen,
+            .note_gen = note_gen, .amb_flags = amb_flags, .release_frames = rframes, .gain = gain,
+            .channel = ch, .key = key, .track = track, .pan = pan};
+        smac_audio_queue_pending_note_unlocked(eng, &note);
     }
     smac_audio_log_event(eng, SMAC_AUDIO_EV_NOTE_ON, ch, key, track,
                          prog->midi_program, hash);
@@ -249,6 +312,8 @@ static void handle_note_on(smac_audio_engine *eng, uint8_t track, uint8_t ch,
 static void handle_note_off(smac_audio_engine *eng, uint8_t track, uint8_t ch,
                             uint8_t key)
 {
+    eng->music.key_held[ch & 15u][(key & 127u) >> 3] &= (uint8_t)~(1u << (key & 7u));
+    smac_audio_cancel_pending_note_unlocked(eng, ch, key);
     for (size_t i = 0u; i < SMAC_AUDIO_MAX_VOICES; ++i) {
         smac_audio_voice *v = &eng->voices[i];
         if (!v->active || !v->is_amb || v->releasing ||

@@ -234,11 +234,23 @@ typedef struct smac_ui_state {
     uint8_t ai_move_anim_enabled;
     uint8_t ai_move_anims_this_turn;
     smac_ai_turn_slice ai_slice;
+    float pan_rem_x, pan_rem_y;
+    uint8_t gpu_shader_active;
+    uint8_t gpu_zoom_preview;
+    uint16_t cam_zoom_base_tw;
 } smac_ui_state;
 
 typedef struct smac_ui_layout smac_ui_layout;
 void smac_ui_display_camera(const smac_ui_state *ui, const smac_ui_layout *lay,
                             unsigned vw, unsigned vh, smac_iso_camera *out);
+int smac_ui_gpu_zoom_params(const smac_ui_state *ui, const smac_ui_layout *lay,
+                            unsigned vw, unsigned vh, float alpha,
+                            unsigned *out_map_h, float *out_zscale,
+                            int *out_src_x, int *out_src_y,
+                            int *out_src_w, int *out_src_h);
+void smac_ui_unzoom_map_point(const smac_ui_state *ui, const smac_ui_layout *lay,
+                              unsigned vw, unsigned vh, int32_t px, int32_t py,
+                              int32_t *out_x, int32_t *out_y);
 
 void smac_ui_init(smac_ui_state *ui, const smac_world *w, smac_seats *seats_opt,
                   unsigned vw, unsigned vh);

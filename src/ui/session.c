@@ -52,20 +52,7 @@ static const uint64_t model_hashes[SMAC_ISO_MODEL_COUNT] = {
 
 static const char *find_by_hash(const smac_vfs *vfs, uint64_t want)
 {
-    size_t count = smac_vfs_count(vfs);
-    for (size_t i = 0; i < count; ++i) {
-        const char *path = smac_vfs_entry_path(vfs, i);
-        const unsigned char *p = (const unsigned char *)path;
-        uint64_t hash = 14695981039346656037ULL;
-        for (; *p; ++p) {
-            unsigned char c = *p;
-            if (c >= 0x41 && c <= 0x5a) c += 0x20;
-            hash ^= c;
-            hash *= 1099511628211ULL;
-        }
-        if (hash == want) return path;
-    }
-    return NULL;
+    return smac_vfs_find_by_hash(vfs, want);
 }
 
 static int load_optional_script(const smac_vfs *vfs, uint64_t hash,
@@ -720,8 +707,12 @@ int smac_session_format_scenario_msg(const smac_session *s, smac_scenario_msg_ki
 int smac_session_render(smac_session *s)
 {
     if (!s || !s->loaded || !s->fb) return -1;
-    if (s->movie.active)
-        return smac_movie_render(&s->movie, s->fb, s->vw, s->vh, &s->assets);
+    if (s->movie.active) {
+        int rc = smac_movie_render(&s->movie, s->fb, s->vw, s->vh, &s->assets);
+        if (rc == 0 && !s->ui.gpu_shader_active && s->ui.prefs.shader_mode != 0u)
+            smac_ui_apply_shader_fb(s->fb, s->vw, s->vh, s->ui.prefs.shader_mode);
+        return rc;
+    }
     return smac_ui_render(&s->ui, &s->world, &s->assets, s->fb, s->vw, s->vh);
 }
 

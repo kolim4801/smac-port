@@ -53,6 +53,9 @@ typedef struct smac_movie_player {
     size_t src_len;
     uint32_t *rgba_buf;
     size_t rgba_cap_pixels;
+    uint8_t *rgba32_buf;
+    size_t rgba32_cap_bytes;
+    int rgba_buf_synced;
     uint16_t width;
     uint16_t height;
     uint32_t frame_delay_ms;
@@ -74,6 +77,7 @@ uint64_t smac_movie_index_lookup(const smac_movie_index *idx, int32_t project_in
 
 void smac_movie_init(smac_movie_player *mp);
 void smac_movie_close(smac_movie_player *mp);
+const uint8_t *smac_movie_frame_rgba32(const smac_movie_player *mp);
 int smac_movie_open_wve(smac_movie_player *mp, const uint8_t *data, size_t len,
                         smac_audio_engine *audio);
 int smac_movie_open_flc(smac_movie_player *mp, const uint8_t *data, size_t len);

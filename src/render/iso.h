@@ -161,6 +161,7 @@ typedef struct smac_iso_assets {
     smac_cvr models[SMAC_ISO_MODEL_COUNT];
     uint8_t has_model[SMAC_ISO_MODEL_COUNT];
     smac_voxel_cache voxel_cache;
+    smac_voxel_cache ui_voxel_cache;
     uint8_t voxel_bake_budget;      /* 0 = unlimited; >0 caps misses baked per frame */
     uint8_t voxel_bakes_this_frame;
     uint8_t voxel_bake_deferred;
@@ -176,6 +177,14 @@ typedef struct smac_iso_assets {
     uint32_t faction_assets_gen;
     smac_iso_sprite console_bezel;
     uint32_t *console_scaled_rgba;
+    uint32_t *console_surface_rgba;
+    size_t console_surface_cap;
+    unsigned console_surface_w, console_surface_h;
+    int32_t console_surface_y;
+    uint64_t console_surface_key;
+    uint8_t console_surface_valid;
+    uint8_t last_frame_has_water_anim, last_frame_has_mono_anim;
+    uint8_t last_frame_has_unit_anim, last_frame_has_ui_anim, last_frame_cursor_visible;
     uint8_t *console_row_opaque;
     unsigned console_scaled_w, console_scaled_h;
     uint32_t console_assets_gen, console_scaled_gen;
@@ -304,6 +313,8 @@ int smac_iso_pick_tile(const smac_world *w, const smac_iso_camera *cam,
                        int32_t *out_ty);
 void smac_iso_prewarm(const smac_world *w, smac_iso_assets *assets,
                       const smac_iso_camera *cam, uint8_t viewer_faction, unsigned vw, unsigned vh);
+int smac_iso_prebake_idle_unit(const smac_world *w, smac_iso_assets *assets,
+                               const smac_iso_camera *cam, uint8_t viewer_faction, unsigned vw, unsigned vh);
 void smac_iso_prewarm_fonts(smac_iso_assets *assets);
 uint64_t smac_iso_world_terrain_hash(const smac_world *w, uint8_t viewer_faction);
 /* Renders the isometric world from viewer_faction's perspective (0 = full observer).

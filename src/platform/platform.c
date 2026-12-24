@@ -14,6 +14,19 @@
 
 static SDL_Window *g_window;
 
+static double query_display_dt(SDL_Window *win, double fallback_dt)
+{
+  SDL_DisplayMode mode;
+  int di = SDL_GetWindowDisplayIndex(win);
+
+  if (!(di >= 0 && SDL_GetCurrentDisplayMode(di, &mode) == 0 &&
+        mode.refresh_rate > 0) &&
+      (SDL_GetWindowDisplayMode(win, &mode) != 0 || mode.refresh_rate <= 0))
+    return fallback_dt;
+  double rdt = 1.0 / (double)mode.refresh_rate;
+  return rdt < fallback_dt ? rdt : fallback_dt;
+}
+
 const char *smac_platform_component(void)
 {
   return "platform";
@@ -108,13 +121,7 @@ int smac_platform_run(const smac_platform_cfg *cfg, uint32_t *ticks_run)
   }
 
   smac_tickloop_init(&tl, cfg->settings->tick_hz, cfg->settings->max_catchup);
-  SDL_DisplayMode mode;
-  double display_dt = tl.dt;
-  if (SDL_GetWindowDisplayMode(g_window, &mode) == 0 && mode.refresh_rate > 0) {
-    double rdt = 1.0 / (double)mode.refresh_rate;
-    if (rdt < display_dt)
-      display_dt = rdt;
-  }
+  double display_dt = query_display_dt(g_window, tl.dt);
   last = smac_platform_now_s();
 
   while (!quit && (cfg->max_ticks == 0 || done < cfg->max_ticks)) {
@@ -123,6 +130,14 @@ int smac_platform_run(const smac_platform_cfg *cfg, uint32_t *ticks_run)
     double fdt;
 
     while (SDL_PollEvent(&ev)) {
+      if (ev.type == SDL_WINDOWEVENT &&
+          (ev.window.event == SDL_WINDOWEVENT_MOVED ||
+           ev.window.event == SDL_WINDOWEVENT_SIZE_CHANGED
+#if SDL_VERSION_ATLEAST(2, 0, 18)
+           || ev.window.event == SDL_WINDOWEVENT_DISPLAY_CHANGED
+#endif
+          ))
+        display_dt = query_display_dt(g_window, tl.dt);
       if (cfg->on_event != NULL)
         cfg->on_event(cfg->user, &ev);
       if (ev.type == SDL_QUIT)
@@ -169,11 +184,15 @@ int smac_platform_run(const smac_platform_cfg *cfg, uint32_t *ticks_run)
       }
       if (!cfg->present_vsync || fast_vsync_frames >= 4) {
         double target_dt = cfg->present_vsync ? display_dt : tl.dt;
-        double leftover = target_dt - frame_dur;
-        if (leftover > 0.002)
-          SDL_Delay((Uint32)((leftover - 0.001) * 1000.0));
-        else if (leftover > 0.001)
-          SDL_Delay(1);
+        double target_end = frame_start + target_dt;
+        double leftover = target_end - smac_platform_now_s();
+        if (leftover > 0.0025)
+          SDL_Delay((Uint32)((leftover - 0.0015) * 1000.0));
+        double spin_start = smac_platform_now_s();
+        double spin_limit = spin_start + 0.0025;
+        if (target_end < spin_limit)
+          spin_limit = target_end;
+        while (smac_platform_now_s() < spin_limit) { /* short sub-ms tail */ }
       }
     }
   }

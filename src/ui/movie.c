@@ -133,7 +133,17 @@ void smac_movie_close(smac_movie_player *mp)
     else if (mp->kind == SMAC_MOVIE_FLC) smac_flc_close(&mp->flc);
     free(mp->src_buf);
     free(mp->rgba_buf);
+    free(mp->rgba32_buf);
     memset(mp, 0, sizeof *mp);
+}
+
+const uint8_t *smac_movie_frame_rgba32(const smac_movie_player *mp)
+{
+    if (!mp || !mp->active || !mp->width || !mp->height) return NULL;
+    if (mp->kind == SMAC_MOVIE_WVE)
+        return mp->wve.has_frame ? mp->wve.rgba : NULL;
+    if (mp->kind == SMAC_MOVIE_FLC) return mp->rgba32_buf;
+    return NULL;
 }
 
 static uint32_t delay_or_default(uint32_t d)
@@ -153,9 +163,7 @@ static int decode_wve_frame(smac_movie_player *mp)
     if (rc != SMAC_WVE_OK || !mp->wve.has_frame || !mp->wve.rgba)
         return -1;
 
-    size_t pixels = (size_t)mp->width * (size_t)mp->height;
-    if (pixels > mp->rgba_cap_pixels) return -1;
-    pack_rgba_bytes(mp->wve.rgba, pixels, mp->rgba_buf);
+    mp->rgba_buf_synced = 0;
     mp->frame_delay_ms = delay_or_default(mp->wve.frame_delay_ms);
     ++mp->frames_shown;
     return 0;
@@ -170,10 +178,10 @@ static int decode_flc_frame(smac_movie_player *mp)
     }
     if (smac_flc_next_frame(&mp->flc) != 0) return -1;
     size_t pixels = (size_t)mp->width * (size_t)mp->height;
-    if (pixels > mp->rgba_cap_pixels) return -1;
-    if (smac_flc_to_rgba32(&mp->flc, (uint8_t *)mp->rgba_buf, pixels * 4u) != 0)
+    if (pixels > SIZE_MAX / 4u || pixels * 4u > mp->rgba32_cap_bytes) return -1;
+    if (smac_flc_to_rgba32(&mp->flc, mp->rgba32_buf, pixels * 4u) != 0)
         return -1;
-    pack_rgba_bytes((const unsigned char *)mp->rgba_buf, pixels, mp->rgba_buf);
+    mp->rgba_buf_synced = 0;
     mp->frame_delay_ms = delay_or_default(mp->flc.frame_delay_ms);
     ++mp->frames_shown;
     return 0;
@@ -198,16 +206,9 @@ int smac_movie_open_wve(smac_movie_player *mp, const uint8_t *data, size_t len,
         smac_movie_close(mp);
         return -1;
     }
-    size_t rgba_bytes = pixels * sizeof(uint32_t);
-    mp->rgba_buf = calloc(pixels, sizeof(uint32_t));
-    if (!mp->rgba_buf) {
-        smac_movie_close(mp);
-        return -1;
-    }
-    mp->rgba_cap_pixels = pixels;
     mp->width = mp->wve.width;
     mp->height = mp->wve.height;
-    mp->mem_bytes = len + rgba_bytes;
+    mp->mem_bytes = len;
     mp->active = 1;
     mp->paused = 0;
     mp->finished = 0;
@@ -240,16 +241,15 @@ int smac_movie_open_flc(smac_movie_player *mp, const uint8_t *data, size_t len)
         smac_movie_close(mp);
         return -1;
     }
-    size_t rgba_bytes = pixels * sizeof(uint32_t);
-    mp->rgba_buf = calloc(pixels, sizeof(uint32_t));
-    if (!mp->rgba_buf) {
+    mp->rgba32_buf = calloc(pixels, 4u);
+    if (!mp->rgba32_buf) {
         smac_movie_close(mp);
         return -1;
     }
-    mp->rgba_cap_pixels = pixels;
+    mp->rgba32_cap_bytes = pixels * 4u;
     mp->width = mp->flc.width;
     mp->height = mp->flc.height;
-    mp->mem_bytes = len + rgba_bytes;
+    mp->mem_bytes = len + mp->rgba32_cap_bytes;
     mp->active = 1;
     mp->paused = 0;
     mp->finished = 0;
@@ -381,14 +381,26 @@ int smac_movie_render(const smac_movie_player *mp, uint32_t *fb,
     uint32_t dw, dh, bar_h;
     if (!mp || !fb || vw == 0u || vh == 0u) return -1;
     smac_iso_draw_rect(fb, vw, vh, 0, 0, (int32_t)vw, (int32_t)vh, 0x04070BFFu);
-    if (!mp->rgba_buf || smac_movie_layout(mp, vw, vh, &dx, &dy, &dw, &dh, &bar_h) != 0)
+    const uint8_t *raw = smac_movie_frame_rgba32(mp);
+    if (!raw || smac_movie_layout(mp, vw, vh, &dx, &dy, &dw, &dh, &bar_h) != 0)
         return 0;
+    size_t pixels = (size_t)mp->width * (size_t)mp->height;
+    uint32_t *tmp = NULL;
+    uint32_t *rgba = mp->rgba_buf;
+    if (!rgba || !mp->rgba_buf_synced || mp->rgba_cap_pixels < pixels) {
+        if (pixels > SIZE_MAX / sizeof *tmp) return 0;
+        tmp = malloc(pixels * sizeof *tmp);
+        if (!tmp) return 0;
+        pack_rgba_bytes(raw, pixels, tmp);
+        rgba = tmp;
+    }
     smac_iso_sprite frame = {
-        .rgba = mp->rgba_buf,
+        .rgba = rgba,
         .w = mp->width,
         .h = mp->height
     };
     smac_iso_blit_sprite(fb, vw, vh, &frame, dx, dy, (uint32_t)dw, (uint32_t)dh);
+    free(tmp);
 
     if (bar_h)
         smac_movie_render_bar(mp, fb + (size_t)(vh - bar_h) * vw, vw, bar_h, assets);
