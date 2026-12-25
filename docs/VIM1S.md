@@ -143,4 +143,9 @@ Physical VIM1S (`vim1s`, `Linux vim1s-console 7.0.0+ #3 SMP PREEMPT aarch64`, 19
 
 ## 8. Sustained hardware status
 
-While `v0.2.2` real owner-corpus benchmarks, live Wayland GLES2, and the 10-minute (`607s`) sustained run are **Verified**, the separate 60-minute sustained thermal/memory soak under `L4-14`/`L5-07` has not been run yet and remains **Open**.
+The 60-minute sustained thermal/memory soak under `L4-14`/`L5-07` is **Verified** on physical Khadas VIM1S on 2026-12-25, using `v0.3.1` commit `e7e85a5` and `Linux vim1s-console 7.0.0+ #3 SMP PREEMPT aarch64`. The `172.4M` core GOG owner corpus was staged in `/tmp/smac-v031-soak/owner` and removed immediately afterwards.
+
+- Pre-soak: `--version` `0.3.1`; `test_components` `33 checks OK`; `SMAC_TEST_DATA_DIR=/tmp/smac-v031-soak/owner test_immersion` PASS; `--headless --replay 300` digest `bd2acc471cbbc983`.
+- Sustained run: `3606s`, `291/291` iterations, `failures=0`, alternating live Panfrost Wayland GLES2 (`--data-dir ... --ruleset smax --render gles2 --ticks 180 --smart-ai --bugfix-rules`) with headless `--replay 300`. All `291/291` passed with `rc_gl=0`, `warn_gl=0`, `rc_rp=0`, and `digest_ok=1` (`bd2acc471cbbc983`).
+- `thermal_zone0`: `42.7 C` (`42700`) start, `44.4 C` (`44400`) peak, `39.7 C` (`39700`) end; iteration range `40.2–44.4 C`, zero thermal throttling.
+- Memory: `MemAvailable` `1597.3 MiB` (`1597336 KiB`) start, `1581.7 MiB` (`1581692 KiB`) end, transient minimum `745.5 MiB` (`745476 KiB`); `free -m` `Mem` used range `92–257 MiB` of `1935 MiB`, zero unbounded leak.
