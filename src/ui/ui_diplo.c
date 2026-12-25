@@ -3,6 +3,7 @@
 
 #include <inttypes.h>
 #include <stdio.h>
+#include <string.h>
 
 enum { EC_STEP_COUNT = 5, MAP_MODE_COUNT = 4, TECH_LIMIT = 128 };
 
@@ -35,6 +36,13 @@ static uint8_t clamped_cursor(uint8_t cursor, uint8_t count)
 {
     if (!count) return 0;
     return cursor < count ? cursor : (uint8_t)(count - 1);
+}
+
+uint8_t smac_ui_diplo_target(const smac_ui_state *ui, const smac_world *w)
+{
+    uint8_t contacts[SMAC_SIM_MAX_FACTIONS];
+    uint8_t count = collect_contacts(w, w->active_faction, contacts);
+    return count ? contacts[clamped_cursor(ui->diplo_fac_cursor, count)] : 0;
 }
 
 static void reset_draft(smac_ui_state *ui)
@@ -119,6 +127,9 @@ static int16_t cycle_tech(const smac_world *w, uint8_t from, uint8_t to, int16_t
 
 static int diplo_status(smac_ui_state *ui, const char *message)
 {
+    if (!strncmp(message, "Cannot ", 7) || !strncmp(message, "No ", 3) ||
+        !strcmp(message, "Proposal unavailable") || !strcmp(message, "Respond to incoming offer first"))
+        smac_ui_emit_audio_cue(ui, SMAC_UI_CUE_INVALID_CMD);
     snprintf(ui->status_msg, sizeof ui->status_msg, "%s", message);
     return 1;
 }
@@ -272,7 +283,7 @@ static int select_pointer(smac_ui_state *ui, smac_world *w, smac_seats *seats_op
     return 0;
 }
 
-int smac_ui_handle_diplo_event(smac_ui_state *ui, smac_world *w, smac_seats *seats_opt,
+static int handle_diplo_event(smac_ui_state *ui, smac_world *w, smac_seats *seats_opt,
                                const smac_ui_layout *lay, const smac_input_event *ev)
 {
     if (!ui || !w || !lay || !ev) return 0;
@@ -420,7 +431,10 @@ void smac_ui_render_diplo(const smac_ui_state *ui, const smac_world *w,
         smac_ui_rect banner = {header.x + header.w - art_w, header.y, art_w, header.h};
         smac_ui_draw_panel(fb, vw, vh, banner, 0x09131EFFu, 0x314E2CFFu);
         smac_ui_rect image = {banner.x + 3, banner.y + 3, banner.w / 4 - 3, banner.h - 6};
-        smac_ui_draw_sprite_fit(fb, vw, vh, &art->portrait_diplo, image);
+        const smac_iso_sprite *portrait =
+            assets->active_portrait_flc.rgba && assets->active_portrait_faction == target
+                ? &assets->active_portrait_flc : &art->portrait_diplo;
+        smac_ui_draw_sprite_fit(fb, vw, vh, portrait, image);
         image.x = banner.x + banner.w / 4;
         image.w = banner.w / 2;
         smac_ui_draw_sprite_fit(fb, vw, vh, &art->diplo_landscape, image);
@@ -450,6 +464,36 @@ void smac_ui_render_diplo(const smac_ui_state *ui, const smac_world *w,
     else
         snprintf(label, sizeof label, "Credits %" PRId32 "  %s  Attitude %" PRId32,
                  credits, stance(w, fac, target), smac_world_faction_attitude(w, target, fac));
+    if (target && ui->diplo_flavour[0]) {
+        int32_t rows_bottom = lay->diplo_param_prev[SMAC_UI_DIPLO_PARAM_COUNT - 1].y +
+                              lay->diplo_param_prev[SMAC_UI_DIPLO_PARAM_COUNT - 1].h;
+        if (count) {
+            unsigned last = count < SMAC_UI_DIPLO_VISIBLE_FACS
+                ? (unsigned)count - 1u : SMAC_UI_DIPLO_VISIBLE_FACS - 1u;
+            smac_ui_rect row = lay->diplo_fac_rows[last];
+            if (row.y + row.h > rows_bottom) rows_bottom = row.y + row.h;
+        }
+        int32_t strip_h = smac_iso_font_line_height(assets, SMAC_ISO_FONT_UI) + 2;
+        int32_t gap = lay->diplo_btns[0].y - rows_bottom;
+        smac_ui_rect quote = {panel.x + 20, lay->diplo_btns[0].y - strip_h - 2,
+                              panel.w - 40, strip_h};
+        if (gap < strip_h + 4) {
+            if (strip_h > header.h / 2) strip_h = header.h / 2;
+            header.h -= strip_h;
+            quote = (smac_ui_rect){header.x, header.y + header.h, header.w, strip_h};
+        }
+        if (quote.w > 8 && quote.h >= 7) {
+            char flavour[sizeof ui->diplo_flavour];
+            snprintf(flavour, sizeof flavour, "%s", ui->diplo_flavour);
+            for (char *p = flavour; *p; ++p) {
+                if (*p == '\n' || *p == '\r' || *p == '\t') *p = ' ';
+            }
+            smac_ui_draw_panel(fb, vw, vh, quote, 0x162334FFu, 0x314E2CFFu);
+            quote.x += 4;
+            quote.w -= 8;
+            smac_ui_draw_label_color(assets, fb, vw, vh, quote, flavour, 0, 0xECD49AFFu);
+        }
+    }
     smac_ui_draw_label_color(assets, fb, vw, vh, header, label, 0, 0xC4E8BEFFu);
 
     for (uint8_t row = 0; row < count && row < SMAC_UI_DIPLO_VISIBLE_FACS; ++row) {
@@ -497,4 +541,15 @@ void smac_ui_render_diplo(const smac_ui_state *ui, const smac_world *w,
     for (unsigned btn = 0; btn < SMAC_UI_DIPLO_BTN_COUNT; ++btn)
         smac_ui_draw_button(assets, fb, vw, vh, lay->diplo_btns[btn], buttons[btn],
                             ui->diplo_focus_zone == 2 && btn == ui->diplo_btn_idx);
+}
+
+int smac_ui_handle_diplo_event(smac_ui_state *ui, smac_world *w, smac_seats *seats_opt,
+    const smac_ui_layout *lay, const smac_input_event *ev)
+{
+    if (!ui) return 0;
+    const unsigned old[] = {ui->diplo_focus_zone, ui->diplo_fac_cursor, ui->diplo_param_row, ui->diplo_btn_idx};
+    int result = handle_diplo_event(ui, w, seats_opt, lay, ev);
+    if (old[0] != ui->diplo_focus_zone || old[1] != ui->diplo_fac_cursor || old[2] != ui->diplo_param_row || old[3] != ui->diplo_btn_idx)
+        smac_ui_emit_audio_cue(ui, SMAC_UI_CUE_BUTTON_CHANGE);
+    return result;
 }

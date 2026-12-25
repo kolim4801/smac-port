@@ -200,7 +200,33 @@ found:
     return value;
 }
 
-static int pick_tile_terraform(const smac_world *w, const smac_sim_unit *u, int32_t x, int32_t y)
+enum { NEED_NUTRIENTS = 1, NEED_MINERALS = 2, TERRAFORM_DEFICIT_BONUS = 4 };
+
+static int terraform_base_needs(const smac_world *w, uint8_t fac, int32_t x, int32_t y)
+{
+    int needs = 0;
+    for (size_t i = 0; i < w->base_count; ++i) {
+        const smac_sim_base *b = &w->bases[i];
+        if (!b->alive || b->faction_id != fac || smac_sim_distance(w, x, y, b->x, b->y) > 2)
+            continue;
+        int deficit = (b->nutrients_net < 0 ? NEED_NUTRIENTS : 0) |
+                      (b->minerals_net <= 2 ? NEED_MINERALS : 0);
+        if (!(deficit & ~needs)) continue;
+        for (uint8_t slot = 1; slot < SMAC_SIM_BASE_RADIUS_TILES; ++slot) {
+            int32_t dx, dy;
+            if (!smac_sim_base_radius_offset(slot, &dx, &dy) &&
+                smac_world_wrap_x(w, b->x + dx) == x && b->y + dy == y) {
+                needs |= deficit;
+                break;
+            }
+        }
+        if (needs == (NEED_NUTRIENTS | NEED_MINERALS)) break;
+    }
+    return needs;
+}
+
+static int pick_tile_terraform(const smac_world *w, const smac_sim_unit *u,
+                               int32_t x, int32_t y, int *score)
 {
     const smac_sim_tile *t = smac_world_tile_at_const(w, x, y);
     smac_tile_yield yield;
@@ -210,24 +236,27 @@ static int pick_tile_terraform(const smac_world *w, const smac_sim_unit *u, int3
     uint32_t items = t->items;
     int sea = t->altitude_level <= SMAC_MAP_SEA_LEVEL_MAX;
     int total_y = yield.nutrients + yield.minerals + yield.energy;
-    const struct { const char *land, *sea; int wanted; } priorities[] = {
-        {"road", "road", !(items & SMAC_ITEM_ROAD) && terraform_site_value(w, u->faction_id, x, y)},
+    int needs = w->smart_ai ? terraform_base_needs(w, u->faction_id, x, y) : 0;
+    const struct { const char *land, *sea; int wanted, resource; } priorities[] = {
+        {"road", "road", !(items & SMAC_ITEM_ROAD) && terraform_site_value(w, u->faction_id, x, y), 0},
         {"remove fungus", "remove fungus", (items & SMAC_ITEM_FUNGUS) &&
-         smac_world_faction_social(w, u->faction_id, SMAC_SOCIO_PLANET) < 2},
+         smac_world_faction_social(w, u->faction_id, SMAC_SOCIO_PLANET) < 2, 0},
         {"borehole", "kelp", w->smart_ai && !sea && !(items & SMAC_ITEM_BOREHOLE) &&
-         t->rockiness == 0},
+         t->rockiness == 0, NEED_MINERALS},
         {"condenser", "kelp", w->smart_ai && !sea && !(items & SMAC_ITEM_CONDENSER) &&
-         !(items & SMAC_ITEM_FOREST) && yield.nutrients < 2},
-        {"farm", "kelp", !(items & SMAC_ITEM_FARM) && yield.nutrients < 2},
+         !(items & SMAC_ITEM_FOREST) && yield.nutrients < 2, NEED_NUTRIENTS},
+        {"farm", "kelp", !(items & SMAC_ITEM_FARM) && yield.nutrients < 2, NEED_NUTRIENTS},
         {"mine", "platform", !(items & SMAC_ITEM_MINE) &&
-         (t->rockiness >= 2 || (items & SMAC_ITEM_MINERAL_RES))},
-        {"solar", "tidal", !(items & SMAC_ITEM_SOLAR)},
-        {"forest", "forest", !(items & SMAC_ITEM_FOREST)},
-        {"sensor", "sensor", !(items & SMAC_ITEM_SENSOR)}
+         (t->rockiness >= 2 || (items & SMAC_ITEM_MINERAL_RES) || (needs & NEED_MINERALS)),
+         NEED_MINERALS},
+        {"solar", "tidal", !(items & SMAC_ITEM_SOLAR), 0},
+        {"forest", "forest", !(items & SMAC_ITEM_FOREST), 0},
+        {"sensor", "sensor", !(items & SMAC_ITEM_SENSOR), 0}
     };
     smac_sim_unit candidate = *u;
     candidate.x = (int16_t)x;
     candidate.y = (int16_t)y;
+    int fallback = -1;
     for (size_t j = 0; j < sizeof priorities / sizeof priorities[0]; ++j) {
         if (!priorities[j].wanted) continue;
         if (w->smart_ai && total_y >= 5 && j != 0 && j != 8) continue;
@@ -237,16 +266,23 @@ static int pick_tile_terraform(const smac_world *w, const smac_sim_unit *u, int3
                              sea ? priorities[j].sea : priorities[j].land)) continue;
             uint8_t idx = (uint8_t)i;
             if (x == u->x && y == u->y) {
-                if (smac_world_can_terraform(w, u->id, idx) &&
-                    smac_world_terraform_cost(w, u->id, idx) <=
-                    w->factions[u->faction_id].energy_credits / 2) return idx;
-            } else if (smac_sim_terraform_tile_legal(w, &candidate, idx)) {
+                if (!smac_world_can_terraform(w, u->id, idx) ||
+                    smac_world_terraform_cost(w, u->id, idx) >
+                    w->factions[u->faction_id].energy_credits / 2) continue;
+            } else {
                 /* These improvement orders have zero energy cost. */
+                if (!smac_sim_terraform_tile_legal(w, &candidate, idx)) continue;
+            }
+            if (!needs) return idx;
+            if (needs & priorities[j].resource) {
+                if (score) *score += TERRAFORM_DEFICIT_BONUS;
                 return idx;
             }
+            if (fallback < 0) fallback = idx;
+            break;
         }
     }
-    return -1;
+    return fallback;
 }
 
 static inline void automate_former(smac_world *w, uint32_t unit_id, smac_ai_turn_stats *stats)
@@ -270,7 +306,8 @@ static inline void automate_former(smac_world *w, uint32_t unit_id, smac_ai_turn
             const smac_sim_tile *t = smac_world_tile_at_const(w, x, y);
             int score = (w->smart_ai ? 6 : 4) * terraform_site_value(w, u->faction_id, x, y) +
                         ((t->items & SMAC_ITEM_BASE_RADIUS) ? 4 : 0) - dist;
-            if (!busy && score > best && pick_tile_terraform(w, u, x, y) >= 0) {
+            if (busy || score + (w->smart_ai ? TERRAFORM_DEFICIT_BONUS : 0) <= best) continue;
+            if (pick_tile_terraform(w, u, x, y, &score) >= 0 && score > best) {
                 best = score;
                 tx = x;
                 ty = y;
@@ -281,7 +318,7 @@ static inline void automate_former(smac_world *w, uint32_t unit_id, smac_ai_turn
     for (int moves = 0; moves <= 6 && (u = ai_movable_unit(w, unit_id)); ++moves) {
         int32_t x = u->x, y = u->y;
         if (x == tx && y == ty) {
-            int idx = pick_tile_terraform(w, u, x, y);
+            int idx = pick_tile_terraform(w, u, x, y, NULL);
             if (idx >= 0 && !smac_world_start_terraform(w, unit_id, (uint8_t)idx))
                 ++stats->terraforms_started;
             return;

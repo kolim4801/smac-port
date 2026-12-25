@@ -327,6 +327,8 @@ void smac_ui_render_reports(const smac_ui_state *ui, const smac_world *w,
                             const smac_ui_layout *lay, smac_iso_assets *assets,
                             uint32_t *fb, unsigned vw, unsigned vh)
 {
+    /* Report.pcx has seven 29x35 icon cells per state, three states. */
+    static const int32_t badge_cols[SMAC_UI_REP_TAB_COUNT] = {2, 4, 0, 1};
     smac_ui_rect panel = lay->rep_panel;
     if (panel.w <= 0 || panel.h <= 0) return;
 
@@ -340,14 +342,30 @@ void smac_ui_render_reports(const smac_ui_state *ui, const smac_world *w,
     smac_ui_draw_tower_chrome(assets, fb, vw, vh, panel);
     smac_ui_rect header = {panel.x + 20, panel.y + 6, panel.w - 40,
         smac_ui_text_height(assets, SMAC_ISO_FONT_UI, vw, vh, 26)};
-    if (assets && fac && assets->faction_art[fac].logo.rgba) {
-        smac_iso_blit_sprite(fb, vw, vh, &assets->faction_art[fac].logo,
-                             header.x, header.y, 26, 26);
-        header.x += 32; header.w -= 32;
-    }
+    int32_t header_h = lay->rep_tabs[0].y - header.y - 2;
+    if (header.h > header_h) header.h = header_h;
     snprintf(label, sizeof label, "REPORTS  %.8s %d/%d   EC: %" PRId32 "   M.Y. %" PRIu32,
              report_tabs[tab], count ? cursor + 1 : 0, count,
              w->factions[fac].energy_credits, w->year);
+    int32_t text_w = smac_iso_measure_text_ex(assets, SMAC_ISO_FONT_UI, label);
+    int32_t size = header.h < 24 ? header.h : 24;
+    int has_icons = assets && assets->report_icons.rgba &&
+        assets->report_icons.w >= 204 && assets->report_icons.h >= 105;
+    if (assets && fac && assets->faction_art[fac].logo.rgba &&
+        size >= 12 && header.w - text_w >= size + 6) {
+        smac_ui_draw_sprite_fit(fb, vw, vh, &assets->faction_art[fac].logo,
+            (smac_ui_rect){header.x, header.y + (header.h - size) / 2, size, size});
+        header.x += size + 6;
+        header.w -= size + 6;
+    }
+    int32_t accent_w = size * 23 / 28;
+    if (has_icons && size >= 12 && header.w - text_w >= accent_w + 6) {
+        smac_ui_draw_crop(fb, vw, vh, &assets->report_icons,
+            (smac_ui_rect){3 + 29 * badge_cols[tab], 38, 23, 28},
+            (smac_ui_rect){header.x + header.w - accent_w,
+                header.y + (header.h - size) / 2, accent_w, size});
+        header.w -= accent_w + 6;
+    }
     smac_ui_draw_label_color(assets, fb, vw, vh, header, label, 0, 0x90C8E8FFu);
 
     for (int t = 0; t < SMAC_UI_REP_TAB_COUNT; ++t) {
@@ -355,17 +373,12 @@ void smac_ui_render_reports(const smac_ui_state *ui, const smac_world *w,
         int selected = t == tab;
         smac_ui_draw_lavender_btn_ex(assets, fb, vw, vh, r, "", selected, 0x050910FFu);
         smac_ui_rect text = {r.x + 5, r.y + 2, r.w - 10, r.h - 4};
-        /* Report.pcx has seven 29x35 icon cells per state, three states.
-           Use matching badges for the existing functional report tabs. */
-        static const int32_t badge_cols[] = {2, 4, 0, 1};
-        if (assets && assets->report_icons.rgba && assets->report_icons.w >= 204 &&
-            assets->report_icons.h >= 105 && text.w >= 60 && text.h >= 12) {
-            int32_t size = text.h < 24 ? text.h : 24;
-            int32_t col = t < 4 ? badge_cols[t] : t;
+        if (has_icons && text.w >= 60 && text.h >= 12) {
+            int32_t badge_h = text.h < 24 ? text.h : 24;
             smac_ui_draw_crop(fb, vw, vh, &assets->report_icons,
-                (smac_ui_rect){3 + 29 * col, 3 + (selected ? 35 : 70), 23, 28},
-                (smac_ui_rect){text.x, text.y + (text.h - size) / 2, size * 23 / 28, size});
-            text.x += size; text.w -= size;
+                (smac_ui_rect){3 + 29 * badge_cols[t], 3 + (selected ? 35 : 70), 23, 28},
+                (smac_ui_rect){text.x, text.y + (text.h - badge_h) / 2, badge_h * 23 / 28, badge_h});
+            text.x += badge_h; text.w -= badge_h;
         }
         smac_ui_draw_label_color(assets, fb, vw, vh, text, report_tabs[t], 1,
                                  0x050910FFu);

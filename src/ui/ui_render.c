@@ -681,26 +681,80 @@ static void console_label(canvas c, console_scale scale, int32_t x, int32_t y,
                           SMAC_ISO_FONT_UI, 0x68CC6AFFu, 0);
 }
 
-static void draw_console_unit(canvas c, smac_ui_rect r, const smac_sim_unit *u,
-                              const smac_sim_proto *p, const smac_ui_state *ui)
+/* Keep chassis selection in sync with smac_iso_resolve_proto_voxel. */
+static unsigned console_chassis_slot(const smac_world *w, const smac_sim_proto *p,
+                                     uint8_t faction_id)
 {
-    unsigned slot = SMAC_ISO_MODEL_INFANTRY;
-    if (p && p->plan == 8) slot = SMAC_ISO_MODEL_COLONY;
-    else if (p && p->plan == 9) slot = SMAC_ISO_MODEL_FORMER;
-    else if (!u->faction_id || (p && p->is_psi_weapon)) slot = SMAC_ISO_MODEL_NATIVE;
-    else if (p && p->triad == 2) slot = SMAC_ISO_MODEL_AIR;
-    else if (p && p->triad == 1) slot = SMAC_ISO_MODEL_FOIL;
-    else if (p && p->speed >= 2) slot = SMAC_ISO_MODEL_ROVER;
+    unsigned triad = p ? p->triad : 0u;
+    if (!faction_id || (p && p->is_psi_weapon))
+        return triad == 1u ? 13u : triad == 2u ? 14u : 12u;
+    if (!p) return 0u;
+    if (p->plan == 8u) return 10u;
+    if (p->plan == 9u) return 9u;
+    if (p->plan == 11u) return 11u;
 
-    smac_iso_assets *a = c.assets;
-    if (a && a->has_model[slot] && a->models[slot].frame_count > 1u)
-        a->last_frame_has_ui_anim = 1u;
-    uint32_t frame_idx = (a && a->has_model[slot] && a->models[slot].frame_count > 1u && ui->anim_tick > 0u)
-        ? ((ui->anim_tick / 6u + u->id) % a->models[slot].frame_count) : 0u;
-    if (!a || !a->has_model[slot]) return;
+    enum { HOVERTANK = 2, CRUISER = 4, COPTER = 6, GRAVSHIP = 7, MISSILE = 8 };
+    if (triad == 2u) {
+        const smac_rules *r = w->rules;
+        const smac_chassis *ch = r && r->chassis && p->chassis_id < r->chassis_count ?
+            &r->chassis[p->chassis_id] : NULL;
+        if (ch ? ch->missile : p->chassis_id == MISSILE) return 18u;
+        if (ch ? ch->range == 1 : p->chassis_id == COPTER) return 6u;
+        if (ch ? ch->range == 0 : p->chassis_id == GRAVSHIP) return 7u;
+        return 5u;
+    }
+    if (triad == 1u) return p->chassis_id == CRUISER ? 4u : 3u;
+    if (p->chassis_id == HOVERTANK) return 2u;
+    return p->speed >= 2u ? 1u : 0u;
+}
+
+static uint32_t console_unit_frame(const smac_world *w, const smac_iso_assets *a,
+                                   const smac_ui_state *ui, const smac_sim_proto *p,
+                                   const smac_sim_unit *u, int *has_ui_anim)
+{
+    unsigned c_slot = console_chassis_slot(w, p, u->faction_id);
+    uint32_t fc;
+    if (a->has_chassis_cvr[c_slot]) {
+        fc = a->chassis_cvrs[c_slot].frame_count;
+    } else {
+        unsigned slot = SMAC_ISO_MODEL_INFANTRY;
+        if (p && p->plan == 8u) slot = SMAC_ISO_MODEL_COLONY;
+        else if (p && p->plan == 9u) slot = SMAC_ISO_MODEL_FORMER;
+        else if (!u->faction_id || (p && p->is_psi_weapon)) slot = SMAC_ISO_MODEL_NATIVE;
+        else if (p && p->triad == 2u) slot = SMAC_ISO_MODEL_AIR;
+        else if (p && p->triad == 1u) slot = SMAC_ISO_MODEL_FOIL;
+        else if (p && p->speed >= 2u) slot = SMAC_ISO_MODEL_ROVER;
+        fc = a->has_model[slot] ? a->models[slot].frame_count : 0u;
+    }
+    if (fc > 1u) *has_ui_anim = 1;
+    return (ui && ui->anim_tick > 0u && fc > 1u) ?
+        ((ui->anim_tick / 6u + u->id) % fc) : 0u;
+}
+
+static const smac_voxel_sprite *console_unit_voxel(const smac_world *w, smac_iso_assets *a,
+                                                  const smac_ui_state *ui,
+                                                  const smac_sim_proto *p,
+                                                  const smac_sim_unit *u,
+                                                  uint16_t uw, uint16_t uh)
+{
+    if (!a) return NULL;
+    int has_ui_anim = 0;
+    uint32_t frame_idx = console_unit_frame(w, a, ui, p, u, &has_ui_anim);
+    if (has_ui_anim) a->last_frame_has_ui_anim = 1u;
     uint32_t rgb = smac_iso_faction_color_ex(a, u->faction_id, SMAC_ISO_COLOR_VEHICLE);
-    const smac_voxel_sprite *s = smac_voxel_cache_get(&a->ui_voxel_cache, slot + 1u,
-                                                    &a->models[slot], frame_idx, 1, rgb, 56, 42);
+    /* UI previews use their own cache and must be ready for the current draw. */
+    uint8_t bake_budget = a->voxel_bake_budget;
+    a->voxel_bake_budget = 0;
+    const smac_voxel_sprite *s = smac_iso_resolve_proto_voxel(
+        w, a, &a->ui_voxel_cache, p, u->faction_id, frame_idx, 1, rgb, uw, uh, 1);
+    a->voxel_bake_budget = bake_budget;
+    return s;
+}
+
+static void draw_console_unit(canvas c, smac_ui_rect r, const smac_ui_state *ui, const smac_world *w,
+                              const smac_sim_unit *u, const smac_sim_proto *p)
+{
+    const smac_voxel_sprite *s = console_unit_voxel(w, c.assets, ui, p, u, 56, 42);
     if (!s) return;
     smac_iso_sprite sprite = {.rgba = s->rgba, .w = s->width, .h = s->height};
     if (r.w <= 0 || r.h <= 0) return;
@@ -801,7 +855,7 @@ static void draw_console_left(canvas c, console_scale scale, const smac_ui_layou
 
     if (u && (!id || u->faction_id == id)) {
         const smac_sim_proto *p = u->proto_id < w->proto_count ? &w->protos[u->proto_id] : NULL;
-        draw_console_unit(c, console_rect(scale, 24, 66, 122, 128), u, p, ui);
+        draw_console_unit(c, console_rect(scale, 24, 66, 122, 128), ui, w, u, p);
         smac_ui_rect hp = console_rect(scale, 13, 68, 18, 108);
         smac_iso_draw_rect(c.fb, c.vw, c.vh, hp.x, hp.y, hp.w, hp.h, 0x080C10FFu);
         if (hp.w > 2 && hp.h > 2) {
@@ -951,29 +1005,13 @@ static void draw_stack_card(canvas c, smac_ui_rect r, const smac_ui_state *ui,
                       b->name, 1, 0x94EE96FFu);
     } else if (u) {
         const smac_sim_proto *p = u->proto_id < w->proto_count ? &w->protos[u->proto_id] : NULL;
-        unsigned slot = SMAC_ISO_MODEL_INFANTRY;
-        if (p && p->plan == 8) slot = SMAC_ISO_MODEL_COLONY;
-        else if (p && p->plan == 9) slot = SMAC_ISO_MODEL_FORMER;
-        else if (!u->faction_id || (p && p->is_psi_weapon)) slot = SMAC_ISO_MODEL_NATIVE;
-        else if (p && p->triad == 2) slot = SMAC_ISO_MODEL_AIR;
-        else if (p && p->triad == 1) slot = SMAC_ISO_MODEL_FOIL;
-        else if (p && p->speed >= 2) slot = SMAC_ISO_MODEL_ROVER;
-        smac_iso_assets *a = c.assets;
-        if (a && a->has_model[slot] && a->models[slot].frame_count > 1u)
-            a->last_frame_has_ui_anim = 1u;
-        if (c.assets && c.assets->has_model[slot]) {
-            uint32_t rgb = smac_iso_faction_color_ex(c.assets, u->faction_id, SMAC_ISO_COLOR_VEHICLE);
-            uint32_t fidx = (c.assets->models[slot].frame_count > 1u && ui->anim_tick > 0u)
-                ? ((ui->anim_tick / 6u + u->id) % c.assets->models[slot].frame_count) : 0u;
-            const smac_voxel_sprite *vs = smac_voxel_cache_get(
-                &c.assets->ui_voxel_cache, slot + 1u, &c.assets->models[slot], fidx, 1, rgb, 38, 28);
-            if (vs) {
-                smac_iso_sprite sp = {.rgba = vs->rgba, .w = vs->width, .h = vs->height};
-                smac_iso_blit_sprite(c.fb, c.vw, c.vh, &sp,
-                                     r.x + (r.w - (int32_t)vs->width) / 2,
-                                     r.y + ((r.h - 15) - (int32_t)vs->height) / 2,
-                                     vs->width, vs->height);
-            }
+        const smac_voxel_sprite *vs = console_unit_voxel(w, c.assets, ui, p, u, 38, 28);
+        if (vs) {
+            smac_iso_sprite sp = {.rgba = vs->rgba, .w = vs->width, .h = vs->height};
+            smac_iso_blit_sprite(c.fb, c.vw, c.vh, &sp,
+                                 r.x + (r.w - (int32_t)vs->width) / 2,
+                                 r.y + ((r.h - 15) - (int32_t)vs->height) / 2,
+                                 vs->width, vs->height);
         }
         smac_ui_rect hp = {r.x + 3, r.y + 4, 3, r.h - 20};
         if (hp.h > 4) {
@@ -1176,7 +1214,7 @@ static uint64_t mix_str(uint64_t h, const char *s)
 
 static uint64_t mix_console_unit(uint64_t h, const smac_world *w,
                                  const smac_iso_assets *a, const smac_ui_state *ui,
-                                 const smac_sim_unit *u, int *has_anim)
+                                 const smac_sim_unit *u, int *has_ui_anim)
 {
     h = mix_u64(h, u != NULL);
     if (!u) return h;
@@ -1191,25 +1229,15 @@ static uint64_t mix_console_unit(uint64_t h, const smac_world *w,
         if (b->alive) h = mix_str(h, b->name);
     }
     const smac_sim_proto *p = u->proto_id < w->proto_count ? &w->protos[u->proto_id] : NULL;
-    unsigned slot = SMAC_ISO_MODEL_INFANTRY;
     if (p) {
         h = mix_str(h, p->name);
         h = mix_u64(h, (uint64_t)p->offense); h = mix_u64(h, (uint64_t)p->defense);
         h = mix_u64(h, p->speed); h = mix_u64(h, p->plan);
         h = mix_u64(h, p->triad); h = mix_u64(h, p->is_psi_weapon);
+        h = mix_u64(h, p->chassis_id); h = mix_u64(h, p->weapon_id);
+        h = mix_u64(h, p->ability_flags);
     }
-    if (p && p->plan == 8) slot = SMAC_ISO_MODEL_COLONY;
-    else if (p && p->plan == 9) slot = SMAC_ISO_MODEL_FORMER;
-    else if (!u->faction_id || (p && p->is_psi_weapon)) slot = SMAC_ISO_MODEL_NATIVE;
-    else if (p && p->triad == 2) slot = SMAC_ISO_MODEL_AIR;
-    else if (p && p->triad == 1) slot = SMAC_ISO_MODEL_FOIL;
-    else if (p && p->speed >= 2) slot = SMAC_ISO_MODEL_ROVER;
-    h = mix_u64(h, a->has_model[slot]);
-    if (a->has_model[slot] && a->models[slot].frame_count > 1u) {
-        if (has_anim) *has_anim = 1;
-        h = mix_u64(h, ui->anim_tick / 6u);
-    }
-    return h;
+    return mix_u64(h, console_unit_frame(w, a, ui, p, u, has_ui_anim));
 }
 
 static void draw_console(canvas c, const smac_ui_layout *lay, const smac_ui_state *ui,
@@ -1283,10 +1311,12 @@ static void draw_console(canvas c, const smac_ui_layout *lay, const smac_ui_stat
         MIX(result);
         if (result == 0) { MIX(yield.nutrients); MIX(yield.minerals); MIX(yield.energy); }
     }
-    key = mix_console_unit(key, w, c.assets, ui, smac_ui_find_unit(w, ui->selected_unit_id),
-                           &has_ui_anim);
+    const smac_sim_unit *selected = smac_ui_find_unit(w, ui->selected_unit_id);
+    if (selected && id && selected->faction_id != id) selected = NULL;
+    key = mix_console_unit(key, w, c.assets, ui, selected, &has_ui_anim);
     MIX(stack_cnt);
-    for (uint32_t i = 0; i < stack_cnt && i < 6u; ++i)
+    unsigned unit_cards = tile_base ? 5u : 6u;
+    for (uint32_t i = 0; i < stack_cnt && i < unit_cards; ++i)
         key = mix_console_unit(key, w, c.assets, ui, stack_units[i], &has_ui_anim);
     MIX(tile_base != NULL);
     if (tile_base) {
@@ -1391,6 +1421,11 @@ static void draw_base_info(canvas c, smac_ui_rect r, const smac_world *w,
     label(c, r, s, 0);
 }
 
+static void draw_base_aerial(canvas c, smac_ui_rect box, const smac_world *w,
+                             const smac_sim_base *b);
+static void draw_base_psych(canvas c, smac_ui_rect box, const smac_world *w,
+                            const smac_sim_base *b);
+
 static void draw_base_compact(canvas c, const smac_ui_layout *lay, const smac_ui_state *ui,
                       const smac_world *w, const smac_sim_base *b)
 {
@@ -1406,7 +1441,17 @@ static void draw_base_compact(canvas c, const smac_ui_layout *lay, const smac_ui
              b->state_flags & SMAC_BASE_FLAG_RIOT ? " RIOT" : "",
              b->state_flags & SMAC_BASE_FLAG_GOLDEN_AGE ? " GA" : "");
     label(c, (smac_ui_rect){p.x + 10, p.y + 4, p.w - 20, 42}, s, 0);
-    for (uint8_t i = 0; i < SMAC_SIM_BASE_RADIUS_TILES; ++i) {
+    if (ui->base_view_mode != 0) {
+        int32_t y = p.y + 52;
+        int32_t bottom = lay->base_info_box.y - 2;
+        if (bottom > lay->base_close_btn.y - 2) bottom = lay->base_close_btn.y - 2;
+        smac_ui_rect box = {p.x + 14, y, p.w / 2 - 20, bottom - y};
+        if (box.w > 0 && box.h > 0) {
+            if (ui->base_view_mode == 1) draw_base_aerial(c, box, w, b);
+            else draw_base_psych(c, box, w, b);
+        }
+    }
+    for (uint8_t i = 0; ui->base_view_mode == 0 && i < SMAC_SIM_BASE_RADIUS_TILES; ++i) {
         int32_t dx, dy;
         if (smac_world_base_radius_offset(i, &dx, &dy) != 0) continue;
         int32_t x = b->x + dx, y = b->y + dy;
@@ -1483,10 +1528,170 @@ static void base_diamond(canvas c, int32_t x, int32_t y, int32_t tw, int32_t th,
     }
 }
 
+static const smac_iso_sprite *facility_thumb(smac_iso_assets *assets, const smac_rules *rules, int id)
+{
+    if (!assets || id < 0) return NULL;
+    char path[40];
+    if (rules && rules->facilities && (size_t)id < rules->facility_count &&
+        rules->facilities[id].is_project) {
+        int first = 0;
+        while (first < id && !rules->facilities[first].is_project) ++first;
+        snprintf(path, sizeof path, "projs/proj%03d.pcx", id - first);
+        const smac_iso_sprite *project = smac_iso_assets_get_thumb_pcx(assets, NULL, path);
+        if (project) return project;
+    }
+    snprintf(path, sizeof path, "facs/fac%03d.pcx", id);
+    return smac_iso_assets_get_thumb_pcx(assets, NULL, path);
+}
+
+static void aerial_block(canvas c, int32_t x, int32_t y, int32_t rx, int32_t ry,
+                          int32_t depth, uint32_t top, uint32_t rim)
+{
+    uint32_t left = scale_rgba(top, 65), right = scale_rgba(top, 42);
+    base_diamond(c, x, y, 2 * rx, 2 * ry, top, 1);
+    for (int32_t dx = -rx; dx <= rx; ++dx) {
+        int32_t front = y + ry * (rx - abs(dx)) / rx;
+        smac_iso_draw_rect(c.fb, c.vw, c.vh, x + dx, front + 1, 1, depth,
+                           dx < 0 ? left : right);
+    }
+    base_diamond(c, x, y, 2 * rx, 2 * ry, rim, 0);
+}
+
+static void draw_base_aerial(canvas c, smac_ui_rect box, const smac_world *w,
+                             const smac_sim_base *b)
+{
+    /* The first four pads form the inner ring. Coordinates are in screen-space steps. */
+    static const int8_t pads[16][2] = {
+        {0, -2}, {-2, 0}, {2, 0}, {0, 2},
+        {0, -4}, {-2, -3}, {2, -3}, {-4, -2}, {4, -2}, {-6, 0},
+        {6, 0}, {-4, 2}, {4, 2}, {-2, 3}, {2, 3}, {0, 4}
+    };
+    const smac_rules *rules = w->rules;
+    uint16_t ids[sizeof pads / sizeof pads[0]];
+    unsigned built = 0;
+    if (rules && rules->facilities) {
+        for (uint16_t id = 0; id < 128 && id < rules->facility_count; ++id) {
+            if (!smac_sim_base_has_facility(b, id)) continue;
+            if (built < sizeof ids / sizeof ids[0]) ids[built] = id;
+            ++built;
+        }
+    }
+    const smac_sim_tile *tile = smac_world_tile_at_const(w, b->x, b->y);
+    int sea_base = tile && tile->altitude_level <= SMAC_MAP_SEA_LEVEL_MAX;
+    int perimeter = smac_sim_base_has_facility_named(w, b, "Perimeter Defense");
+    int tachyon = smac_sim_base_has_facility_named(w, b, "Tachyon Field");
+    uint32_t deck = sea_base ? 0x385566FFu : tile && tile->rockiness == 2 ? 0x65533FFFu : 0x455A37FFu;
+    uint32_t rim = tachyon ? 0xA1B8EEFFu : perimeter ? 0x75C6AAFFu : scale_rgba(deck, 145);
+    panel(c, box, sea_base ? 0x10232FFFu : 0x171F16FFu, scale_rgba(deck, 85));
+    int32_t heading = text_height(c, SMAC_ISO_FONT_UI, 14);
+    if (heading > box.h - 2) heading = box.h - 2;
+    smac_ui_rect banner = {box.x + 1, box.y + 1, box.w - 2, heading};
+    char title[40];
+    snprintf(title, sizeof title, "AERIAL VIEW  (%u BUILT)", built);
+    panel(c, banner, scale_rgba(deck, 52), scale_rgba(deck, 105));
+    base_text(c, banner, title, ink, 1);
+
+    int32_t sx = (box.w - 6) / 14, sy = (box.h - heading - 4) / 10;
+    if (sx < 4 || sy < 6) return;
+    int32_t cx = box.x + box.w / 2, cy = box.y + heading + 2 + 5 * sy;
+    int32_t depth = sy / 3;
+    aerial_block(c, cx, cy, 7 * sx, 5 * sy - depth - 1, depth, deck, rim);
+    base_diamond(c, cx, cy, 10 * sx, 7 * sy, scale_rgba(deck, 115), 0);
+
+    uint32_t faction = faction_color(c, b->faction_id);
+    int row = (sea_base ? 3 : 0) + (tachyon ? 2 : perimeter ? 1 : 0);
+    int col = b->pop_size >= 13 ? 3 : b->pop_size >= 8 ? 2 : b->pop_size >= 4 ? 1 : 0;
+    const smac_iso_sprite *core = c.assets && b->faction_id < 8
+        ? &c.assets->faction_art[b->faction_id].base_sprites[row][col] : NULL;
+    aerial_block(c, cx, cy, sx, sy / 2, depth, scale_rgba(deck, 130), faction);
+    if (core && core->rgba && core->w && core->h) {
+        smac_ui_draw_sprite_fit(c.fb, c.vw, c.vh, core,
+                               (smac_ui_rect){cx - sx, cy - 2 * sy + 1, 2 * sx, 3 * sy - 1});
+    } else {
+        aerial_block(c, cx, cy - sy, sx / 2, sy / 3, sy, faction, scale_rgba(faction, 145));
+    }
+
+    for (unsigned i = 0; i < built && i < sizeof ids / sizeof ids[0]; ++i) {
+        int32_t x = cx + pads[i][0] * sx, y = cy + pads[i][1] * sy;
+        uint16_t id = ids[i];
+        const smac_facility *fac = &rules->facilities[id];
+        uint32_t accent = fac->is_project ? 0xD6B674FFu : faction;
+        aerial_block(c, x, y, sx - 1, sy / 2, depth, scale_rgba(deck, 75), accent);
+        const smac_iso_sprite *thumb = facility_thumb(c.assets, rules, id);
+        if (thumb) {
+            smac_ui_rect card = {x - sx / 2, y - sy - 1, sx, sy + 3};
+            panel(c, card, steel, accent);
+            smac_ui_draw_sprite_fit(c.fb, c.vw, c.vh, thumb,
+                                   (smac_ui_rect){card.x + 1, card.y + 1, card.w - 2, card.h - 2});
+        } else {
+            aerial_block(c, x, y - sy / 2, sx / 3, sy / 3, sy / 2, accent, scale_rgba(accent, 140));
+        }
+        smac_ui_rect name = {x - sx + 1, y + 2, 2 * sx - 2, sy > 10 ? sy : 10};
+        panel(c, name, 0x101A1DFFu, scale_rgba(deck, 125));
+        base_text(c, name, fac->name, ink, 1);
+    }
+}
+
+static void draw_base_psych(canvas c, smac_ui_rect box, const smac_world *w,
+                            const smac_sim_base *b)
+{
+    base_crt(c, box);
+    int32_t h = (box.h - 4) / 6;
+    if (h < 7 || box.w < 16) return;
+    smac_ui_rect row = {box.x + 4, box.y + 2, box.w - 8, h};
+    base_text(c, row, "BASE PSYCH & ORDER", 0xA1A4DDFFu, 1);
+
+    int workers = b->pop_size - b->talents - b->drones - b->specialist_count;
+    const unsigned counts[] = {b->pop_size, b->talents, workers > 0 ? (unsigned)workers : 0u,
+                               b->drones, b->specialist_count};
+    static const char *const labels[] = {"Population", "Talents", "Workers", "Drones", "Specialists"};
+    char s[48];
+    for (int i = 0; i < 5; ++i) {
+        int tallies_row = i < 3 ? 1 : 2;
+        int col = i < 3 ? i : i - 3;
+        int cols = i < 3 ? 3 : 2;
+        int32_t x = row.w * col / cols;
+        smac_ui_rect cell = {row.x + x, row.y + tallies_row * h, row.w * (col + 1) / cols - x, h};
+        snprintf(s, sizeof s, "%s %u", labels[i], counts[i]);
+        base_text(c, cell, s, i == 3 && counts[i] ? 0xDD8A78FFu : ink, 1);
+    }
+    int riot = (b->state_flags & SMAC_BASE_FLAG_RIOT) != 0;
+    int golden = (b->state_flags & SMAC_BASE_FLAG_GOLDEN_AGE) != 0;
+    base_text(c, (smac_ui_rect){row.x, row.y + 3 * h, row.w, h},
+              riot && golden ? "RIOT / GOLDEN AGE" : riot ? "RIOT" : golden ? "GOLDEN AGE" : "STABLE",
+              riot ? 0xDD8A78FFu : golden ? 0xEAC64BFFu : 0x97C3A6FFu, 1);
+
+    static const char *const meters[] = {"Efficiency", "Police", "Support"};
+    static const smac_socio_stat stats[] = {SMAC_SOCIO_EFFIC, SMAC_SOCIO_POLICE, SMAC_SOCIO_SUPPORT};
+    for (int i = 0; i < 3; ++i) {
+        int32_t value = smac_world_faction_social(w, b->faction_id, stats[i]);
+        int32_t level = value < -6 ? -6 : value > 6 ? 6 : value;
+        int32_t width = row.w / 3;
+        smac_ui_rect cell = {row.x + width * i, row.y + 4 * h, width, h};
+        snprintf(s, sizeof s, "%s %+" PRId32, meters[i], value);
+        base_text(c, cell, s, 0xA4CEECFFu, 1);
+        smac_ui_rect track = {cell.x + 3, cell.y + h + 1, cell.w - 6, h - 2};
+        if (track.w < 3) continue;
+        panel(c, track, 0x182028FFu, 0x435533FFu);
+        int32_t middle = track.x + track.w / 2, fill = (track.w / 2 - 1) * level / 6;
+        smac_iso_draw_rect(c.fb, c.vw, c.vh, fill < 0 ? middle + fill : middle, track.y + 1,
+                           abs(fill), track.h - 2, fill < 0 ? 0xDD8A78FFu : 0x76BEA0FFu);
+        smac_iso_draw_rect(c.fb, c.vw, c.vh, middle, track.y + 1, 1, track.h - 2, ink);
+    }
+}
+
 static void draw_base_map(canvas c, const smac_ui_layout *lay, const smac_ui_state *ui,
                            const smac_world *w, const smac_sim_base *b)
 {
     smac_ui_rect box = lay->base_map_box;
+    if (ui->base_view_mode == 1) {
+        draw_base_aerial(c, box, w, b);
+        return;
+    }
+    if (ui->base_view_mode == 2) {
+        draw_base_psych(c, box, w, b);
+        return;
+    }
     unsigned mw = (unsigned)box.w, mh = (unsigned)box.h;
     smac_iso_camera mcam = smac_ui_base_map_camera(lay, b);
     mcam.anim_tick = ui->anim_tick;
@@ -1718,7 +1923,7 @@ static void draw_base_dock(canvas c, const smac_ui_layout *lay, const smac_ui_st
                smac_sim_prod_row_mult(w, b->faction_id);
         smac_sim_unit preview = {.faction_id = b->faction_id};
         draw_console_unit(c, console_rect(scale, full_base ? 12 : 24, 110,
-                                         full_base ? 122 : 226, 188), &preview, proto, ui);
+                                         full_base ? 122 : 226, 188), ui, w, &preview, proto);
     }
     console_label_colored(c, scale, 18, 72, prod_right, 90, "PRODUCTION",
                           SMAC_ISO_FONT_BOLD, 0xA1A4DDFFu, 1);
@@ -1808,7 +2013,7 @@ static void draw_base_dock(canvas c, const smac_ui_layout *lay, const smac_ui_st
         if (supported < 3) {
             int32_t y = 96 + (int32_t)supported * 42;
             const smac_sim_proto *proto = u->proto_id < w->proto_count ? &w->protos[u->proto_id] : NULL;
-            draw_console_unit(c, console_rect(scale, 792, y, 852, y + 42), u, proto, ui);
+            draw_console_unit(c, console_rect(scale, 792, y, 852, y + 42), ui, w, u, proto);
             console_label_colored(c, scale, 856, y, 1006, y + 42,
                                   proto ? proto->name : "UNIT", SMAC_ISO_FONT_UI, 0x91AECEFFu, 0);
         }
@@ -2194,7 +2399,10 @@ static void draw_setup(canvas c, const smac_ui_layout *lay, const smac_ui_state 
     }
     if (c.assets) {
         const smac_iso_faction_art *art = &c.assets->faction_art[art_idx];
-        draw_setup_sprite(c, lay->setup_portrait, &art->portrait_diplo);
+        const smac_iso_sprite *portrait = c.assets->active_portrait_flc.rgba &&
+            c.assets->active_portrait_faction == (uint8_t)(ui->setup_faction_idx + 1u)
+            ? &c.assets->active_portrait_flc : &art->portrait_diplo;
+        draw_setup_sprite(c, lay->setup_portrait, portrait);
         draw_setup_sprite(c, lay->setup_logo, &art->logo);
     } else {
         draw_setup_sprite(c, lay->setup_portrait, NULL);
@@ -2360,6 +2568,139 @@ static void draw_cheat_sheet(canvas c, const smac_ui_state *ui)
 }
 
 
+static const smac_iso_sprite *modal_art(smac_iso_assets *assets,
+                                       const smac_ui_state *ui, const smac_rules *rules)
+{
+    int id = ui->modal_art_id;
+    char path[40];
+    if (id < 0) return NULL;
+    if (ui->modal_kind == 1) {
+        snprintf(path, sizeof path, "techs/tech%03d.pcx", id);
+    } else if (ui->modal_kind == 2) {
+        if (rules && rules->facilities && (size_t)id < rules->facility_count &&
+            rules->facilities[id].is_project) {
+            int first = 0;
+            while (!rules->facilities[first].is_project) ++first;
+            snprintf(path, sizeof path, "projs/proj%03d.pcx", id - first);
+            const smac_iso_sprite *project = smac_iso_assets_get_thumb_pcx(assets, NULL, path);
+            if (project) return project;
+        }
+        snprintf(path, sizeof path, "facs/fac%03d.pcx", id);
+    } else {
+        return NULL;
+    }
+    return smac_iso_assets_get_thumb_pcx(assets, NULL, path);
+}
+
+static const char *wrap_modal_line(smac_iso_assets *assets, int32_t max_width,
+                                   const char *text, char *line)
+{
+    while (*text == ' ' || *text == '\t') ++text;
+    size_t len = 0, last_space = 0;
+    int32_t width = 0;
+    while (text[len] && text[len] != '\n') {
+        size_t next = len + 1;
+        while (((unsigned char)text[next] & 0xC0u) == 0x80u) ++next;
+        memcpy(line + len, text + len, next - len);
+        line[next] = '\0';
+        width += smac_iso_measure_text(assets, line + len);
+        if (width > max_width) {
+            /* Consume at least one character even if its glyph cannot fit. */
+            if (last_space) len = last_space;
+            if (!len) len = next;
+            break;
+        }
+        if (text[len] == ' ' || text[len] == '\t') last_space = len;
+        len = next;
+    }
+    line[len] = '\0';
+    text += len;
+    while (*text == ' ' || *text == '\t') ++text;
+    if (*text == '\n') ++text;
+    return text;
+}
+
+static void draw_modal_body(canvas c, smac_ui_rect area, smac_ui_state *ui)
+{
+    smac_iso_assets *font = c.assets;
+    int32_t line_h = smac_iso_font_line_height(font, SMAC_ISO_FONT_UI) + 2;
+    if (line_h > area.h) {
+        font = NULL;
+        line_h = smac_iso_font_line_height(font, SMAC_ISO_FONT_UI) + 2;
+    }
+    char line[sizeof ui->modal_body];
+    size_t total_lines = 0;
+    size_t visible_lines = (size_t)(area.h / line_h);
+    for (const char *text = ui->modal_body; *text; ++total_lines)
+        text = wrap_modal_line(font, area.w, text, line);
+
+    size_t max_scroll = total_lines > visible_lines ? total_lines - visible_lines : 0;
+    if (max_scroll > UINT16_MAX) max_scroll = UINT16_MAX;
+    size_t scroll = ui->modal_scroll_line <= max_scroll ? ui->modal_scroll_line : max_scroll;
+    ui->modal_max_scroll = (uint16_t)max_scroll;
+    ui->modal_scroll_line = (uint16_t)scroll;
+
+    const char *text = ui->modal_body;
+    for (size_t i = 0; i < scroll; ++i)
+        text = wrap_modal_line(font, area.w, text, line);
+    for (size_t i = 0; i < visible_lines && *text; ++i) {
+        text = wrap_modal_line(font, area.w, text, line);
+        smac_iso_draw_text(font, c.fb, c.vw, c.vh,
+                           area.x, area.y + (int32_t)i * line_h, line, ink);
+    }
+}
+
+static void draw_modal(canvas c, smac_ui_state *ui, const smac_world *w)
+{
+    if (c.vw < 144u || c.vh < 144u) return;
+    int32_t width = c.vw < 668u ? (int32_t)c.vw - 48 : 620;
+    int32_t height = c.vh < 348u ? (int32_t)c.vh - 48 : 300;
+    smac_ui_rect card = {(int32_t)((c.vw - (unsigned)width) / 2),
+                         (int32_t)((c.vh - (unsigned)height) / 2), width, height};
+    smac_ui_draw_popup_chrome(c.assets, c.fb, c.vw, c.vh, card);
+
+    smac_ui_rect header = {card.x + 6, card.y + 6, card.w - 12, 28};
+    panel(c, header, steel, edge);
+    header.x += 4;
+    header.w -= 8;
+    draw_label_ex(c.assets, SMAC_ISO_FONT_TITLE, c.fb, c.vw, c.vh,
+                  header, ui->modal_title, 1, 0xECD49AFFu);
+
+    smac_ui_rect button_rect = {card.x + (card.w - 88) / 2, card.y + card.h - 34, 88, 26};
+    smac_ui_rect body = {card.x + 14, card.y + 42, card.w - 28, card.h - 84};
+    const smac_iso_sprite *art = modal_art(c.assets, ui, w->rules);
+    if (art && body.w >= 120 && body.h >= 32) {
+        int32_t size = body.w / 3;
+        if (size > 96) size = 96;
+        if (size > body.h) size = body.h;
+        smac_ui_rect box = {body.x, body.y, size, size};
+        panel(c, box, steel, edge);
+        smac_ui_draw_sprite_fit(c.fb, c.vw, c.vh, art,
+                               (smac_ui_rect){box.x + 3, box.y + 3, size - 6, size - 6});
+        body.x += size + 12;
+        body.w -= size + 12;
+    }
+    draw_modal_body(c, body, ui);
+    draw_lavender_btn_ex(c, button_rect, "Continue", 1);
+    if (ui->modal_max_scroll > 0) {
+        char indicator[32];
+        unsigned line = (unsigned)ui->modal_scroll_line + 1u;
+        unsigned last = (unsigned)ui->modal_max_scroll + 1u;
+        int32_t right = card.x + card.w - 6;
+        int32_t gap = right - (button_rect.x + button_rect.w + 6);
+        snprintf(indicator, sizeof indicator, "Up/Down %u/%u", line, last);
+        int32_t indicator_w = smac_iso_measure_text(NULL, indicator);
+        if (indicator_w > gap) {
+            snprintf(indicator, sizeof indicator, "%u/%u", line, last);
+            indicator_w = smac_iso_measure_text(NULL, indicator);
+        }
+        int32_t indicator_h = smac_iso_font_line_height(NULL, SMAC_ISO_FONT_UI);
+        int32_t y = indicator_w <= gap ? button_rect.y + (button_rect.h - indicator_h) / 2
+                                      : button_rect.y + button_rect.h;
+        smac_iso_draw_text(NULL, c.fb, c.vw, c.vh, right - indicator_w, y, indicator, ink);
+    }
+}
+
 int smac_ui_render(smac_ui_state *ui, const smac_world *w, smac_iso_assets *assets,
                    uint32_t *fb, unsigned vw, unsigned vh)
 {
@@ -2502,6 +2843,7 @@ int smac_ui_render(smac_ui_state *ui, const smac_world *w, smac_iso_assets *asse
                 }
                 if (ui->radial_open && ui->screen == SMAC_UI_SCREEN_MAP) draw_radial_menu(c, &lay, ui);
                 if (ui->cheat_sheet_open) draw_cheat_sheet(c, ui);
+                if (ui->modal_open) draw_modal(c, ui, w);
             }
         }
     }

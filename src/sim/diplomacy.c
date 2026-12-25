@@ -801,6 +801,15 @@ static int ai_accepts_offer(const smac_world *w, const smac_diplo_offer *o)
     const smac_sim_faction *from = &w->factions[o->from_faction];
     int64_t score = smac_world_faction_attitude(w, o->to_faction, o->from_faction)
         + 5 * from->integrity - 5 * from->minor_atrocities - 20 * from->major_atrocities;
+    if (w->smart_ai && (o->kind == SMAC_OFFER_TRUCE || o->kind == SMAC_OFFER_TREATY ||
+                        o->kind == SMAC_OFFER_PACT)) {
+        int shared = 0;
+        for (uint8_t f = 1; f < SMAC_SIM_MAX_FACTIONS && shared < 2; ++f)
+            if (f != o->from_faction && f != o->to_faction && live_fac(w, f) &&
+                (from->diplo_flags[f] & w->factions[o->to_faction].diplo_flags[f] & SMAC_DIPLO_VENDETTA))
+                ++shared;
+        score += 10 * shared;
+    }
     score += (int64_t)o->give_energy - o->want_energy + loan_val;
     score += 15 * (o->give_maps - o->want_maps) +
              20 * (!!o->give_commlink - !!o->want_commlink) +
@@ -1193,6 +1202,18 @@ static void finish_council_session(smac_world *w)
     smac_council_state snap = w->council;
     record_council_session(w);
     clear_council_session(&w->council);
+    if (w->bugfix_rules) {
+        /* Several factions can be eliminated before their session entries are pruned. */
+        int remaining = 0;
+        for (uint8_t f = 1; f < SMAC_SIM_MAX_FACTIONS; ++f) {
+            if (!council_eligible(w, f)) snap.eligible_mask &= ~(1u << f);
+            remaining += (snap.eligible_mask & (1u << f)) != 0;
+        }
+        if (remaining < 2 || !(snap.eligible_mask & (1u << snap.caller_faction)) ||
+            (snap.proposal_idx <= SMAC_PROPOSAL_SUPREME_LEADER &&
+             (!(snap.eligible_mask & (1u << snap.candidate_a)) ||
+              !(snap.eligible_mask & (1u << snap.candidate_b))))) return;
+    }
     if (snap.proposal_idx <= SMAC_PROPOSAL_SUPREME_LEADER) {
         int64_t va = 0, vb = 0, total = 0;
         for (uint8_t f = 1; f < SMAC_SIM_MAX_FACTIONS; ++f) {

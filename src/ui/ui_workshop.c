@@ -277,7 +277,7 @@ static int select_pointer(smac_ui_state *ui, smac_world *w, uint8_t fac,
     return 0;
 }
 
-int smac_ui_handle_workshop_event(smac_ui_state *ui, smac_world *w,
+static int handle_workshop_event(smac_ui_state *ui, smac_world *w,
                                   const smac_ui_layout *lay, const smac_input_event *ev)
 {
     if (!ui || !w || !lay || !ev) return 0;
@@ -387,13 +387,38 @@ static void draw_workshop_radar(const smac_ui_state *ui, const smac_world *w,
                 text, 0, 0x9ABFD6FFu);
         }
     }
-    unsigned slot = SMAC_ISO_MODEL_INFANTRY;
-    if (wp && wp->offense == 0 && wp->mode == 8) slot = SMAC_ISO_MODEL_COLONY;
-    else if (wp && wp->offense == 0 && wp->mode == 9) slot = SMAC_ISO_MODEL_FORMER;
-    else if (ch && ch->triad == 2) slot = SMAC_ISO_MODEL_AIR;
-    else if (ch && ch->triad == 1) slot = SMAC_ISO_MODEL_FOIL;
-    else if (ch && ch->speed >= 2) slot = SMAC_ISO_MODEL_ROVER;
-    if (assets && assets->has_model[slot] && radar.h >= 80) {
+    if (assets && radar.h >= 80) {
+        smac_sim_proto draft = {0};
+        draft.chassis_id = ui->ws_chassis;
+        draft.weapon_id = ui->ws_weapon;
+        draft.armor_id = ui->ws_armor;
+        draft.reactor_id = ui->ws_reactor;
+        if (ch) {
+            draft.triad = (uint8_t)ch->triad;
+            draft.speed = (uint8_t)(ch->speed < 0 ? 0 : ch->speed > UINT8_MAX ? UINT8_MAX : ch->speed);
+        }
+        if (wp) {
+            draft.is_psi_weapon = wp->offense < 0;
+            draft.offense = (int16_t)(wp->offense < 0 ? 0 : wp->offense > INT16_MAX ? INT16_MAX : wp->offense);
+            if (wp->offense == 0 &&
+                (wp->mode == 8 || wp->mode == 9 || wp->mode == 11))
+                draft.plan = (uint8_t)wp->mode;
+            else if (ch && ch->missile) {
+                if (wp->offense == 99)
+                    draft.plan = 5;
+                else if (wp->offense == 0 && (wp->mode == 13 || wp->mode == 14))
+                    draft.plan = (uint8_t)wp->mode;
+            }
+        }
+        const uint8_t abilities[] = {ui->ws_abil1, ui->ws_abil2};
+        if (r && r->abilities) {
+            for (size_t i = 0; i < sizeof abilities / sizeof abilities[0]; ++i) {
+                uint8_t ability = abilities[i];
+                if (ability && ability <= 32 && ability <= r->ability_count)
+                    draft.ability_flags |= UINT32_C(1) << (ability - 1);
+            }
+        }
+
         int32_t max_w = smac_ui_scale_px(128, vw, vh);
         int32_t max_h = smac_ui_scale_px(104, vw, vh);
         int32_t model_h = radar.h - data_y - line_h - 5;
@@ -417,8 +442,15 @@ static void draw_workshop_radar(const smac_ui_state *ui, const smac_world *w,
         }
         uint8_t facing = (uint8_t)((ui->anim_tick / 8u) & 7u);
         uint32_t rgb = smac_iso_faction_color_ex(assets, w->active_faction, SMAC_ISO_COLOR_VEHICLE);
-        const smac_voxel_sprite *voxel = smac_voxel_cache_get(&assets->ui_voxel_cache,
-            slot + 1u, &assets->models[slot], 0, facing, rgb, (uint16_t)req_w, (uint16_t)req_h);
+        const smac_voxel_sprite *voxel = NULL;
+        if (req_w > 0 && req_h > 0) {
+            uint8_t bake_budget = assets->voxel_bake_budget;
+            assets->voxel_bake_budget = 0;
+            voxel = smac_iso_resolve_proto_voxel(
+                w, assets, &assets->ui_voxel_cache, &draft, w->active_faction, 0u,
+                facing, rgb, (uint16_t)req_w, (uint16_t)req_h, 1);
+            assets->voxel_bake_budget = bake_budget;
+        }
         if (voxel) {
             smac_iso_sprite sprite = {.rgba = voxel->rgba, .w = voxel->width, .h = voxel->height};
             smac_iso_blit_sprite(fb, vw, vh, &sprite, radar.x + (radar.w - disp_w) / 2,
@@ -515,4 +547,15 @@ void smac_ui_render_workshop(const smac_ui_state *ui, const smac_world *w,
     for (unsigned btn = 0; btn < SMAC_UI_WS_BTN_COUNT; ++btn)
         smac_ui_draw_button(assets, fb, vw, vh, lay->ws_btns[btn], buttons[btn],
                             ui->ws_focus_zone == 2 && btn == ui->ws_btn_idx);
+}
+
+int smac_ui_handle_workshop_event(smac_ui_state *ui, smac_world *w,
+    const smac_ui_layout *lay, const smac_input_event *ev)
+{
+    if (!ui) return 0;
+    const unsigned old[] = {ui->ws_focus_zone, ui->ws_proto_cursor, ui->ws_comp_row, ui->ws_btn_idx};
+    int result = handle_workshop_event(ui, w, lay, ev);
+    if (old[0] != ui->ws_focus_zone || old[1] != ui->ws_proto_cursor || old[2] != ui->ws_comp_row || old[3] != ui->ws_btn_idx)
+        smac_ui_emit_audio_cue(ui, SMAC_UI_CUE_BUTTON_CHANGE);
+    return result;
 }

@@ -36,6 +36,22 @@ static int matches(const char *start, const char *end, const char *word)
     return 1;
 }
 
+static int is_ignored_directive(const char *start, const char *end)
+{
+    static const char *const words[] = {
+        "itemlist", "x", "y", "default", "width", "height",
+        "bold", "wave", "flick", "end"
+    };
+    for (size_t i = 0; i < sizeof words / sizeof words[0]; ++i) {
+        if (matches(start, end, words[i])) {
+            const char *tail = start + strlen(words[i]);
+            if (tail == end || is_blank((unsigned char)*tail) || *tail == ':')
+                return 1;
+        }
+    }
+    return 0;
+}
+
 static void copy_trimmed(char *out, size_t cap, const char *start,
                          const char *end)
 {
@@ -160,6 +176,8 @@ int smac_dialog_script_parse(const uint8_t *data, size_t len,
                 ++p;
             if (p < end && *p == ';')
                 break;
+            if (is_ignored_directive(p, end))
+                continue;
             if (matches(p, end, "xs") && end - p > 2 &&
                 is_blank((unsigned char)p[2])) {
                 if (cur_idx != SIZE_MAX &&

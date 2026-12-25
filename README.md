@@ -5,15 +5,15 @@ Crossfire** expansion, targeting **Linux (x86_64/ARM64), Windows x64 (`mingw-w64
 and macOS arm64 (`sdl2-compat`)**. Pure C11 and SDL2, with CMake/Ninja. Minimum
 Linux hardware target: **Khadas VIM1S**, using GLES2 or software rendering.
 
-**Status (2026-12-24 — v0.2.5).** All 10 core C11 modules (`core`, `platform`,
+**Status (v0.3.0).** All 10 core C11 modules (`core`, `platform`,
 `render`, `input`, `vfs`, `fmt`, `rules`, `sim`, `ui`, `audio`) plus the companion
 `smac_net` static library (`pbem`, `net_mp`, `net_client`, `net_host`) are implemented.
-Verification covers:
+Verification for `v0.3.0`:
 
-- Linux `x86_64`: `57/57` Release CTest PASS (synthetic + `SMAC_TEST_DATA_DIR` owner corpus), ASan/UBSan/LSan 0 leaks / 0 UBSan errors, `gcc -fanalyzer` 0 findings on modified files, `./tools/check-clean.sh` clean, deterministic `--replay 60` digest `bd2acc471cbbc983`.
-- Linux `ARM64` / Khadas VIM1S: `aarch64-linux-gnu-gcc` Release NEON cross-build (`0` warnings) + physical VIM1S Panfrost Wayland GLES2 smoke & owner `test_perf_l2` (`frame_p50=5.05-5.07ms`, `frame_p95=8.64-8.66ms`, `voxel_kib=147.7`, `rss_mib=42.3`, recorded prior to final review-gate audio/UI/renderer polishes; `v0.2.2` 10-minute / `607s` sustained run at `43.8 -> 44.1 C` also verified; 60-minute sustained soak `L4-14`/`L5-07` remains **Open**).
-- Windows `x64`: `x86_64-w64-mingw32-gcc` `0`-warning Release build (`-DSMAC_BUILD_TESTS=OFF`, `SDL2.dll` + system DLLs only), Wine `--version` `0.2.5` & `--headless --replay 10` `bd2acc471cbbc983` (+ prior `v0.2.2` real GOG SMAC/SMAX & encrypted `.smacpbem` round-trip verification).
-- macOS `arm64`: `AppleClang 21.0` Release build (`0` warnings in `src/`, `test_smoothness.c`, `test_components.c`), `50/50` portable CTest PASS, `--replay 60` `bd2acc471cbbc983`.
+- Linux `x86_64` Release: `0.3.0`, `58/58` CTest PASS (synthetic + `SMAC_TEST_DATA_DIR` owner corpus), `0` warnings; real owner Chiron `test_perf_l2`: `frame_p50=0.30ms`, `frame_p95=0.74ms`, `frame_p99=3.87ms`, `cmd_p95=0.003ms`, `round_p95=0.12ms`, `rss_mib=61.1`, `voxel_kib=147.7`. ASan/UBSan/LSan: `57/57` synthetic + `3/3` owner (`visual_parity`, `audio`, `immersion`), `0` leaks/errors. `gcc -fanalyzer` clean on new `v0.3.0` units (existing `iso_assets.c` compound-literal / `net_client.c` / `ui_hotseat.c` notes benign); `./tools/check-clean.sh` clean; `--replay 60` digest `bd2acc471cbbc983`.
+- Linux `ARM64` / Khadas VIM1S: `aarch64-linux-gnu-gcc` Release NEON (`0` warnings); physical VIM1S `--version` `0.3.0`, `test_components` `33` checks OK, `test_immersion` PASS, `--replay 60` `bd2acc471cbbc983`, live Wayland/Panfrost GLES2 `--render gles2 --ticks 30` OK (`42.9 C`). Synthetic `test_perf_l2`: `frame_p50=5.64ms`, `frame_p95=11.78ms`, `frame_p99=67.98ms` (single cold-frame spike; `p99 <= 50.0` budget tripped on uncached synthetic CPU run), `rss_mib=8.4`, `voxel_kib=21.1`. Prior `v0.2.5` owner Chiron run: `frame_p50=5.05-5.07ms`, `frame_p95=8.64-8.66ms`, `voxel_kib=147.7`, `rss_mib=42.3`, before final review-gate audio/UI/renderer polishes; `v0.2.2` 10-minute / `607s` run at `43.8 -> 44.1 C`; 60-minute soak `L4-14`/`L5-07` remains **Open**.
+- Windows `x64`: `x86_64-w64-mingw32-gcc` `0`-warning Release build (`-DSMAC_BUILD_TESTS=OFF`, `SDL2.dll` + system DLLs only); Wine `--version` `0.3.0` and `--headless --replay 10` `bd2acc471cbbc983` (prior `v0.2.2` real GOG SMAC/SMAX & encrypted `.smacpbem` round-trip verification).
+- macOS `arm64`: `AppleClang 21.0` Release build (`0` warnings in `src/` and `test_immersion.c`), `51/51` portable CTest PASS, `--replay 60` `bd2acc471cbbc983`; `--version` `0.3.0` and `test_components` `33` checks OK (re-verified on `mac`).
 - MSI Claw `1920x1200@120Hz` Wayland/GLES2 handheld testing (historical).
 
 **Scope qualification:** local hotseat (up to 6 humans mixed with AI), lossless
@@ -22,8 +22,17 @@ plaintext legacy v86 `.sav`/`.SC` interchange, passworded `.smacpbem` PBEM turns
 UDP `7745` discovery/relay (`--host`/`--join`) with turn-sync hash verification.
 **No central matchmaker server, no split-screen, no 7th human.** Any parity claim
 must carry this qualification; unqualified “full parity” is not claimed.
+Obfuscated multiplayer legacy `.sav` files fail closed until cipher support is available.
 
 **Hardware acceptance:** The `v0.2.5` physical VIM1S owner `test_perf_l2` run recorded `frame_p50=5.05-5.07ms`, `frame_p95=8.64-8.66ms`, `voxel_kib=147.7`, and `rss_mib=42.3` before review-gate polishes. The `v0.2.2` 10-minute / `607s` sustained run recorded `43.8 -> 44.1 C`, peak `44.4 C`, and `94 -> 123 MB` of `1935 MB` RAM. The separate 60-minute sustained thermal/memory soak under `L4-14`/`L5-07` remains **Open**. See [VIM1S evidence](docs/VIM1S.md).
+
+## What's New in v0.3.0 — Original 1999 Immersion & Parity Pack
+
+- Presentation-only audio wires all 19 WAV SFX cues, `voices/*.mp3` tech, facility and faction voiceovers with music ducking, and dynamic faction/screen `.amb` themes (`SMAC_AUDIO_THEME_{START,SET_G..A}`).
+- The clean-room `#TAG` parser handles up to 2,048 sections in `Script.txt`/`xscript.txt` and skips metadata directives. Tech quotes, Secret Project blurbs and Planet interludes appear in modal popups; diplomacy gains flavour dialogue.
+- Composite `.cvr` voxels assemble chassis, weapon and special ability hardpoints across 44 extended slots and 7 legacy fallbacks. Two-light 11-bit normal lighting preserves faction trim; a bounded <= 1 MiB LRU cache supports live 3D previews in Console, Stack Cards, Base Dock, Design Workshop, Datalinks, Orders and Probe.
+- Animated `.flc` leader portraits (`src/ui/portrait_flc.{h,c}`) appear in Diplomacy, Council and Setup with static PCX fallback. Base tabs offer `MAP` / `AERIAL` / `PSYCH`, including an isometric 3D aerial view and Psych Overview; facility/project thumbnails use `facs/`, `projs/` and `techs/` through a 24-slot 96px LRU cache. Secondary chrome adds `council_emblem`, vote bars, `holobook_bg`, `report_icons` and faction crests.
+- Opt-in `smart_ai` adds a riot-control facility boost, deficit-targeted former scoring and shared-vendetta diplomacy acceptance bonus; `bugfix_rules` excludes eliminated factions from Council quorum.
 
 ## What's New in v0.2.3–v0.2.5
 

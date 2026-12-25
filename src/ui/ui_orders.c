@@ -244,7 +244,9 @@ static int execute_order(smac_ui_state *ui, smac_world *w, smac_seats *seats_opt
         break;
     case ORDER_PROBE:
         if (smac_ui_open_probe(ui, w, uid, item->tx, item->ty)) return 1;
-        return orders_status(ui, "Cannot open probe mission");
+        failure = "Cannot open probe mission";
+        result = -1;
+        break;
     case ORDER_TERRAFORM:
         result = smac_world_start_terraform(w, uid, item->arg_u8);
         success = "Terraform started";
@@ -261,9 +263,11 @@ static int execute_order(smac_ui_state *ui, smac_world *w, smac_seats *seats_opt
         failure = "Cannot disband";
         break;
     default:
-        return orders_status(ui, failure);
+        result = -1;
+        break;
     }
 
+    smac_ui_emit_audio_cue(ui, result ? SMAC_UI_CUE_INVALID_CMD : SMAC_UI_CUE_NEW_ORDERS);
     if (result != 0) return orders_status(ui, failure);
     if (w->victory_type && !w->game_continued) {
         smac_ui_enter_ending(ui, w, seats_opt);
@@ -323,7 +327,10 @@ int smac_ui_handle_orders_event(smac_ui_state *ui, smac_world *w, smac_seats *se
         return close_orders(ui);
 
     const smac_sim_unit *u = resolve_orders_unit(ui, w);
-    if (!u) return close_orders(ui);
+    if (!u) {
+        if (ev->cmd == SMAC_CMD_SELECT) smac_ui_emit_audio_cue(ui, SMAC_UI_CUE_INVALID_CMD);
+        return close_orders(ui);
+    }
     ui->selected_unit_id = u->id;
     order_item items[MAX_ORDERS];
     int count = build_orders(ui, w, u, items);
@@ -415,6 +422,28 @@ void smac_ui_render_orders(const smac_ui_state *ui, const smac_world *w,
     smac_ui_draw_popup_chrome(assets, fb, vw, vh, panel);
     smac_ui_rect header = {panel.x + 20, panel.y + 6, panel.w - 40,
         smac_ui_text_height(assets, SMAC_ISO_FONT_UI, vw, vh, 16)};
+    int32_t header_h = lay->orders_rows[0].y - header.y - 2;
+    if (header.h > header_h) header.h = header_h;
+    int32_t frame_w = smac_ui_scale_px(44, vw, vh);
+    int32_t frame_h = smac_ui_scale_px(26, vw, vh);
+    if (assets && p && header_h >= frame_h &&
+        header.w - smac_iso_measure_text_ex(assets, SMAC_ISO_FONT_UI, label) >= frame_w + 6) {
+        uint8_t facing = (uint8_t)((ui->anim_tick / 8u) & 7u);
+        uint32_t rgb = smac_iso_faction_color_ex(assets, u->faction_id, SMAC_ISO_COLOR_VEHICLE);
+        uint8_t bake_budget = assets->voxel_bake_budget;
+        assets->voxel_bake_budget = 0;
+        const smac_voxel_sprite *voxel = smac_iso_resolve_proto_voxel(
+            w, assets, &assets->ui_voxel_cache, p, u->faction_id, 0u, facing, rgb, 40, 22, 1);
+        assets->voxel_bake_budget = bake_budget;
+        if (voxel) {
+            smac_ui_rect frame = {header.x + header.w - frame_w, header.y, frame_w, frame_h};
+            smac_ui_draw_panel(fb, vw, vh, frame, 0x09131EFFu, 0x314E2CFFu);
+            smac_iso_sprite sprite = {.rgba = voxel->rgba, .w = voxel->width, .h = voxel->height};
+            smac_ui_draw_sprite_fit(fb, vw, vh, &sprite,
+                (smac_ui_rect){frame.x + 2, frame.y + 2, frame.w - 4, frame.h - 4});
+            header.w -= frame_w + 6;
+        }
+    }
     smac_ui_draw_label_color(assets, fb, vw, vh, header, label, 0, 0x8EAAD8FFu);
 
     for (int row = 0; row < SMAC_UI_ORDERS_VISIBLE_ROWS && scroll + row < count; ++row) {

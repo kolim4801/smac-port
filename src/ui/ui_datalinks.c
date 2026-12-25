@@ -137,7 +137,7 @@ static int research_button(smac_ui_state *ui, smac_world *w, uint8_t fac,
     }
 }
 
-int smac_ui_handle_research_event(smac_ui_state *ui, smac_world *w,
+static int handle_research_event(smac_ui_state *ui, smac_world *w,
                                  const smac_ui_layout *lay, const smac_input_event *ev)
 {
     if (!ui || !lay || !ev) return 0;
@@ -226,6 +226,21 @@ static int32_t labs_per_turn(const smac_world *w, uint8_t fac)
     return (int32_t)labs;
 }
 
+static const smac_iso_sprite *tech_thumb(smac_iso_assets *assets, int32_t tech)
+{
+    char path[40];
+    snprintf(path, sizeof path, "techs/tech%03" PRId32 ".pcx", tech);
+    return smac_iso_assets_get_thumb_pcx(assets, NULL, path);
+}
+
+static void draw_thumbnail(uint32_t *fb, unsigned vw, unsigned vh,
+                           smac_ui_rect frame, const smac_iso_sprite *sprite)
+{
+    smac_ui_draw_panel(fb, vw, vh, frame, 0x09131EFFu, 0x44647AFFu);
+    smac_ui_draw_sprite_fit(fb, vw, vh, sprite,
+        (smac_ui_rect){frame.x + 2, frame.y + 2, frame.w - 4, frame.h - 4});
+}
+
 void smac_ui_render_research(const smac_ui_state *ui, const smac_world *w,
                              const smac_ui_layout *lay, smac_iso_assets *assets,
                              uint32_t *fb, unsigned vw, unsigned vh)
@@ -248,6 +263,18 @@ void smac_ui_render_research(const smac_ui_state *ui, const smac_world *w,
     smac_ui_draw_tower_chrome(assets, fb, vw, vh, panel);
     smac_ui_rect header = {panel.x + 20, panel.y + 6, panel.w - 40,
         smac_ui_text_height(assets, SMAC_ISO_FONT_UI, vw, vh, 16)};
+    int32_t thumb_h = lay->research_rows[0].y - header.y - 4;
+    if (header.h > thumb_h) header.h = thumb_h;
+    int32_t thumb_w = thumb_h * 4 / 3;
+    if (thumb_w > header.w / 5) thumb_w = header.w / 5;
+    if (assets && count && thumb_w >= 24 && thumb_h >= 16) {
+        const smac_iso_sprite *thumb = tech_thumb(assets, techs[cursor]);
+        if (thumb) {
+            smac_ui_rect frame = {header.x + header.w - thumb_w, header.y, thumb_w, thumb_h};
+            draw_thumbnail(fb, vw, vh, frame, thumb);
+            header.w -= thumb_w + 6;
+        }
+    }
     smac_ui_draw_label_color(assets, fb, vw, vh, header, label, 0, 0x8EAAD8FFu);
 
     if (count == 0)
@@ -340,7 +367,7 @@ static int datalinks_button(smac_ui_state *ui, int count)
     }
 }
 
-int smac_ui_handle_datalinks_event(smac_ui_state *ui, const smac_world *w,
+static int handle_datalinks_event(smac_ui_state *ui, const smac_world *w,
                                   const smac_ui_layout *lay, const smac_input_event *ev)
 {
     if (!ui || !w || !lay || !ev) return 0;
@@ -535,6 +562,67 @@ static void datalinks_details(const smac_world *w, uint8_t fac, uint8_t cat, int
     }
 }
 
+static const smac_iso_sprite *datalinks_thumb(const smac_world *w, smac_iso_assets *assets,
+                                            uint8_t cat, int idx)
+{
+    if (cat == DL_TECHS) return tech_thumb(assets, idx);
+    if (cat == DL_FACILITIES) {
+        const smac_facility *facilities = w->rules->facilities;
+        char path[40];
+        if (facilities[idx].is_project) {
+            int first = 0;
+            while (first < idx && !facilities[first].is_project) ++first;
+            snprintf(path, sizeof path, "projs/proj%03d.pcx", idx - first);
+            const smac_iso_sprite *project = smac_iso_assets_get_thumb_pcx(assets, NULL, path);
+            if (project) return project;
+        }
+        snprintf(path, sizeof path, "facs/fac%03d.pcx", idx);
+        return smac_iso_assets_get_thumb_pcx(assets, NULL, path);
+    }
+    if (cat == DL_FACTIONS) {
+        const char *stem = w->rules->factions[idx].file_stem;
+        /* Rules entries need not have the same order as world faction IDs. */
+        for (uint8_t f = 1; stem[0] && f < SMAC_SIM_MAX_FACTIONS; ++f) {
+            if (strcmp(stem, w->factions[f].file_stem) != 0) continue;
+            const smac_iso_faction_art *art = &assets->faction_art[f];
+            if (art->portrait_dl.rgba) return &art->portrait_dl;
+            if (art->logo.rgba) return &art->logo;
+        }
+    }
+    return NULL;
+}
+
+static smac_iso_sprite datalinks_voxel(const smac_ui_state *ui, const smac_world *w,
+                                     smac_iso_assets *assets, uint8_t cat, int idx,
+                                     smac_ui_rect frame)
+{
+    const smac_rules *r = w->rules;
+    if (idx > UINT8_MAX || !r->chassis || !r->chassis_count)
+        return (smac_iso_sprite){0};
+    smac_sim_proto draft = {
+        .chassis_id = cat == DL_CHASSIS ? (uint8_t)idx : 0,
+        .weapon_id = cat == DL_WEAPONS ? (uint8_t)idx : 0
+    };
+    const smac_chassis *ch = &r->chassis[draft.chassis_id];
+    draft.triad = (uint8_t)ch->triad;
+    draft.speed = (uint8_t)clamp_index(ch->speed, 0, UINT8_MAX);
+    uint8_t fac = active_faction(w);
+    if (!fac) fac = 1;
+    uint8_t facing = (uint8_t)((ui->anim_tick / 8u) & 7u);
+    uint32_t rgb = smac_iso_faction_color_ex(assets, fac, SMAC_ISO_COLOR_VEHICLE);
+    uint16_t width = (uint16_t)clamp_index(frame.w - 4, SMAC_VOXEL_MIN_SPRITE_DIM,
+                                          SMAC_VOXEL_MAX_SPRITE_DIM);
+    uint16_t height = (uint16_t)clamp_index(frame.h - 4, SMAC_VOXEL_MIN_SPRITE_DIM,
+                                           SMAC_VOXEL_MAX_SPRITE_DIM);
+    uint8_t bake_budget = assets->voxel_bake_budget;
+    assets->voxel_bake_budget = 0;
+    const smac_voxel_sprite *voxel = smac_iso_resolve_proto_voxel(
+        w, assets, &assets->ui_voxel_cache, &draft, fac, 0u, facing, rgb, width, height, 1);
+    assets->voxel_bake_budget = bake_budget;
+    if (!voxel) return (smac_iso_sprite){0};
+    return (smac_iso_sprite){.rgba = voxel->rgba, .w = voxel->width, .h = voxel->height};
+}
+
 void smac_ui_render_datalinks(const smac_ui_state *ui, const smac_world *w,
                               const smac_ui_layout *lay, smac_iso_assets *assets,
                               uint32_t *fb, unsigned vw, unsigned vh)
@@ -553,13 +641,6 @@ void smac_ui_render_datalinks(const smac_ui_state *ui, const smac_world *w,
     snprintf(label, sizeof label, "Datalinks: %s (%d/%d)", category_names[cat],
              count ? cursor + 1 : 0, count);
     smac_ui_draw_tower_chrome(assets, fb, vw, vh, panel);
-    if (assets && assets->holobook_bg.rgba && panel.w >= 40 && panel.h > 8) {
-        smac_iso_blit_sprite(fb, vw, vh, &assets->holobook_bg,
-                             panel.x + 16, panel.y + 5, (uint32_t)(panel.w - 32),
-                             (uint32_t)(panel.h - 8));
-        smac_iso_draw_rect(fb, vw, vh, panel.x + 16, panel.y + 5,
-                           panel.w - 32, panel.h - 8, 0x07111DD0u);
-    }
     smac_ui_rect header = {panel.x + 20, panel.y + 6, panel.w - 40,
         smac_ui_text_height(assets, SMAC_ISO_FONT_UI, vw, vh, 16)};
     smac_ui_draw_label_color(assets, fb, vw, vh, header, label, 0, 0x8EAAD8FFu);
@@ -577,25 +658,29 @@ void smac_ui_render_datalinks(const smac_ui_state *ui, const smac_world *w,
     }
 
     smac_ui_rect box = lay->dl_detail_box;
-    /* Leave the book visible as a narrow frame within the detail contract. */
     smac_ui_rect detail = {box.x + 3, box.y + 3, box.w - 6, box.h - 6};
     smac_ui_draw_panel(fb, vw, vh, detail, 0x09131EFFu, 0x314E2CFFu);
-    int32_t art_w = 0;
-    if (cat == DL_FACTIONS && count && assets) {
-        const char *stem = w->rules->factions[cursor].file_stem;
-        for (uint8_t f = 1; f < SMAC_SIM_MAX_FACTIONS; ++f) {
-            /* Rules entries need not have the same order as world faction IDs. */
-            if (!stem[0] || strcmp(stem, w->factions[f].file_stem) != 0) continue;
-            const smac_iso_faction_art *art = &assets->faction_art[f];
-            if (!art->portrait_dl.rgba && !art->logo.rgba) break;
-            art_w = detail.w / 3;
-            smac_ui_rect portrait = {detail.x + detail.w - art_w, detail.y + 4,
-                                     art_w - 4, (detail.h - 12) * 3 / 4};
-            smac_ui_draw_sprite_fit(fb, vw, vh, &art->portrait_dl, portrait);
-            smac_ui_rect logo = {portrait.x, portrait.y + portrait.h + 4,
-                                 portrait.w, detail.h - portrait.h - 16};
-            smac_ui_draw_sprite_fit(fb, vw, vh, &art->logo, logo);
-            break;
+    if (assets && assets->holobook_bg.rgba && detail.w > 4 && detail.h > 4) {
+        smac_ui_rect accent = {detail.x + 2, detail.y + 2, detail.w - 4, detail.h - 4};
+        smac_ui_draw_sprite_fit(fb, vw, vh, &assets->holobook_bg, accent);
+        smac_iso_draw_rect(fb, vw, vh, accent.x, accent.y, accent.w, accent.h, 0x09131EDCu);
+    }
+    int32_t art_w = detail.w / 3;
+    int32_t art_h = art_w < detail.h - 8 ? art_w : detail.h - 8;
+    smac_ui_rect frame = {detail.x + detail.w - art_w - 4, detail.y + 4, art_w, art_h};
+    int32_t art_bottom = detail.y;
+    if (assets && count && art_w >= 24 && art_h >= 20) {
+        smac_iso_sprite model = {0};
+        const smac_iso_sprite *thumb;
+        if (cat == DL_CHASSIS || cat == DL_WEAPONS) {
+            model = datalinks_voxel(ui, w, assets, cat, cursor, frame);
+            thumb = model.rgba ? &model : NULL;
+        } else {
+            thumb = datalinks_thumb(w, assets, cat, cursor);
+        }
+        if (thumb) {
+            draw_thumbnail(fb, vw, vh, frame, thumb);
+            art_bottom = frame.y + frame.h;
         }
     }
     char lines[4][96];
@@ -603,11 +688,34 @@ void smac_ui_render_datalinks(const smac_ui_state *ui, const smac_world *w,
     int32_t line_h = detail.h / 4;
     for (int i = 0; i < 4; ++i) {
         smac_ui_rect line = {detail.x + 4, detail.y + i * line_h,
-                             detail.w - art_w - 8, line_h};
+                             detail.w - 8, line_h};
+        if (line.y < art_bottom) line.w -= art_w + 4;
         smac_ui_draw_label(assets, fb, vw, vh, line, lines[i], 0);
     }
 
     for (int btn = 0; btn < SMAC_UI_DL_BTN_COUNT; ++btn)
         smac_ui_draw_button(assets, fb, vw, vh, lay->dl_btns[btn], buttons[btn],
                             ui->dl_focus_zone == 1 && ui->dl_btn_idx == btn);
+}
+
+int smac_ui_handle_research_event(smac_ui_state *ui, smac_world *w,
+    const smac_ui_layout *lay, const smac_input_event *ev)
+{
+    if (!ui) return 0;
+    const unsigned old[] = {ui->research_focus_zone, ui->research_cursor, ui->research_btn_idx};
+    int result = handle_research_event(ui, w, lay, ev);
+    if (old[0] != ui->research_focus_zone || old[1] != ui->research_cursor || old[2] != ui->research_btn_idx)
+        smac_ui_emit_audio_cue(ui, SMAC_UI_CUE_BUTTON_CHANGE);
+    return result;
+}
+
+int smac_ui_handle_datalinks_event(smac_ui_state *ui, const smac_world *w,
+    const smac_ui_layout *lay, const smac_input_event *ev)
+{
+    if (!ui) return 0;
+    const unsigned old[] = {ui->dl_focus_zone, ui->dl_category, ui->dl_cursor, ui->dl_btn_idx};
+    int result = handle_datalinks_event(ui, w, lay, ev);
+    if (old[0] != ui->dl_focus_zone || old[1] != ui->dl_category || old[2] != ui->dl_cursor || old[3] != ui->dl_btn_idx)
+        smac_ui_emit_audio_cue(ui, SMAC_UI_CUE_BUTTON_CHANGE);
+    return result;
 }

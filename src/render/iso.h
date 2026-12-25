@@ -11,6 +11,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+struct smac_vfs;
+
 enum {
     SMAC_ISO_DEFAULT_TILE_W = 80,
     SMAC_ISO_DEFAULT_TILE_H = 40,
@@ -40,6 +42,14 @@ enum smac_iso_model_slot {
     SMAC_ISO_MODEL_COUNT
 };
 
+enum {
+    SMAC_ISO_CHASSIS_CVR_COUNT = 20u,
+    SMAC_ISO_WEAPON_CVR_COUNT = 16u,
+    SMAC_ISO_SPECIAL_CVR_COUNT = 8u
+};
+
+#define SMAC_ISO_COMPOSITE_KEY_BIT UINT64_C(0x80000000)
+
 typedef struct smac_iso_swatch {
     uint16_t width;
     uint16_t height;
@@ -54,6 +64,18 @@ typedef struct smac_iso_sprite {
     int16_t anchor_x;
     int16_t anchor_y;
 } smac_iso_sprite;
+
+enum {
+    SMAC_ISO_THUMB_SLOTS = 24u,
+    SMAC_ISO_THUMB_MAX_DIM = 96u
+};
+
+typedef struct smac_iso_thumb_entry {
+    uint64_t path_hash;
+    uint64_t last_used;
+    smac_iso_sprite sprite;
+    uint8_t used;
+} smac_iso_thumb_entry;
 
 enum smac_iso_ter_sprite {
     SMAC_TER_MONOLITH = 0,
@@ -160,6 +182,12 @@ typedef struct smac_iso_assets {
     uint8_t has_terrain_atlases;
     smac_cvr models[SMAC_ISO_MODEL_COUNT];
     uint8_t has_model[SMAC_ISO_MODEL_COUNT];
+    smac_cvr chassis_cvrs[SMAC_ISO_CHASSIS_CVR_COUNT];
+    uint8_t has_chassis_cvr[SMAC_ISO_CHASSIS_CVR_COUNT];
+    smac_cvr weapon_cvrs[SMAC_ISO_WEAPON_CVR_COUNT];
+    uint8_t has_weapon_cvr[SMAC_ISO_WEAPON_CVR_COUNT];
+    smac_cvr special_cvrs[SMAC_ISO_SPECIAL_CVR_COUNT];
+    uint8_t has_special_cvr[SMAC_ISO_SPECIAL_CVR_COUNT];
     smac_voxel_cache voxel_cache;
     smac_voxel_cache ui_voxel_cache;
     uint8_t voxel_bake_budget;      /* 0 = unlimited; >0 caps misses baked per frame */
@@ -174,6 +202,8 @@ typedef struct smac_iso_assets {
     smac_iso_font_cache font_cache[3];
     smac_iso_sprite ter_sprites[SMAC_TER_COUNT];
     smac_iso_faction_art faction_art[8];
+    smac_iso_sprite active_portrait_flc; /* Borrowed view owned by session leader_flc; NOT freed here. */
+    uint8_t active_portrait_faction;     /* Faction slot (1..7) matching active_portrait_flc, or 0 for setup/none. */
     uint32_t faction_assets_gen;
     smac_iso_sprite console_bezel;
     uint32_t *console_scaled_rgba;
@@ -240,6 +270,9 @@ typedef struct smac_iso_assets {
     uint8_t terrain_cache_valid;
     uint8_t vtx_cache_valid;
     uint8_t terrain_cache_disabled;
+    const struct smac_vfs *vfs; /* Borrowed; NULL-safe for synthetic tests. */
+    smac_iso_thumb_entry thumbs[SMAC_ISO_THUMB_SLOTS];
+    uint64_t thumb_tick;
 } smac_iso_assets;
 
 typedef struct smac_iso_camera {
@@ -283,6 +316,10 @@ int smac_iso_assets_load_menu_pcx(smac_iso_assets *a, const uint8_t *pcx,
 int smac_iso_assets_load_sprite_pcx(smac_iso_sprite *out, const uint8_t *pcx, size_t len,
                                     uint16_t sx, uint16_t sy, uint16_t sw, uint16_t sh,
                                     int mask_cyan, int mask_magenta);
+/* Use one VFS snapshot per cache. The sprite is borrowed until eviction or cleanup. */
+const smac_iso_sprite *smac_iso_assets_get_thumb_pcx(smac_iso_assets *a,
+                                                   const struct smac_vfs *vfs,
+                                                   const char *rel_path);
 void smac_iso_draw_tile_preview(const smac_world *w, smac_iso_assets *assets,
                                 int32_t tx, int32_t ty, uint8_t viewer_faction,
                                 uint32_t *fb, unsigned vw, unsigned vh,
@@ -292,6 +329,14 @@ int smac_iso_assets_load_terrain_pcx(smac_iso_assets *a, const uint8_t *data,
                                      size_t len);
 int smac_iso_assets_load_model_cvr(smac_iso_assets *a, unsigned slot,
                                    const uint8_t *data, size_t len);
+/* kind: 0 = chassis, 1 = weapon, 2 = special */
+int smac_iso_assets_load_extra_cvr(smac_iso_assets *a, unsigned kind, unsigned idx,
+                                   const uint8_t *data, size_t len);
+const smac_voxel_sprite *smac_iso_resolve_proto_voxel(
+    const smac_world *w, smac_iso_assets *a, smac_voxel_cache *cache,
+    const smac_sim_proto *p, uint8_t faction_id, uint32_t frame_idx,
+    uint8_t facing_octant, uint32_t faction_rgb, uint16_t uw, uint16_t uh,
+    int allow_bake);
 int smac_iso_assets_load_font_ttf(smac_iso_assets *a, const uint8_t *data,
                                   size_t len, uint16_t pixel_size);
 int smac_iso_assets_load_bold_font_ttf(smac_iso_assets *a, const uint8_t *data,

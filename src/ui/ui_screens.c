@@ -405,9 +405,11 @@ static int activate_base_action(smac_ui_state *ui, smac_world *w, uint8_t action
     const smac_sim_base *base = smac_ui_find_base(w, ui->open_base_id);
     if (!base) return close_base(ui);
     switch (action) {
-    case SMAC_UI_BASE_ACT_HURRY:
-        return set_status(ui, smac_world_hurry_prod(w, base->id) == 0
-                          ? "Production hurried" : "Cannot hurry production");
+    case SMAC_UI_BASE_ACT_HURRY: {
+        int failed = smac_world_hurry_prod(w, base->id);
+        smac_ui_emit_audio_cue(ui, failed ? SMAC_UI_CUE_INVALID_CMD : SMAC_UI_CUE_MENU_CLICK);
+        return set_status(ui, failed ? "Cannot hurry production" : "Production hurried");
+    }
     case SMAC_UI_BASE_ACT_SPEC:
         return cycle_specialist(ui, w, base);
     case SMAC_UI_BASE_ACT_SPEC_SLOT:
@@ -445,21 +447,31 @@ int smac_ui_handle_base_event(smac_ui_state *ui, smac_world *w,
     case SMAC_CMD_CANCEL: case SMAC_CMD_NAV_BACK: case SMAC_CMD_MENU: return close_base(ui);
     case SMAC_CMD_CONTEXT:
         ui->base_focus_zone = (ui->base_focus_zone + 1) % 3;
+        smac_ui_emit_audio_cue(ui, SMAC_UI_CUE_BUTTON_CHANGE);
         return 1;
-    case SMAC_CMD_ZOOM_IN: case SMAC_CMD_ZOOM_OUT: case SMAC_CMD_PAN:
-        if (ev->cmd == SMAC_CMD_ZOOM_IN || (ev->cmd == SMAC_CMD_PAN && ev->dy > 8.0f)) {
+    case SMAC_CMD_ZOOM_IN: case SMAC_CMD_ZOOM_OUT: {
+        int dir = ev->cmd == SMAC_CMD_ZOOM_OUT ? -1 : 1;
+        ui->base_view_mode = (uint8_t)((ui->base_view_mode + (dir < 0 ? 2 : 1)) % 3);
+        smac_ui_emit_audio_cue(ui, SMAC_UI_CUE_BUTTON_CHANGE);
+        return 1;
+    }
+    case SMAC_CMD_PAN:
+        if (ev->dy > 8.0f) {
             if (scroll > 0) --scroll;
-        } else if (ev->cmd == SMAC_CMD_ZOOM_OUT || (ev->cmd == SMAC_CMD_PAN && ev->dy < -8.0f)) {
+        } else if (ev->dy < -8.0f) {
             if (scroll < max_scroll) ++scroll;
         }
         if (cursor < scroll) cursor = scroll;
         if (cursor >= scroll + rows) cursor = scroll + rows - 1;
+        if (cursor != ui->base_prod_cursor) smac_ui_emit_audio_cue(ui, SMAC_UI_CUE_BUTTON_CHANGE);
         ui->base_prod_scroll = (uint16_t)scroll;
         ui->base_prod_cursor = (uint16_t)cursor;
         return 1;
     case SMAC_CMD_CURSOR_UP: case SMAC_CMD_CURSOR_DOWN:
     case SMAC_CMD_CURSOR_LEFT: case SMAC_CMD_CURSOR_RIGHT: {
         int back = ev->cmd == SMAC_CMD_CURSOR_UP || ev->cmd == SMAC_CMD_CURSOR_LEFT;
+        uint8_t focus = ui->base_focus_zone, action = ui->base_action_idx;
+        uint8_t radius = ui->base_radius_slot;
         ui->cursor_from_pointer = 0;
         if (ui->base_focus_zone == 0) {
             unsigned slot = ui->base_radius_slot;
@@ -480,26 +492,42 @@ int smac_ui_handle_base_event(smac_ui_state *ui, smac_world *w,
             unsigned step = back ? SMAC_UI_BASE_ACT_COUNT - 1 : 1;
             ui->base_action_idx = (ui->base_action_idx + step) % SMAC_UI_BASE_ACT_COUNT;
         }
+        if (focus != ui->base_focus_zone || action != ui->base_action_idx ||
+            radius != ui->base_radius_slot || cursor != (size_t)ui->base_prod_cursor)
+            smac_ui_emit_audio_cue(ui, SMAC_UI_CUE_BUTTON_CHANGE);
         return 1;
     }
     case SMAC_CMD_SELECT: {
         smac_ui_prod_item item;
         if (!ui->cursor_from_pointer) {
             if (ui->base_focus_zone == 2) return activate_base_action(ui, w, ui->base_action_idx);
-            if (ui->base_focus_zone == 0)
+            if (ui->base_focus_zone == 0) {
+                if (ui->base_view_mode != 0) return 1;
                 return activate_base(ui, w, ui->base_radius_slot ? ui->base_radius_slot : 1, NULL);
+            }
             return cursor < nprod && smac_ui_get_prod(w, base->id, cursor, &item) == 0
                  ? activate_base(ui, w, 0, &item) : 1;
         }
         for (uint8_t action = 0; action < SMAC_UI_BASE_ACT_COUNT; ++action) {
             if (!smac_ui_rect_contains(&lay->base_actions[action], (int32_t)ev->x, (int32_t)ev->y))
                 continue;
+            if (ui->base_focus_zone != 2 || ui->base_action_idx != action)
+                smac_ui_emit_audio_cue(ui, SMAC_UI_CUE_BUTTON_CHANGE);
             ui->base_focus_zone = 2;
             ui->base_action_idx = action;
             return activate_base_action(ui, w, ui->base_action_idx);
         }
-        int slot = smac_ui_base_pick_slot(lay, w, base, (int32_t)ev->x, (int32_t)ev->y);
+        for (int i = 0; i < 3; ++i) {
+            if (!smac_ui_rect_contains(&lay->base_tab_btns[i], (int32_t)ev->x, (int32_t)ev->y))
+                continue;
+            ui->base_view_mode = (uint8_t)i;
+            smac_ui_emit_audio_cue(ui, SMAC_UI_CUE_BUTTON_CHANGE);
+            return 1;
+        }
+        int slot = ui->base_view_mode == 0
+            ? smac_ui_base_pick_slot(lay, w, base, (int32_t)ev->x, (int32_t)ev->y) : -1;
         if (slot > 0) {
+            if (ui->base_radius_slot != slot) smac_ui_emit_audio_cue(ui, SMAC_UI_CUE_BUTTON_CHANGE);
             ui->base_radius_slot = (uint8_t)slot;
             return activate_base(ui, w, (uint8_t)slot, NULL);
         }
@@ -508,6 +536,7 @@ int smac_ui_handle_base_event(smac_ui_state *ui, smac_world *w,
                 continue;
             size_t idx = scroll + row;
             if (idx >= nprod || smac_ui_get_prod(w, base->id, idx, &item) != 0) return 1;
+            if (ui->base_prod_cursor != idx) smac_ui_emit_audio_cue(ui, SMAC_UI_CUE_BUTTON_CHANGE);
             ui->base_prod_cursor = (uint16_t)idx;
             return activate_base(ui, w, 0, &item);
         }
@@ -529,6 +558,7 @@ int smac_ui_handle_menu_event(smac_ui_state *ui, smac_world *w, smac_seats *seat
         ui->menu_confirm_retire = 0;
         ui->cursor_from_pointer = 0;
         ui->menu_cursor = (ui->menu_cursor + step) % SMAC_UI_MENU_COUNT;
+        smac_ui_emit_audio_cue(ui, SMAC_UI_CUE_BUTTON_CHANGE);
         return 1;
     }
     case SMAC_CMD_SELECT:
@@ -537,6 +567,7 @@ int smac_ui_handle_menu_event(smac_ui_state *ui, smac_world *w, smac_seats *seat
             while (i < SMAC_UI_MENU_COUNT &&
                    !smac_ui_rect_contains(&lay->menu_items[i], (int32_t)ev->x, (int32_t)ev->y)) ++i;
             if (i == SMAC_UI_MENU_COUNT) return 0;
+            if (ui->menu_cursor != i) smac_ui_emit_audio_cue(ui, SMAC_UI_CUE_BUTTON_CHANGE);
             ui->menu_cursor = i;
         }
         if (ui->menu_cursor != SMAC_UI_MENU_RETIRE) ui->menu_confirm_retire = 0;
@@ -608,6 +639,8 @@ int smac_ui_handle_ending_event(smac_ui_state *ui, smac_world *w,
     case SMAC_CMD_CURSOR_UP: case SMAC_CMD_CURSOR_DOWN:
         ui->cursor_from_pointer = 0;
         ui->pointer_device = -1;
+        if (can_continue || ui->ending_cursor != 1)
+            smac_ui_emit_audio_cue(ui, SMAC_UI_CUE_BUTTON_CHANGE);
         ui->ending_cursor = can_continue ? !ui->ending_cursor : 1;
         return 1;
     case SMAC_CMD_CANCEL: case SMAC_CMD_NAV_BACK:

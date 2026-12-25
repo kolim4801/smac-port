@@ -8,6 +8,7 @@
 #include "sim/world.h"
 #include "ui/game_ui.h"
 #include "ui/movie.h"
+#include "ui/portrait_flc.h"
 #include "vfs/vfs.h"
 
 #include <stdint.h>
@@ -35,18 +36,48 @@ typedef struct smac_session_cfg {
     uint8_t bugfix_rules;
 } smac_session_cfg;
 
+/* Up to 128 techs and 128 facilities per faction, plus six interludes. */
+enum { SMAC_SESSION_MODAL_QUEUE_CAP = (SMAC_SIM_MAX_FACTIONS - 1) * 256 + 6 };
+
+typedef struct smac_pending_modal {
+    uint8_t faction_id;
+    uint8_t kind;       /* 1 = tech, 2 = project, 3 = interlude */
+    int16_t art_id;     /* tech id, facility id, or -1 */
+    uint8_t script_idx; /* interlude index when kind == 3 */
+} smac_pending_modal;
+
 typedef struct smac_session {
     smac_vfs *vfs;
     smac_rules rules;
     smac_dialog_script scenario_script;
     smac_dialog_script tutor_script;
+    smac_dialog_script blurbs_script;
+    smac_dialog_script interlude_script;
+    smac_dialog_script faction_scripts[SMAC_SIM_MAX_FACTIONS];
     smac_world world;
     smac_iso_assets assets;
     smac_ui_state ui;
     smac_audio_engine audio;
+    uint64_t prev_tech_mask[SMAC_SIM_MAX_FACTIONS][2];
+    uint16_t prev_fac_counts[SMAC_SIM_MAX_FACTIONS][128];
+    uint32_t prev_tech_count[SMAC_SIM_MAX_FACTIONS];
+    uint32_t prev_turn;
+    uint32_t pending_interludes;
+    uint32_t interludes_shown_mask[SMAC_SIM_MAX_FACTIONS];
+    uint32_t prev_riot_count[SMAC_SIM_MAX_FACTIONS];
+    uint32_t prev_golden_count[SMAC_SIM_MAX_FACTIONS];
+    uint8_t prev_eliminated_mask;
+    uint8_t prev_low_energy[SMAC_SIM_MAX_FACTIONS];
+    uint8_t active_amb_theme;
+    smac_pending_modal modal_queue[SMAC_SESSION_MODAL_QUEUE_CAP];
+    uint16_t modal_queue_head;
+    uint16_t modal_queue_count;
     smac_movie_index movie_index;
     smac_movie_player movie;
+    smac_portrait_flc leader_flc;
+    char leader_flc_failed_stem[32];
     uint64_t project_movies_shown;
+    uint64_t project_movies_since_snapshot;
     uint8_t ending_movie_shown;
     uint32_t *fb;
     unsigned vw;

@@ -21,12 +21,24 @@ typedef struct smac_voxel_sprite {
     uint32_t *rgba; /* 0xRRGGBBAA pixels, with 0 for transparent. */
 } smac_voxel_sprite;
 
+typedef struct smac_voxel_part {
+    const smac_cvr *cvr;
+    const char *hardpoint_hint; /* Optional case-insensitive substring of a chassis dummy name. */
+    float offset[3];            /* Chassis-space translation when no dummy frame is usable. */
+    float scale;                /* Nonpositive or nonfinite values use 1.0f. */
+} smac_voxel_part;
+
 /* *out must be zero-initialized ({0}) or previously initialized.
  * On error, *out and its pixel data are unchanged. */
 int smac_voxel_rasterize(const smac_cvr *cvr, uint32_t frame_index,
                          float yaw_deg, uint32_t faction_rgb,
                          uint16_t sprite_w, uint16_t sprite_h,
                          smac_voxel_sprite *out);
+/* Same output contract as smac_voxel_rasterize. Pass 1..8 parts with the chassis first. */
+int smac_voxel_rasterize_composite(const smac_voxel_part *parts, size_t part_count,
+                                   uint32_t frame_index, float yaw_deg,
+                                   uint32_t faction_rgb, uint16_t sprite_w,
+                                   uint16_t sprite_h, smac_voxel_sprite *out);
 void smac_voxel_sprite_free(smac_voxel_sprite *s);
 
 typedef struct smac_voxel_cache_entry {
@@ -64,5 +76,15 @@ const smac_voxel_sprite *smac_voxel_cache_get(smac_voxel_cache *c,
                                              uint32_t faction_rgb,
                                              uint16_t sprite_w,
                                              uint16_t sprite_h);
+/* model_key identifies the full composition in the shared cache. */
+const smac_voxel_sprite *smac_voxel_cache_get_composite(smac_voxel_cache *c,
+                                                        uint64_t model_key,
+                                                        const smac_voxel_part *parts,
+                                                        size_t part_count,
+                                                        uint32_t frame_index,
+                                                        uint8_t facing_octant,
+                                                        uint32_t faction_rgb,
+                                                        uint16_t sprite_w,
+                                                        uint16_t sprite_h);
 
 #endif

@@ -183,14 +183,20 @@ static int press_probe_button(smac_ui_state *ui, smac_world *w, smac_seats *seat
                                const smac_sim_unit *u, const uint8_t *missions, uint8_t count)
 {
     if (ui->probe_btn_idx == 1) return close_probe(ui);
-    if (ui->probe_mission_cursor >= count) return probe_status(ui, "Cannot execute probe");
+    if (ui->probe_mission_cursor >= count) {
+        smac_ui_emit_audio_cue(ui, SMAC_UI_CUE_INVALID_CMD);
+        return probe_status(ui, "Cannot execute probe");
+    }
 
     smac_probe_order ord = build_probe_order(ui, w, u, missions[ui->probe_mission_cursor]);
     smac_probe_result res;
     if (!smac_world_can_probe(w, u->id, &ord) ||
-        smac_world_probe_action(w, u->id, &ord, &res) != 0)
+        smac_world_probe_action(w, u->id, &ord, &res) != 0) {
+        smac_ui_emit_audio_cue(ui, SMAC_UI_CUE_INVALID_CMD);
         return probe_status(ui, "Cannot execute probe");
+    }
 
+    smac_ui_emit_audio_cue(ui, res.succeeded ? SMAC_UI_CUE_MISSION_OK : SMAC_UI_CUE_MISSION_ABORT);
     if (!res.probe_survived && ui->selected_unit_id == ui->probe_unit_id)
         ui->selected_unit_id = 0;
     if (w->victory_type && !w->game_continued) {
@@ -238,10 +244,16 @@ int smac_ui_handle_probe_event(smac_ui_state *ui, smac_world *w, smac_seats *sea
                                const smac_ui_layout *lay, const smac_input_event *ev)
 {
     const smac_sim_unit *u = smac_ui_find_unit(w, ui->probe_unit_id);
-    if (!u) return close_probe(ui);
+    if (!u) {
+        if (ev->cmd == SMAC_CMD_SELECT) smac_ui_emit_audio_cue(ui, SMAC_UI_CUE_INVALID_CMD);
+        return close_probe(ui);
+    }
     uint8_t missions[SMAC_UI_PROBE_VISIBLE_MISSIONS];
     uint8_t count = collect_missions(w, u->id, ui->probe_target_x, ui->probe_target_y, missions);
-    if (!count) return close_probe(ui);
+    if (!count) {
+        if (ev->cmd == SMAC_CMD_SELECT) smac_ui_emit_audio_cue(ui, SMAC_UI_CUE_INVALID_CMD);
+        return close_probe(ui);
+    }
 
     switch (ev->cmd) {
     case SMAC_CMD_CANCEL: case SMAC_CMD_NAV_BACK: case SMAC_CMD_MENU:
@@ -335,6 +347,42 @@ void smac_ui_render_probe(const smac_ui_state *ui, const smac_world *w,
     smac_ui_draw_popup_chrome(assets, fb, vw, vh, panel);
     smac_ui_rect header = {panel.x + 20, panel.y + 6, panel.w - 40,
         smac_ui_text_height(assets, SMAC_ISO_FONT_UI, vw, vh, 32)};
+    int32_t header_h = lay->probe_mission_rows[0].y - header.y - 2;
+    if (header.h > header_h) header.h = header_h;
+    if (assets && u) {
+        int32_t text_w = smac_iso_measure_text_ex(assets, SMAC_ISO_FONT_UI, label);
+        int32_t logo_size = smac_ui_scale_px(24, vw, vh);
+        uint8_t target_fac = find_target_faction(w, u->faction_id, ui->probe_target_x,
+                                                 ui->probe_target_y);
+        if (target_fac && assets->faction_art[target_fac].logo.rgba &&
+            header_h >= logo_size && header.w - text_w >= logo_size + 6) {
+            smac_ui_draw_sprite_fit(fb, vw, vh, &assets->faction_art[target_fac].logo,
+                (smac_ui_rect){header.x + header.w - logo_size,
+                    header.y + (header.h - logo_size) / 2, logo_size, logo_size});
+            header.w -= logo_size + 6;
+        }
+        int32_t frame_w = smac_ui_scale_px(44, vw, vh);
+        int32_t frame_h = smac_ui_scale_px(26, vw, vh);
+        if (u->proto_id < w->proto_count && header_h >= frame_h &&
+            header.w - text_w >= frame_w + 6) {
+            uint8_t facing = (uint8_t)((ui->anim_tick / 8u) & 7u);
+            uint32_t rgb = smac_iso_faction_color_ex(assets, u->faction_id, SMAC_ISO_COLOR_VEHICLE);
+            uint8_t bake_budget = assets->voxel_bake_budget;
+            assets->voxel_bake_budget = 0;
+            const smac_voxel_sprite *voxel = smac_iso_resolve_proto_voxel(
+                w, assets, &assets->ui_voxel_cache, &w->protos[u->proto_id],
+                u->faction_id, 0u, facing, rgb, 40, 22, 1);
+            assets->voxel_bake_budget = bake_budget;
+            if (voxel) {
+                smac_ui_rect frame = {header.x + header.w - frame_w, header.y, frame_w, frame_h};
+                smac_ui_draw_panel(fb, vw, vh, frame, 0x09131EFFu, 0x314E2CFFu);
+                smac_iso_sprite sprite = {.rgba = voxel->rgba, .w = voxel->width, .h = voxel->height};
+                smac_ui_draw_sprite_fit(fb, vw, vh, &sprite,
+                    (smac_ui_rect){frame.x + 2, frame.y + 2, frame.w - 4, frame.h - 4});
+                header.w -= frame_w + 6;
+            }
+        }
+    }
     smac_ui_draw_label_color(assets, fb, vw, vh, header, label, 0, 0x8EAAD8FFu);
 
     for (uint8_t i = 0; i < count; ++i) {

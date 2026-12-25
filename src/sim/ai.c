@@ -465,9 +465,14 @@ static int32_t ai_prod_score(const smac_world *w, const smac_sim_base *b,
     int build = gov_flags & SMAC_GOV_BUILD ? 15 : 0;
     int discover = gov_flags & SMAC_GOV_DISCOVER ? 15 : 0;
     int conquer = gov_flags & SMAC_GOV_CONQUER ? 15 : 0;
-    if (ai_riot_facility(f) || ai_facility_matches(f, "recreation commons")) {
+    int riot_risk = w->smart_ai && b->pop_size >= 2 && b->drones > b->talents;
+    int paradise_garden = riot_risk && name_contains(f->name, "paradise garden");
+    if (ai_riot_facility(f) || ai_facility_matches(f, "recreation commons") || paradise_garden) {
         int32_t score = (emergency ? 350 : 85) + build;
         if (w->smart_ai && (b->drones >= b->talents || b->pop_size >= 3)) score += 40;
+        if (riot_risk && (paradise_garden || name_contains(f->name, "recreation commons") ||
+                          name_contains(f->name, "hologram theatre")))
+            score += 30;
         return score;
     }
     int32_t pop_limit = 7, pop_limit_mid = 14;

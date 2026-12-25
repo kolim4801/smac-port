@@ -5,6 +5,35 @@
 #include "ui/game_ui.h"
 
 enum {
+    SMAC_UI_CUE_MENU_CLICK = 0,
+    SMAC_UI_CUE_BUTTON_CHANGE = 1,
+    SMAC_UI_CUE_EXPLOSION = 2,
+    SMAC_UI_CUE_BATTLE_A = 3,
+    SMAC_UI_CUE_BATTLE_B = 4,
+    SMAC_UI_CUE_INVALID_CMD = 5,
+    SMAC_UI_CUE_LOW_ENERGY = 6,
+    SMAC_UI_CUE_DRONE_RIOT = 7,
+    SMAC_UI_CUE_DRONE_RIOT_END = 8,
+    SMAC_UI_CUE_GOLDEN_AGE = 9,
+    SMAC_UI_CUE_GOLDEN_AGE_END = 10,
+    SMAC_UI_CUE_POD_RECOVERED = 11,
+    SMAC_UI_CUE_NATIVE_ATTACK = 12,
+    SMAC_UI_CUE_NEW_DATA = 13,
+    SMAC_UI_CUE_MISSION_OK = 14,
+    SMAC_UI_CUE_MISSION_ABORT = 15,
+    SMAC_UI_CUE_FACTION_GONE = 16,
+    SMAC_UI_CUE_COMBAT_REPORT = 17,
+    SMAC_UI_CUE_NEW_ORDERS = 18,
+};
+
+void smac_ui_emit_audio_cue(smac_ui_state *ui, uint8_t cue);
+void smac_ui_emit_audio_battle(smac_ui_state *ui);
+void smac_ui_emit_audio_speech(smac_ui_state *ui, const char *rel_path, int interrupt);
+void smac_ui_clear_audio_evts(smac_ui_state *ui);
+void smac_ui_open_modal(smac_ui_state *ui, uint8_t kind, int16_t art_id,
+                        const char *title, const char *body);
+
+enum {
     SMAC_UI_TOP_BAR_H = 28,
     SMAC_UI_BOTTOM_BAR_H = 44,
     SMAC_UI_PROD_VISIBLE_ROWS = 10,
@@ -213,6 +242,7 @@ void smac_ui_render_workshop(const smac_ui_state *ui, const smac_world *w,
 void smac_ui_open_diplo(smac_ui_state *ui, const smac_world *w);
 int smac_ui_handle_diplo_event(smac_ui_state *ui, smac_world *w, smac_seats *seats_opt,
                                const smac_ui_layout *lay, const smac_input_event *ev);
+uint8_t smac_ui_diplo_target(const smac_ui_state *ui, const smac_world *w);
 void smac_ui_render_diplo(const smac_ui_state *ui, const smac_world *w,
                           const smac_ui_layout *lay, smac_iso_assets *assets,
                           uint32_t *fb, unsigned vw, unsigned vh);

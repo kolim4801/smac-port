@@ -2,7 +2,7 @@
 # smacport build: C11, CMake + Ninja, family warn level (swat3-port L0-1 style).
 # The src/ tree mirrors MASTER-PLAN.md §3 1:1 — one static lib per module.
 cmake_minimum_required(VERSION 3.20)
-project(smacport VERSION 0.2.5 LANGUAGES C)
+project(smacport VERSION 0.3.0 LANGUAGES C)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -395,7 +395,7 @@ target_sources(smac_sim PRIVATE src/sim/world.c src/sim/economy.c src/sim/init.c
   src/sim/probe.c
   src/sim/ai.c src/sim/ai_units.c src/sim/victory.c src/sim/worldgen.c src/sim/editor.c)
 target_sources(smac_ui PRIVATE src/ui/layout.c src/ui/ui_screens.c
-  src/ui/game_ui.c src/ui/ui_render.c src/ui/ui_socio.c src/ui/ui_workshop.c
+  src/ui/game_ui.c src/ui/ui_render.c src/ui/portrait_flc.c src/ui/ui_socio.c src/ui/ui_workshop.c
   src/ui/ui_diplo.c src/ui/ui_council.c src/ui/ui_orders.c src/ui/ui_probe.c
   src/ui/ui_datalinks.c src/ui/ui_reports.c src/ui/ui_dialogs.c src/ui/ui_hotseat.c
   src/ui/ui_editor.c src/ui/session.c src/ui/movie.c src/ui/ui_mods.c src/ui/ui_multiplayer.c)

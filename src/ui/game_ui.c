@@ -1,11 +1,70 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "ui/internal.h"
+#include "audio/audio.h"
 #include <inttypes.h>
 #include <limits.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#define CHECK_AUDIO_CUE(name) \
+    _Static_assert((int)SMAC_UI_CUE_##name == (int)SMAC_AUDIO_CUE_##name, "Audio cue mismatch: " #name)
+CHECK_AUDIO_CUE(MENU_CLICK);
+CHECK_AUDIO_CUE(BUTTON_CHANGE);
+CHECK_AUDIO_CUE(EXPLOSION);
+CHECK_AUDIO_CUE(BATTLE_A);
+CHECK_AUDIO_CUE(BATTLE_B);
+CHECK_AUDIO_CUE(INVALID_CMD);
+CHECK_AUDIO_CUE(LOW_ENERGY);
+CHECK_AUDIO_CUE(DRONE_RIOT);
+CHECK_AUDIO_CUE(DRONE_RIOT_END);
+CHECK_AUDIO_CUE(GOLDEN_AGE);
+CHECK_AUDIO_CUE(GOLDEN_AGE_END);
+CHECK_AUDIO_CUE(POD_RECOVERED);
+CHECK_AUDIO_CUE(NATIVE_ATTACK);
+CHECK_AUDIO_CUE(NEW_DATA);
+CHECK_AUDIO_CUE(MISSION_OK);
+CHECK_AUDIO_CUE(MISSION_ABORT);
+CHECK_AUDIO_CUE(FACTION_GONE);
+CHECK_AUDIO_CUE(COMBAT_REPORT);
+CHECK_AUDIO_CUE(NEW_ORDERS);
+#undef CHECK_AUDIO_CUE
+
+static void push_audio_evt(smac_ui_state *ui, const smac_ui_audio_evt *evt)
+{
+    if (!ui) return;
+    if (ui->audio_evt_count == SMAC_UI_AUDIO_EVT_CAP) {
+        memmove(ui->audio_evts, ui->audio_evts + 1,
+                (SMAC_UI_AUDIO_EVT_CAP - 1) * sizeof(ui->audio_evts[0]));
+        --ui->audio_evt_count;
+    }
+    ui->audio_evts[ui->audio_evt_count++] = *evt;
+}
+
+void smac_ui_emit_audio_cue(smac_ui_state *ui, uint8_t cue)
+{
+    push_audio_evt(ui, &(smac_ui_audio_evt){.kind = SMAC_UI_AEVT_CUE, .cue = cue});
+}
+
+void smac_ui_emit_audio_battle(smac_ui_state *ui)
+{
+    push_audio_evt(ui, &(smac_ui_audio_evt){.kind = SMAC_UI_AEVT_BATTLE});
+}
+
+void smac_ui_emit_audio_speech(smac_ui_state *ui, const char *rel_path, int interrupt)
+{
+    if (!rel_path || !rel_path[0]) return;
+    smac_ui_audio_evt evt = {.kind = SMAC_UI_AEVT_SPEECH_PATH, .interrupt = interrupt != 0};
+    int len = snprintf(evt.path, sizeof(evt.path), "%s", rel_path);
+    if (len >= 0 && (size_t)len < sizeof(evt.path)) push_audio_evt(ui, &evt);
+}
+
+void smac_ui_clear_audio_evts(smac_ui_state *ui)
+{
+    if (ui) ui->audio_evt_count = 0;
+}
+
 int smac_ui_gpu_zoom_params(const smac_ui_state *ui, const smac_ui_layout *lay,
                             unsigned vw, unsigned vh, float alpha,
                             unsigned *out_map_h, float *out_zscale,
@@ -330,6 +389,7 @@ void smac_ui_init(smac_ui_state *ui, const smac_world *w, smac_seats *seats,
     if (!ui) return;
     *ui = (smac_ui_state){.viewport_w = vw ? vw : 800, .viewport_h = vh ? vh : 600,
         .screen = SMAC_UI_SCREEN_MAP, .pointer_device = -1, .anim_tick = 0,
+        .modal_art_id = -1,
         .setup_world_size = 2, .setup_difficulty = 2,
         .cam = {.tile_w = SMAC_ISO_DEFAULT_TILE_W, .tile_h = SMAC_ISO_DEFAULT_TILE_H,
                 .elev_px = SMAC_ISO_DEFAULT_ELEV_PX, .zoom_step = 2}};
@@ -657,14 +717,30 @@ static int activate_tile(smac_ui_state *ui, smac_world *w, smac_seats *seats, in
         int32_t fx = u->x, fy = u->y; uint32_t moved_id = u->id;
         const smac_sim_proto *mp = u->proto_id < w->proto_count ? &w->protos[u->proto_id] : NULL;
         int is_psi = mp && mp->is_psi_weapon;
+        int native_attack = is_psi || u->faction_id == 0;
+        const smac_sim_tile *dst = smac_world_tile_at_const(w, x, y);
+        smac_combat_result odds;
+        if (!native_attack && dst && (dst->items & SMAC_ITEM_UNIT) &&
+            smac_world_combat_odds(w, moved_id, x, y, 0, &odds) == 0) {
+            const smac_sim_unit *def = smac_ui_find_unit(w, odds.defender_id);
+            native_attack = def && (!def->faction_id ||
+                (def->proto_id < w->proto_count && w->protos[def->proto_id].is_psi_armor));
+        }
         if (!smac_world_move_unit(w, u->id, dir, &combat)) {
             if (combat.happened) {
+                smac_ui_emit_audio_battle(ui);
+                if (native_attack) smac_ui_emit_audio_cue(ui, SMAC_UI_CUE_NATIVE_ATTACK);
+                if (combat.attacker_hp_left <= 0 || combat.defender_hp_left <= 0)
+                    smac_ui_emit_audio_cue(ui, SMAC_UI_CUE_EXPLOSION);
                 smac_ui_record_combat_fx(ui, fx, fy, x, y, is_psi,
                     combat.base_captured ? "BASE CAPTURED" :
                     !smac_ui_find_unit(w, moved_id) ? "UNIT LOST" : "COMBAT WON");
+                if (ui->fx_banner[0]) smac_ui_emit_audio_cue(ui, SMAC_UI_CUE_COMBAT_REPORT);
             } else {
                 smac_ui_record_move_fx(ui, moved_id, fx, fy, x, y);
             }
+            if (combat.pod_outcome != SMAC_POD_NONE)
+                smac_ui_emit_audio_cue(ui, SMAC_UI_CUE_POD_RECOVERED);
             if (w->victory_type && !w->game_continued) {
                 smac_ui_enter_ending(ui, w, seats);
                 return 1;
@@ -675,6 +751,7 @@ static int activate_tile(smac_ui_state *ui, smac_world *w, smac_seats *seats, in
             return status(ui, !u ? "Unit lost" : combat.base_captured ? "Base captured" :
                               combat.happened ? "Combat won" : "Unit moved");
         }
+        smac_ui_emit_audio_cue(ui, SMAC_UI_CUE_INVALID_CMD);
         if (u->moves_thirds > 0) return status(ui, "Move blocked");
         break;
     }
@@ -768,6 +845,19 @@ int smac_ui_tick_camera(smac_ui_state *ui, const smac_world *w) {
     }
     return dirty;
 }
+static void emit_setup_faction_audio(smac_ui_state *ui, const smac_rules *rules, uint8_t slot)
+{
+    smac_ui_emit_audio_cue(ui, SMAC_UI_CUE_BUTTON_CHANGE);
+    uint8_t faction = ui->setup_roster[slot];
+    if (!rules || !rules->factions || faction >= rules->faction_count) return;
+    const char *stem = rules->factions[faction].file_stem;
+    if (stem[0]) {
+        char path[sizeof(ui->audio_evts[0].path)];
+        snprintf(path, sizeof(path), "voices/%s.mp3", stem);
+        smac_ui_emit_audio_speech(ui, path, 1);
+    }
+}
+
 static void cycle_setup_roster(smac_ui_state *ui, const smac_rules *r, int dir)
 {
     if (!ui || !r || !r->faction_count) return;
@@ -779,7 +869,13 @@ static void cycle_setup_roster(smac_ui_state *ui, const smac_rules *r, int dir)
         for (int j = 0; j < 7 && j < (int)n; ++j) {
             if (j != slot && ui->setup_roster[j] == cand) { taken = 1; break; }
         }
-        if (!taken) { ui->setup_roster[slot] = (uint8_t)cand; return; }
+        if (!taken) {
+            if (ui->setup_roster[slot] != cand) {
+                ui->setup_roster[slot] = (uint8_t)cand;
+                emit_setup_faction_audio(ui, r, slot);
+            }
+            return;
+        }
         cand = (cand + n + (dir < 0 ? n - 1 : 1)) % n;
     }
 }
@@ -879,7 +975,12 @@ static int handle_title_setup_event(smac_ui_state *ui, smac_world *w, smac_seats
                                % SMAC_UI_TITLE_BTN_COUNT;
         else if (ev->cmd == SMAC_CMD_CURSOR_UP || ev->cmd == SMAC_CMD_CURSOR_DOWN)
             ui->setup_focus_zone = (ui->setup_focus_zone + (back ? 3 : 1)) % 4;
-        else adjust_setup(ui, back ? -1 : 1);
+        else {
+            uint8_t prev = ui->setup_faction_idx;
+            adjust_setup(ui, back ? -1 : 1);
+            if (ui->setup_faction_idx != prev)
+                emit_setup_faction_audio(ui, w->rules, ui->setup_faction_idx);
+        }
         return 1;
     case SMAC_CMD_ZOOM_IN: case SMAC_CMD_ZOOM_OUT:
         if (!title) {
@@ -904,7 +1005,9 @@ static int handle_title_setup_event(smac_ui_state *ui, smac_world *w, smac_seats
                         cycle_setup_roster(ui, w->rules, 1);
                     } else {
                         ui->setup_focus_zone = 0;
+                        uint8_t prev = ui->setup_faction_idx;
                         ui->setup_faction_idx = i;
+                        if (i != prev) emit_setup_faction_audio(ui, w->rules, i);
                     }
                     return 1;
                 }
@@ -958,13 +1061,19 @@ static int ci_contains(const char *s, const char *sub) {
 
 static int apply_radial_order(smac_ui_state *ui, smac_world *w) {
     uint32_t uid = ui->selected_unit_id;
-    if (!uid) return status(ui, "No selected unit");
+    if (!uid) {
+        if (ui->radial_cursor % 8u == 1) smac_ui_emit_audio_cue(ui, SMAC_UI_CUE_INVALID_CMD);
+        return status(ui, "No selected unit");
+    }
     switch (ui->radial_cursor % 8u) {
     case 0:
         smac_ui_select_next_unit(ui, w);
         return 1;
-    case 1:
-        return smac_world_set_unit_order(w, uid, SMAC_ORDER_HOLD) ? status(ui, "Order failed") : status(ui, "Hold");
+    case 1: {
+        int failed = smac_world_set_unit_order(w, uid, SMAC_ORDER_HOLD);
+        smac_ui_emit_audio_cue(ui, failed ? SMAC_UI_CUE_INVALID_CMD : SMAC_UI_CUE_NEW_ORDERS);
+        return status(ui, failed ? "Order failed" : "Hold");
+    }
     case 2:
         return smac_world_ai_automate_unit(w, uid) ? status(ui, "Cannot automate") : status(ui, "Automated");
     case 3:
@@ -1319,21 +1428,20 @@ static int handle_active_screen_event(smac_ui_state *ui, smac_world *w, smac_sea
     }
 }
 
+void smac_ui_open_modal(smac_ui_state *ui, uint8_t kind, int16_t art_id,
+                        const char *title, const char *body)
+{
+    snprintf(ui->modal_title, sizeof ui->modal_title, "%s", title ? title : "");
+    snprintf(ui->modal_body, sizeof ui->modal_body, "%s", body ? body : "");
+    ui->modal_scroll_line = 0;
+    ui->modal_max_scroll = 0;
+    ui->modal_kind = kind;
+    ui->modal_art_id = art_id;
+    ui->modal_open = 1;
+}
+
 int smac_ui_handle_event(smac_ui_state *ui, smac_world *w, smac_seats *seats, const smac_input_event *ev) {
     if (!ui || !w || !ev) return -1;
-    if (ui->ai_turn_pending) {
-        switch (ev->cmd) {
-        case SMAC_CMD_PAN:
-        case SMAC_CMD_ZOOM:
-        case SMAC_CMD_ZOOM_IN:
-        case SMAC_CMD_ZOOM_OUT:
-        case SMAC_CMD_MAP_TOGGLE:
-        case SMAC_CMD_CURSOR:
-            break;
-        default:
-            return 0;
-        }
-    }
     /* Recheck queued origins at this boundary too: callers may retain events
      * after dequeue across handovers or device adoption/replacement. Epoch 0
      * preserves the existing unstamped, synchronous caller convention. */
@@ -1390,6 +1498,54 @@ int smac_ui_handle_event(smac_ui_state *ui, smac_world *w, smac_seats *seats, co
     }
     if (seats && seats->active_player && (!smac_seats_authoritative(seats, ev->device) ||
         ev->player != seats->active_player)) return 0;
+
+    if (ui->modal_open) {
+        int scroll_delta;
+        switch (ev->cmd) {
+        case SMAC_CMD_CURSOR_UP:
+        case SMAC_CMD_ZOOM_IN:
+            scroll_delta = -1;
+            break;
+        case SMAC_CMD_CURSOR_DOWN:
+        case SMAC_CMD_ZOOM_OUT:
+            scroll_delta = 1;
+            break;
+        case SMAC_CMD_PAN:
+            scroll_delta = (ev->dy < 0) - (ev->dy > 0);
+            break;
+        case SMAC_CMD_SELECT:
+        case SMAC_CMD_CANCEL:
+        case SMAC_CMD_NAV_BACK:
+        case SMAC_CMD_MENU:
+            ui->modal_open = 0;
+            smac_ui_emit_audio_cue(ui, SMAC_UI_CUE_MENU_CLICK);
+            return 1;
+        default:
+            return 0;
+        }
+        if (scroll_delta < 0 && ui->modal_scroll_line > 0) {
+            --ui->modal_scroll_line;
+            return 1;
+        }
+        if (scroll_delta > 0 && ui->modal_scroll_line < ui->modal_max_scroll) {
+            ++ui->modal_scroll_line;
+            return 1;
+        }
+        return 0;
+    }
+    if (ui->ai_turn_pending) {
+        switch (ev->cmd) {
+        case SMAC_CMD_PAN:
+        case SMAC_CMD_ZOOM:
+        case SMAC_CMD_ZOOM_IN:
+        case SMAC_CMD_ZOOM_OUT:
+        case SMAC_CMD_MAP_TOGGLE:
+        case SMAC_CMD_CURSOR:
+            break;
+        default:
+            return 0;
+        }
+    }
 
     int rc = handle_active_screen_event(ui, w, seats, ev, dev);
     if (ui->screen != SMAC_UI_SCREEN_MAP) ui->hover_valid = 0;

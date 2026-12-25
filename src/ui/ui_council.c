@@ -140,7 +140,7 @@ static int select_council_pointer(smac_ui_state *ui, smac_world *w, smac_seats *
     return 0;
 }
 
-int smac_ui_handle_council_event(smac_ui_state *ui, smac_world *w, smac_seats *seats_opt,
+static int handle_council_event(smac_ui_state *ui, smac_world *w, smac_seats *seats_opt,
                                  const smac_ui_layout *lay, const smac_input_event *ev)
 {
     if (!ui || !w || !lay || !ev) return 0;
@@ -213,19 +213,36 @@ void smac_ui_render_council(const smac_ui_state *ui, const smac_world *w,
 
     if (panel.w <= 0 || panel.h <= 0) return;
     smac_ui_draw_tower_chrome(assets, fb, vw, vh, panel);
-    int32_t emblem_w = 0;
-    if (assets && assets->council_emblem.rgba) {
-        emblem_w = panel.w / 5;
-        smac_ui_rect emblem = {panel.x + panel.w - 20 - emblem_w, panel.y + 4,
-                               emblem_w, lay->council_rows[0].y - panel.y - 8};
-        smac_ui_draw_sprite_fit(fb, vw, vh, &assets->council_emblem, emblem);
-        emblem_w += 4;
+    int32_t header_h = lay->council_rows[0].y - panel.y - 8;
+    smac_ui_rect header = {panel.x + 20, panel.y + 3, panel.w - 40,
+        smac_ui_text_height(assets, SMAC_ISO_FONT_UI, vw, vh, 16)};
+    int32_t line_max = (lay->council_rows[0].y - header.y - 1) / 2;
+    if (header.h > line_max) header.h = line_max;
+    if (assets && header_h >= 12) {
+        int32_t art_w = header_h < header.w / 6 ? header_h : header.w / 6;
+        smac_ui_rect art = {header.x + header.w - art_w, panel.y + 4, art_w, header_h};
+        if (assets->council_emblem.rgba) {
+            smac_ui_draw_sprite_fit(fb, vw, vh, &assets->council_emblem, art);
+            header.w -= art_w + 4;
+            art.x -= art_w + 4;
+        }
+        uint8_t portrait_fac = council_faction_valid(w, s->governor_faction)
+            ? s->governor_faction : fac;
+        if (council_faction_valid(w, portrait_fac)) {
+            const smac_iso_sprite *portrait = assets->active_portrait_flc.rgba &&
+                assets->active_portrait_faction == portrait_fac
+                ? &assets->active_portrait_flc : &assets->faction_art[portrait_fac].portrait_council;
+            if (portrait->rgba) {
+                smac_ui_draw_panel(fb, vw, vh, art, 0x09131EFFu, 0x314E2CFFu);
+                smac_ui_draw_sprite_fit(fb, vw, vh, portrait,
+                    (smac_ui_rect){art.x + 2, art.y + 2, art.w - 4, art.h - 4});
+                header.w -= art_w + 4;
+            }
+        }
     }
     snprintf(label, sizeof label, "Votes %" PRId32 "  Governor: %s  Trade: %s  Charter: %s",
              smac_world_council_votes(w, fac), council_faction_name(w, s->governor_faction),
              s->global_trade_pact ? "On" : "Off", s->charter_repealed ? "Repealed" : "In force");
-    smac_ui_rect header = {panel.x + 20, panel.y + 5, panel.w - 40 - emblem_w,
-        smac_ui_text_height(assets, SMAC_ISO_FONT_UI, vw, vh, 16)};
     smac_ui_draw_label_color(assets, fb, vw, vh, header, label, 0, 0x8EAAD8FFu);
 
     if (!s->session_active) {
@@ -257,6 +274,13 @@ void smac_ui_render_council(const smac_ui_state *ui, const smac_world *w,
             smac_ui_draw_label_color(assets, fb, vw, vh, label_rect, label, 0, selected ? 0x050910FFu : 0xB6D8E8FFu);
         }
     } else {
+        int32_t votes[SMAC_SIM_MAX_FACTIONS] = {0};
+        int64_t total_votes = 0;
+        for (uint8_t f = 1; f < SMAC_SIM_MAX_FACTIONS; ++f) {
+            if (!(s->eligible_mask & (1u << f)) || !council_faction_valid(w, f)) continue;
+            votes[f] = smac_world_council_votes(w, f);
+            total_votes += votes[f];
+        }
         int row = 0;
         for (uint8_t f = 1; f < SMAC_SIM_MAX_FACTIONS && row < SMAC_UI_COUNCIL_VISIBLE_ROWS; ++f) {
             unsigned bit = 1u << f;
@@ -278,9 +302,20 @@ void smac_ui_render_council(const smac_ui_state *ui, const smac_world *w,
             if (tally_w > 190) tally_w = 190;
             smac_ui_rect tally = {rect.x + rect.w - tally_w, rect.y, tally_w, rect.h};
             rect.w -= tally_w + 4;
+            if (total_votes > 0 && rect.w >= 144 && rect.h >= 8) {
+                int32_t bar_w = rect.w / 3;
+                if (bar_w > 72) bar_w = 72;
+                smac_ui_rect bar = {rect.x + rect.w - bar_w, rect.y + (rect.h - 6) / 2,
+                                    bar_w, 6};
+                smac_ui_draw_panel(fb, vw, vh, bar, 0x162334FFu, 0x44647AFFu);
+                int32_t fill = (int32_t)((int64_t)(bar.w - 2) * votes[f] / total_votes);
+                if (fill == 0 && votes[f] > 0) fill = 1;
+                smac_iso_draw_rect(fb, vw, vh, bar.x + 1, bar.y + 1, fill, bar.h - 2, color);
+                rect.w -= bar.w + 6;
+            }
             smac_ui_draw_label(assets, fb, vw, vh, rect, council_faction_name(w, f), 0);
             snprintf(label, sizeof label, "%" PRId32 " votes [%s]",
-                     smac_world_council_votes(w, f), (s->voted_mask & bit) ? "Voted" : "Pending");
+                     votes[f], (s->voted_mask & bit) ? "Voted" : "Pending");
             smac_ui_draw_label_color(assets, fb, vw, vh, tally, label, 0,
                                      (s->voted_mask & bit) ? 0xBCE4C4FFu : 0xE8CD87FFu);
         }
@@ -289,4 +324,15 @@ void smac_ui_render_council(const smac_ui_state *ui, const smac_world *w,
     for (int btn = 0; btn < btn_count; ++btn)
         smac_ui_draw_button(assets, fb, vw, vh, lay->council_btns[btn], buttons[btn],
                             ui->council_focus_zone == 1 && ui->council_btn_idx == btn);
+}
+
+int smac_ui_handle_council_event(smac_ui_state *ui, smac_world *w, smac_seats *seats_opt,
+    const smac_ui_layout *lay, const smac_input_event *ev)
+{
+    if (!ui) return 0;
+    const unsigned old[] = {ui->council_focus_zone, ui->council_cursor, ui->council_btn_idx};
+    int result = handle_council_event(ui, w, seats_opt, lay, ev);
+    if (old[0] != ui->council_focus_zone || old[1] != ui->council_cursor || old[2] != ui->council_btn_idx)
+        smac_ui_emit_audio_cue(ui, SMAC_UI_CUE_BUTTON_CHANGE);
+    return result;
 }

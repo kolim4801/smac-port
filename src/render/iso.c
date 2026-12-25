@@ -785,42 +785,147 @@ static void draw_tile_objects(const canvas *c, const smac_iso_assets *assets,
             blit_world_sprite(c, &assets->ter_sprites[slot], light);
     }
 }
-static unsigned model_slot(const smac_world *w, const smac_sim_unit *u) {
-    const smac_sim_proto *p = u->proto_id < w->proto_count ? &w->protos[u->proto_id] : NULL;
+static const smac_sim_proto *unit_proto(const smac_world *w, const smac_sim_unit *u)
+{
+    return u->proto_id < w->proto_count ? &w->protos[u->proto_id] : NULL;
+}
+
+static unsigned model_slot(const smac_sim_proto *p, uint8_t faction_id) {
     if (p && p->plan == 8) return SMAC_ISO_MODEL_COLONY;
     if (p && p->plan == 9) return SMAC_ISO_MODEL_FORMER;
-    if (!u->faction_id || (p && p->is_psi_weapon)) return SMAC_ISO_MODEL_NATIVE;
+    if (!faction_id || (p && p->is_psi_weapon)) return SMAC_ISO_MODEL_NATIVE;
     if (p && p->triad == 2) return SMAC_ISO_MODEL_AIR;
     if (p && p->triad == 1) return SMAC_ISO_MODEL_FOIL;
     return p && p->speed >= 2 ? SMAC_ISO_MODEL_ROVER : SMAC_ISO_MODEL_INFANTRY;
 }
+
+static unsigned chassis_cvr_slot(const smac_world *w, const smac_sim_proto *p, uint8_t faction_id)
+{
+    unsigned triad = p ? p->triad : 0u;
+    if (!faction_id || (p && p->is_psi_weapon))
+        return triad == 1u ? 13u : triad == 2u ? 14u : 12u;
+    if (!p) return 0u;
+    if (p->plan == 8u) return 10u;
+    if (p->plan == 9u) return 9u;
+    if (p->plan == 11u) return 11u;
+
+    /* Standard #CHASSIS indices also identify chassis in worlds without rules. */
+    enum { HOVERTANK = 2, CRUISER = 4, COPTER = 6, GRAVSHIP = 7, MISSILE = 8 };
+    if (triad == 2u) {
+        const smac_rules *r = w ? w->rules : NULL;
+        const smac_chassis *ch = r && r->chassis && p->chassis_id < r->chassis_count ?
+            &r->chassis[p->chassis_id] : NULL;
+        if (ch ? ch->missile : p->chassis_id == MISSILE) return 18u;
+        if (ch ? ch->range == 1 : p->chassis_id == COPTER) return 6u;
+        if (ch ? ch->range == 0 : p->chassis_id == GRAVSHIP) return 7u;
+        return 5u;
+    }
+    if (triad == 1u) return p->chassis_id == CRUISER ? 4u : 3u;
+    if (p->chassis_id == HOVERTANK) return 2u;
+    return p->speed >= 2u ? 1u : 0u;
+}
+
+typedef struct {
+    const smac_cvr *cvr;
+    uint64_t key;
+} proto_voxel_chassis;
+
+static proto_voxel_chassis select_voxel_chassis(const smac_world *w, const smac_iso_assets *a,
+                                               const smac_sim_proto *p, uint8_t faction_id)
+{
+    if (a) {
+        unsigned slot = chassis_cvr_slot(w, p, faction_id);
+        if (a->has_chassis_cvr[slot])
+            return (proto_voxel_chassis){&a->chassis_cvrs[slot],
+                                        SMAC_ISO_COMPOSITE_KEY_BIT | ((uint64_t)slot << 16)};
+        slot = model_slot(p, faction_id);
+        if (a->has_model[slot])
+            return (proto_voxel_chassis){&a->models[slot], slot + 1u};
+    }
+    return (proto_voxel_chassis){0};
+}
+
+static uint64_t proto_voxel_key(const smac_iso_assets *a, const smac_sim_proto *p, uint64_t key)
+{
+    if (!(key & SMAC_ISO_COMPOSITE_KEY_BIT) || !p)
+        return key;
+
+    unsigned weapon = 0, special = 0;
+    if (!p->is_psi_weapon && p->plan < 7u && p->weapon_id < 15u &&
+        a->has_weapon_cvr[p->weapon_id])
+        weapon = p->weapon_id + 1u;
+    else if ((p->ability_flags & SMAC_ABIL_AAA) && a->has_weapon_cvr[15])
+        weapon = 16u;
+
+    static const uint32_t special_abilities[SMAC_ISO_SPECIAL_CVR_COUNT] = {
+        SMAC_ABIL_DROP_PODS, SMAC_ABIL_ANTIGRAV, SMAC_ABIL_AIR_SUPERIORITY,
+        SMAC_ABIL_CARRIER_DECK, SMAC_ABIL_COMM_JAMMER, SMAC_ABIL_FUNGICIDE_TANKS,
+        SMAC_ABIL_HEAVY_TRANSPORT, SMAC_ABIL_SLOW_UNIT | SMAC_ABIL_SOPORIFIC
+    };
+    for (unsigned i = 0; i < SMAC_ISO_SPECIAL_CVR_COUNT; ++i) {
+        if ((p->ability_flags & special_abilities[i]) && a->has_special_cvr[i]) {
+            special = i + 1u;
+            break;
+        }
+    }
+    return key | ((uint64_t)weapon << 8) | special;
+}
+
 static uint16_t unit_sprite_width(int32_t tw)
 {
     return (uint16_t)max(32, min(96, (int64_t)tw * 3 / 4));
 }
 
-static const smac_voxel_sprite *resolve_unit_voxel(smac_iso_assets *a, unsigned slot,
-                                                  uint32_t frame_idx, uint32_t color,
-                                                  uint16_t uw, uint16_t uh)
+static uint32_t unit_voxel_frame(const smac_cvr *cvr, const smac_sim_unit *u, uint32_t tick)
 {
-    if (!a || !a->has_model[slot])
-        return NULL;
-    smac_voxel_cache *cache = &a->voxel_cache;
-    uint64_t key = slot + 1u;
-    if (a->voxel_bake_budget == 0u)
-        return smac_voxel_cache_get(cache, key, &a->models[slot], frame_idx, 1, color, uw, uh);
+    return cvr && cvr->frame_count > 1u && tick > 0u ?
+        (tick / 6u + u->id) % cvr->frame_count : 0u;
+}
 
-    const smac_voxel_sprite *sprite = smac_voxel_cache_peek(cache, key, frame_idx, 1, color, uw, uh);
-    if (sprite)
-        return sprite;
-    if (a->voxel_bakes_this_frame < a->voxel_bake_budget) {
-        sprite = smac_voxel_cache_get(cache, key, &a->models[slot], frame_idx, 1, color, uw, uh);
+const smac_voxel_sprite *smac_iso_resolve_proto_voxel(
+    const smac_world *w, smac_iso_assets *a, smac_voxel_cache *cache,
+    const smac_sim_proto *p, uint8_t faction_id, uint32_t frame_idx,
+    uint8_t facing_octant, uint32_t faction_rgb, uint16_t uw, uint16_t uh,
+    int allow_bake)
+{
+    proto_voxel_chassis chassis = select_voxel_chassis(w, a, p, faction_id);
+    if (!cache || !chassis.cvr)
+        return NULL;
+    uint64_t key = proto_voxel_key(a, p, chassis.key);
+    if (!allow_bake || a->voxel_bake_budget) {
+        const smac_voxel_sprite *sprite =
+            smac_voxel_cache_peek(cache, key, frame_idx, facing_octant, faction_rgb, uw, uh);
+        if (sprite)
+            return sprite;
+        if (!allow_bake || a->voxel_bakes_this_frame >= a->voxel_bake_budget) {
+            if (allow_bake)
+                a->voxel_bake_deferred = 1u;
+            return frame_idx > 0u ?
+                smac_voxel_cache_peek(cache, key, 0u, facing_octant, faction_rgb, uw, uh) : NULL;
+        }
         ++a->voxel_bakes_this_frame;
-        return sprite;
     }
 
-    a->voxel_bake_deferred = 1u;
-    return frame_idx > 0u ? smac_voxel_cache_peek(cache, key, 0u, 1, color, uw, uh) : NULL;
+    if (!(key & SMAC_ISO_COMPOSITE_KEY_BIT))
+        return smac_voxel_cache_get(cache, key, chassis.cvr, frame_idx, facing_octant,
+                                    faction_rgb, uw, uh);
+
+    smac_voxel_part parts[3] = {{.cvr = chassis.cvr}};
+    size_t count = 1;
+    unsigned weapon = (unsigned)((key >> 8) & 0xffu);
+    unsigned special = (unsigned)(key & 0xffu);
+    if (weapon) {
+        parts[count++] = (smac_voxel_part){
+            .cvr = &a->weapon_cvrs[weapon - 1u], .hardpoint_hint = "gun", .offset = {0, 0, 8}
+        };
+    }
+    if (special) {
+        parts[count++] = (smac_voxel_part){
+            .cvr = &a->special_cvrs[special - 1u], .hardpoint_hint = "pod", .offset = {0, -6, 6}
+        };
+    }
+    return smac_voxel_cache_get_composite(cache, key, parts, count, frame_idx, facing_octant,
+                                         faction_rgb, uw, uh);
 }
 
 static void draw_centered_label(const canvas *c, smac_iso_assets *a, int64_t y,
@@ -895,13 +1000,17 @@ static void draw_base_and_units(const canvas *c, const smac_world *w, smac_iso_a
         if (prod[0]) draw_centered_label(c, a, name_y + line_h + 1, prod, text_rgba, SMAC_ISO_FONT_UI);
     }
     if (!u) return;
-    unsigned slot = model_slot(w, u);
+    const smac_sim_proto *p = unit_proto(w, u);
+    proto_voxel_chassis chassis = select_voxel_chassis(w, a, p, u->faction_id);
+    if (c->pass == OBJECTS && chassis.cvr && chassis.cvr->frame_count > 1u)
+        a->last_frame_has_unit_anim = 1u;
     uint32_t color = smac_iso_faction_color_ex(a, u->faction_id, SMAC_ISO_COLOR_VEHICLE);
     uint16_t uw = unit_sprite_width(c->voxel_tw);
     uint16_t uh = (uint16_t)(uw * 3u / 4u);
-    uint32_t frame_idx = (a && a->has_model[slot] && a->models[slot].frame_count > 1u && c->anim_tick > 0u) ?
-        ((c->anim_tick / 6u + u->id) % a->models[slot].frame_count) : 0u;
-    const smac_voxel_sprite *s = resolve_unit_voxel(a, slot, frame_idx, color, uw, uh);
+    uint32_t frame_idx = unit_voxel_frame(chassis.cvr, u, c->anim_tick);
+    const smac_voxel_sprite *s = chassis.cvr ?
+        smac_iso_resolve_proto_voxel(w, a, &a->voxel_cache, p, u->faction_id, frame_idx,
+                                     1u, color, uw, uh, 1) : NULL;
     int offset = b ? -3 : 4;
     if (hud) {
         int hp = u->max_hp > 0 && u->hp > 0 ? (int)min(14, 14 * (int32_t)u->hp / u->max_hp) : 0;
@@ -1281,28 +1390,33 @@ void smac_iso_prewarm(const smac_world *w, smac_iso_assets *assets,
     uint16_t uw = unit_sprite_width(cam->tile_w ? cam->tile_w : SMAC_ISO_DEFAULT_TILE_W);
     uint16_t uh = (uint16_t)(uw * 3u / 4u);
     enum { max_pairs = 20 };
-    struct { unsigned slot; uint32_t color; } seen[max_pairs];
+    struct { uint64_t key; uint32_t color; } seen[max_pairs];
     size_t pairs = 0;
+    uint8_t bake_budget = assets->voxel_bake_budget;
+    assets->voxel_bake_budget = 0;
     for (size_t i = 0; i < w->unit_count && pairs < max_pairs &&
                        assets->voxel_cache.count < max_pairs; ++i) {
         const smac_sim_unit *u = &w->units[i];
         if (!u->alive)
             continue;
-        unsigned slot = model_slot(w, u);
-        if (!assets->has_model[slot])
+        const smac_sim_proto *p = unit_proto(w, u);
+        proto_voxel_chassis chassis = select_voxel_chassis(w, assets, p, u->faction_id);
+        if (!chassis.cvr)
             continue;
+        uint64_t key = proto_voxel_key(assets, p, chassis.key);
         uint32_t color = smac_iso_faction_color_ex(assets, u->faction_id, SMAC_ISO_COLOR_VEHICLE);
         size_t j = 0;
-        while (j < pairs && (seen[j].slot != slot || seen[j].color != color))
+        while (j < pairs && (seen[j].key != key || seen[j].color != color))
             ++j;
         if (j < pairs)
             continue;
-        seen[pairs].slot = slot;
+        seen[pairs].key = key;
         seen[pairs].color = color;
         ++pairs;
-        (void)smac_voxel_cache_get(&assets->voxel_cache, slot + 1u, &assets->models[slot],
-                                   0u, 1, color, uw, uh);
+        (void)smac_iso_resolve_proto_voxel(w, assets, &assets->voxel_cache, p, u->faction_id,
+                                           0u, 1u, color, uw, uh, 1);
     }
+    assets->voxel_bake_budget = bake_budget;
     uint8_t console_fac = viewer_faction ? viewer_faction : w->active_faction;
     enum { max_console = 6 };
     unsigned console_seen[max_console];
@@ -1312,7 +1426,7 @@ void smac_iso_prewarm(const smac_world *w, smac_iso_assets *assets,
         const smac_sim_unit *u = &w->units[i];
         if (!u->alive || u->faction_id != console_fac)
             continue;
-        unsigned slot = model_slot(w, u);
+        unsigned slot = model_slot(unit_proto(w, u), u->faction_id);
         if (!assets->has_model[slot])
             continue;
         size_t j = 0;
@@ -1371,14 +1485,20 @@ int smac_iso_prebake_idle_unit(const smac_world *w, smac_iso_assets *assets,
              !smac_world_tile_in_sight(w, u->x, u->y, viewer_faction))) ||
             smac_iso_tile_to_screen(w, cam, viewer_faction, u->x, u->y, vw, vh, &sx, &sy) ||
             sx < 0 || (uint64_t)sx > vw || sy < 0 || (uint64_t)sy > c.render_vh) continue;
-        unsigned slot = model_slot(w, u);
-        if (!assets->has_model[slot]) continue;
+        const smac_sim_proto *p = unit_proto(w, u);
+        proto_voxel_chassis chassis = select_voxel_chassis(w, assets, p, u->faction_id);
+        if (!chassis.cvr) continue;
         uint32_t color = smac_iso_faction_color_ex(assets, u->faction_id, SMAC_ISO_COLOR_VEHICLE);
-        uint32_t frame_idx = (assets->models[slot].frame_count > 1u && c.anim_tick > 0u) ?
-            ((c.anim_tick / 6u + u->id) % assets->models[slot].frame_count) : 0u;
-        if (!smac_voxel_cache_peek(&assets->voxel_cache, slot + 1u, frame_idx, 1u, color, uw, uh)) {
-            if (smac_voxel_cache_get(&assets->voxel_cache, slot + 1u, &assets->models[slot],
-                                     frame_idx, 1u, color, uw, uh))
+        uint32_t frame_idx = unit_voxel_frame(chassis.cvr, u, c.anim_tick);
+        uint64_t key = proto_voxel_key(assets, p, chassis.key);
+        if (!smac_voxel_cache_peek(&assets->voxel_cache, key, frame_idx, 1u, color, uw, uh)) {
+            uint8_t bake_budget = assets->voxel_bake_budget;
+            assets->voxel_bake_budget = 0;
+            const smac_voxel_sprite *sprite =
+                smac_iso_resolve_proto_voxel(w, assets, &assets->voxel_cache, p, u->faction_id,
+                                             frame_idx, 1u, color, uw, uh, 1);
+            assets->voxel_bake_budget = bake_budget;
+            if (sprite)
                 return 1;
         }
     }
@@ -1586,11 +1706,6 @@ int smac_iso_render_world(const smac_world *w, smac_iso_assets *assets, const sm
                         int32_t bi = tile_base[tile], ui = tile_unit[tile];
                         const smac_sim_base *base = bi < 0 ? NULL : &w->bases[bi];
                         const smac_sim_unit *unit = ui < 0 ? NULL : &w->units[ui];
-                        if (c.pass == OBJECTS && assets && unit) {
-                            unsigned slot = model_slot(w, unit);
-                            if (assets->has_model[slot] && assets->models[slot].frame_count > 1u)
-                                assets->last_frame_has_unit_anim = 1u;
-                        }
                         draw_base_and_units(&c, w, assets, base, unit, viewer_faction, c.pass == HUD);
                     }
                     continue;

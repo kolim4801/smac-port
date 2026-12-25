@@ -70,6 +70,25 @@ static int load_optional_script(const smac_vfs *vfs, uint64_t hash,
     return rc == 0 ? 0 : -1;
 }
 
+static void load_optional_script_ci(const smac_vfs *vfs, const char *rel_name,
+                                    smac_dialog_script *out)
+{
+    (void)load_optional_script(vfs, smac_audio_path_hash(rel_name), out);
+}
+
+static void load_faction_scripts(smac_session *s)
+{
+    for (uint8_t fac = 1; fac < SMAC_SIM_MAX_FACTIONS; ++fac) {
+        smac_dialog_script *script = &s->faction_scripts[fac];
+        smac_dialog_script_free(script);
+        const smac_sim_faction *f = &s->world.factions[fac];
+        if (!f->active || !f->file_stem[0]) continue;
+        char path[sizeof f->file_stem + sizeof ".txt"];
+        snprintf(path, sizeof path, "%s.txt", f->file_stem);
+        load_optional_script_ci(s->vfs, path, script);
+    }
+}
+
 static int resolve_overlay_root(const smac_session_cfg *cfg, char *buf,
                                  size_t cap, const char **out)
 {
@@ -123,6 +142,86 @@ static void build_scenario_vars(const smac_world *w, uint8_t faction_id,
     vars->num[2] = smac_world_faction_objectives(w, fac);
     vars->num[3] = smac_world_mandatory_retirement_year(w);
     vars->num[4] = smac_world_retirement_warning_years(w);
+}
+
+static const char *dialog_body(const smac_dialog_entry *entry)
+{
+    if (!entry) return NULL;
+    if (entry->body && entry->body[0]) return entry->body;
+    return entry->caption[0] ? entry->caption : NULL;
+}
+
+static void sync_diplo_flavour(smac_session *s)
+{
+    s->ui.diplo_flavour[0] = '\0';
+    if (s->ui.screen != SMAC_UI_SCREEN_DIPLO) return;
+    const smac_world *w = &s->world;
+    uint8_t target = smac_ui_diplo_target(&s->ui, w);
+    if (!target || target >= SMAC_SIM_MAX_FACTIONS) return;
+    uint16_t flags = smac_world_diplo_flags(w, w->active_faction, target);
+    const smac_dialog_script *script = &s->faction_scripts[target];
+    const char *body = NULL;
+    if (flags & (SMAC_DIPLO_TREATY | SMAC_DIPLO_PACT))
+        body = dialog_body(smac_dialog_script_find(script, "FACTIONTREATY"));
+    else if (flags & SMAC_DIPLO_TRUCE)
+        body = dialog_body(smac_dialog_script_find(script, "FACTIONTRUCE"));
+    if (!body) body = dialog_body(smac_dialog_script_find(script, "BLURB"));
+    if (!body) return;
+
+    char date4[32];
+    smac_dialog_vars vars;
+    build_scenario_vars(w, target, date4, &vars);
+    (void)smac_dialog_format_text(body, &vars, s->ui.diplo_flavour,
+                                  sizeof s->ui.diplo_flavour);
+}
+
+static void sync_leader_portrait_flc(smac_session *s)
+{
+    const smac_world *w = &s->world;
+    const char *stem = NULL;
+    uint8_t fac = 0;
+
+    switch (s->ui.screen) {
+    case SMAC_UI_SCREEN_DIPLO:
+        fac = smac_ui_diplo_target(&s->ui, w);
+        if (fac >= 1 && fac < SMAC_SIM_MAX_FACTIONS && w->factions[fac].active)
+            stem = w->factions[fac].file_stem;
+        break;
+    case SMAC_UI_SCREEN_COUNCIL:
+        fac = w->council.governor_faction;
+        if (fac < 1 || fac >= SMAC_SIM_MAX_FACTIONS || !w->factions[fac].active)
+            fac = w->active_faction;
+        if (fac >= 1 && fac < SMAC_SIM_MAX_FACTIONS)
+            stem = w->factions[fac].file_stem;
+        break;
+    case SMAC_UI_SCREEN_SETUP: {
+        uint8_t idx = s->ui.setup_faction_idx < 7 ? s->ui.setup_faction_idx : 0;
+        uint8_t ridx = s->ui.setup_roster[idx];
+        if (s->rules.factions && ridx < s->rules.faction_count)
+            stem = s->rules.factions[ridx].file_stem;
+        fac = (uint8_t)(idx + 1u);
+        break;
+    }
+    default:
+        break;
+    }
+
+    if (!stem || !stem[0] ||
+        (s->leader_flc_failed_stem[0] && smac_txt_ieq(s->leader_flc_failed_stem, stem))) {
+        s->assets.active_portrait_flc = (smac_iso_sprite){0};
+        s->assets.active_portrait_faction = 0;
+        smac_portrait_flc_close(&s->leader_flc);
+        return;
+    }
+    if (smac_portrait_flc_open_vfs(&s->leader_flc, s->vfs, stem) != 0) {
+        snprintf(s->leader_flc_failed_stem, sizeof s->leader_flc_failed_stem, "%s", stem);
+        s->assets.active_portrait_flc = (smac_iso_sprite){0};
+        s->assets.active_portrait_faction = 0;
+        return;
+    }
+    s->leader_flc_failed_stem[0] = '\0';
+    s->assets.active_portrait_faction =
+        smac_portrait_flc_sprite(&s->leader_flc, &s->assets.active_portrait_flc) ? fac : 0;
 }
 
 static const char *find_faction_pcx(const smac_vfs *vfs, const char *stem)
@@ -349,6 +448,40 @@ static void load_assets(smac_session *s, const smac_session_cfg *cfg)
         }
     }
 
+    static const char *const chassis_cvrs[] = {
+        "VI.cvr", "VSP.cvr", "VHTp.cvr", "VFL.cvr", "VCU.cvr", "VJTp.cvr",
+        "VCT.cvr", "VGS.cvr", "VRCP00.cvr", "VTA.cvr", "VCL.cvr", "Vpt.cvr",
+        "Nw.cvr", "Ni.cvr", "nlc.cvr", "VGMC.cvr", "VGMT.cvr", "VHR.cvr",
+        "Vm.cvr", "VCUW.cvr"
+    };
+    static const char *const weapon_cvrs[] = {
+        "Vw00.cvr", "VW01.cvr", "VW02.cvr", "Vw03.cvr", "VW04.cvr", "VW05.cvr",
+        "VW06.cvr", "VW07.cvr", "Vw08.cvr", "Vw09.cvr", "VW10.cvr", "VW11.cvr",
+        "Vw12.cvr", "Vw13.cvr", "VW14.cvr", "VWNAA.cvr"
+    };
+    static const char *const special_cvrs[] = {
+        "Sdp.cvr", "Sags.cvr", "Sas.cvr", "Scd.cvr", "Scj.cvr", "Sft.cvr",
+        "Sht.cvr", "Ssf.cvr"
+    };
+    static const struct {
+        const char *const *names;
+        unsigned count;
+    } extra_cvrs[] = {
+        {chassis_cvrs, sizeof chassis_cvrs / sizeof chassis_cvrs[0]},
+        {weapon_cvrs, sizeof weapon_cvrs / sizeof weapon_cvrs[0]},
+        {special_cvrs, sizeof special_cvrs / sizeof special_cvrs[0]}
+    };
+    for (unsigned kind = 0; kind < sizeof extra_cvrs / sizeof extra_cvrs[0]; ++kind) {
+        for (unsigned idx = 0; idx < extra_cvrs[kind].count; ++idx) {
+            const char *name = extra_cvrs[kind].names[idx];
+            path = smac_vfs_find_by_hash(s->vfs, smac_audio_path_hash(name));
+            if (path && smac_vfs_read_file(s->vfs, path, small_limit, &buf, &len) == 0) {
+                smac_iso_assets_load_extra_cvr(&s->assets, kind, idx, buf, len);
+                free(buf);
+            }
+        }
+    }
+
     uint32_t ref_h = cfg->vh > 768u ? cfg->vh : 768u;
     uint32_t ui_size = (uint32_t)((13u * (uint64_t)ref_h + 384u) / 768u);
     uint32_t title_size = (uint32_t)((16u * (uint64_t)ref_h + 384u) / 768u);
@@ -424,6 +557,320 @@ static int apply_start_screen(smac_session *s, const smac_session_cfg *cfg)
     return 0;
 }
 
+static int faction_rules_are_alien(const smac_faction *rules)
+{
+    if (!rules) return 0;
+    for (size_t i = 0; i < rules->mod_count && i < SMAC_RULES_MAX_MODS; ++i) {
+        if (smac_txt_ieq(rules->mods[i].kind, "ALIEN")) return 1;
+    }
+    return 0;
+}
+
+static smac_audio_theme resolve_amb_theme(const smac_session *s)
+{
+    if (s->ui.screen == SMAC_UI_SCREEN_TITLE || s->ui.screen == SMAC_UI_SCREEN_SETUP)
+        return SMAC_AUDIO_THEME_START;
+
+    uint8_t fac = s->world.active_faction;
+    if (fac < SMAC_SIM_MAX_FACTIONS) {
+        const char *stem = s->world.factions[fac].file_stem;
+        if (smac_txt_ieq(stem, "caretake") || smac_txt_ieq(stem, "usurper") ||
+            (s->world.ruleset_is_expansion &&
+             faction_rules_are_alien(smac_world_faction_rules(&s->world, fac))))
+            return SMAC_AUDIO_THEME_SET_A;
+        if (smac_txt_ieq(stem, "gaians") || smac_txt_ieq(stem, "fungboy"))
+            return SMAC_AUDIO_THEME_SET_G;
+        if (smac_txt_ieq(stem, "believe") || smac_txt_ieq(stem, "angels"))
+            return SMAC_AUDIO_THEME_SET_B;
+        if (smac_txt_ieq(stem, "morgan") || smac_txt_ieq(stem, "pirates"))
+            return SMAC_AUDIO_THEME_SET_M;
+        if (smac_txt_ieq(stem, "peace") || smac_txt_ieq(stem, "drone"))
+            return SMAC_AUDIO_THEME_SET_P;
+        if (smac_txt_ieq(stem, "spartans") || smac_txt_ieq(stem, "hive"))
+            return SMAC_AUDIO_THEME_SET_S;
+        if (smac_txt_ieq(stem, "univ") || smac_txt_ieq(stem, "cyborg"))
+            return SMAC_AUDIO_THEME_SET_U;
+    }
+    return s->world.ruleset_is_expansion ? SMAC_AUDIO_THEME_SET_A : SMAC_AUDIO_THEME_START;
+}
+
+static void sync_amb_theme(smac_session *s)
+{
+    smac_audio_theme next = resolve_amb_theme(s);
+    if ((uint8_t)next != s->active_amb_theme) {
+        (void)smac_audio_set_theme(&s->audio, next);
+        s->active_amb_theme = (uint8_t)next;
+    }
+}
+
+static void collect_base_audio_state(const smac_world *w, uint8_t fac,
+                                     uint16_t out_fac_counts[128], uint32_t *riots, uint32_t *golden)
+{
+    memset(out_fac_counts, 0, 128 * sizeof *out_fac_counts);
+    *riots = *golden = 0;
+    for (size_t i = 0; i < w->base_count; ++i) {
+        const smac_sim_base *base = &w->bases[i];
+        if (!base->alive || base->faction_id != fac)
+            continue;
+        for (unsigned fid = 0; fid < 128; ++fid) {
+            if ((base->facilities_mask[fid / 64u] & (UINT64_C(1) << (fid % 64u))) &&
+                out_fac_counts[fid] < UINT16_MAX)
+                ++out_fac_counts[fid];
+        }
+        if (base->state_flags & SMAC_BASE_FLAG_RIOT) ++*riots;
+        if (base->state_flags & SMAC_BASE_FLAG_GOLDEN_AGE) ++*golden;
+    }
+}
+
+static uint32_t current_interlude_mask(const smac_session *s, uint8_t fac)
+{
+    const smac_world *w = &s->world;
+    uint32_t mask = 0;
+    if (w->turn >= 15) mask |= 1u << 0;
+    if (w->turn >= 35) mask |= 1u << 1;
+    if (w->turn >= 60) mask |= 1u << 2;
+
+    if (!fac || fac >= SMAC_SIM_MAX_FACTIONS || !w->factions[fac].is_human)
+        return mask;
+    if (w->factions[fac].tech_count >= 5) mask |= 1u << 3;
+    if (w->factions[fac].tech_count >= 15) mask |= 1u << 4;
+
+    if (!w->rules || !w->rules->facilities) return mask;
+    uint64_t built[2] = {0, 0};
+    for (size_t i = 0; i < w->base_count; ++i) {
+        const smac_sim_base *base = &w->bases[i];
+        if (!base->alive || base->faction_id != fac) continue;
+        built[0] |= base->facilities_mask[0];
+        built[1] |= base->facilities_mask[1];
+    }
+    for (size_t f = 0; f < w->rules->facility_count && f < 128u; ++f) {
+        if ((built[f / 64u] & (UINT64_C(1) << (f % 64u))) &&
+            w->rules->facilities[f].is_project)
+            return mask | (1u << 5);
+    }
+    return mask;
+}
+
+static uint8_t eliminated_factions_mask(const smac_world *w)
+{
+    uint8_t mask = 0;
+    for (unsigned f = 0; f < SMAC_SIM_MAX_FACTIONS; ++f) {
+        if (w->factions[f].eliminated) mask |= (uint8_t)(1u << f);
+    }
+    return mask;
+}
+
+static void snapshot_faction_audio_state(smac_session *s, uint8_t fac)
+{
+    const smac_world *w = &s->world;
+    memcpy(s->prev_tech_mask[fac], w->factions[fac].tech_mask,
+           sizeof s->prev_tech_mask[fac]);
+    collect_base_audio_state(w, fac, s->prev_fac_counts[fac],
+                             &s->prev_riot_count[fac], &s->prev_golden_count[fac]);
+    s->prev_low_energy[fac] = w->factions[fac].energy_credits < 10;
+}
+
+static void snapshot_all_audio_state(smac_session *s)
+{
+    for (uint8_t fac = 1; fac < SMAC_SIM_MAX_FACTIONS; ++fac) {
+        snapshot_faction_audio_state(s, fac);
+        s->interludes_shown_mask[fac] = current_interlude_mask(s, fac);
+    }
+    s->ui.interludes_shown_mask = s->interludes_shown_mask[s->world.active_faction];
+    s->prev_eliminated_mask = eliminated_factions_mask(&s->world);
+    s->modal_queue_head = s->modal_queue_count = 0;
+}
+
+static void queue_voice_if_present(smac_session *s, const char *rel_path, int interrupt)
+{
+    uint64_t hash = smac_audio_path_hash(rel_path);
+    if (smac_audio_find_vfs_by_hash(s->vfs, hash))
+        (void)smac_audio_queue_speech_hash(&s->audio, hash, 1, interrupt);
+}
+
+static void drain_ui_audio_evts(smac_session *s)
+{
+    for (unsigned i = 0; i < s->ui.audio_evt_count; ++i) {
+        const smac_ui_audio_evt *e = &s->ui.audio_evts[i];
+        switch (e->kind) {
+        case SMAC_UI_AEVT_CUE:
+            (void)smac_audio_play_cue(&s->audio, (smac_audio_cue)e->cue);
+            break;
+        case SMAC_UI_AEVT_BATTLE:
+            (void)smac_audio_play_battle(&s->audio);
+            break;
+        case SMAC_UI_AEVT_SPEECH_PATH:
+            queue_voice_if_present(s, e->path, e->interrupt);
+            break;
+        }
+    }
+    smac_ui_clear_audio_evts(&s->ui);
+}
+
+static const smac_dialog_entry *pending_modal_entry(const smac_session *s,
+                                                   const smac_pending_modal *modal)
+{
+    char key[24];
+    if (modal->kind == 3) {
+        snprintf(key, sizeof key, "INTERLUDE%u", (unsigned)modal->script_idx);
+        return smac_dialog_script_find(&s->interlude_script, key);
+    }
+    if (modal->kind == 1)
+        snprintf(key, sizeof key, "TECH%d", modal->art_id);
+    else
+        snprintf(key, sizeof key, "FAC%d", modal->art_id + 1);
+    return smac_dialog_script_find(&s->blurbs_script, key);
+}
+
+static void queue_pending_modal(smac_session *s, uint8_t faction_id, uint8_t kind,
+                                int16_t art_id, uint8_t script_idx)
+{
+    if (s->modal_queue_count >= SMAC_SESSION_MODAL_QUEUE_CAP)
+        return;
+    for (unsigned i = 0; i < s->modal_queue_count; ++i) {
+        unsigned slot = (s->modal_queue_head + i) % SMAC_SESSION_MODAL_QUEUE_CAP;
+        const smac_pending_modal *pending = &s->modal_queue[slot];
+        if (pending->faction_id == faction_id && pending->kind == kind &&
+            pending->art_id == art_id && pending->script_idx == script_idx)
+            return;
+    }
+
+    smac_pending_modal modal = {
+        .faction_id = faction_id, .kind = kind, .art_id = art_id, .script_idx = script_idx
+    };
+    if (pending_modal_entry(s, &modal)) {
+        unsigned tail = (s->modal_queue_head + s->modal_queue_count) % SMAC_SESSION_MODAL_QUEUE_CAP;
+        s->modal_queue[tail] = modal;
+        ++s->modal_queue_count;
+    }
+}
+
+static int flush_pending_modal(smac_session *s)
+{
+    if (!s->modal_queue_count || s->ui.screen != SMAC_UI_SCREEN_MAP ||
+        s->ui.modal_open || s->movie.active)
+        return 0;
+
+    unsigned offset = 0;
+    unsigned slot = s->modal_queue_head;
+    while (offset < s->modal_queue_count &&
+           s->modal_queue[slot].faction_id != s->ui.viewer_faction) {
+        ++offset;
+        slot = (slot + 1u) % SMAC_SESSION_MODAL_QUEUE_CAP;
+    }
+    if (offset == s->modal_queue_count)
+        return 0;
+
+    smac_pending_modal modal = s->modal_queue[slot];
+    if (offset == 0) {
+        s->modal_queue_head = (slot + 1u) % SMAC_SESSION_MODAL_QUEUE_CAP;
+    } else {
+        for (++offset; offset < s->modal_queue_count; ++offset) {
+            unsigned next = (slot + 1u) % SMAC_SESSION_MODAL_QUEUE_CAP;
+            s->modal_queue[slot] = s->modal_queue[next];
+            slot = next;
+        }
+    }
+    --s->modal_queue_count;
+
+    const smac_dialog_entry *entry = pending_modal_entry(s, &modal);
+    if (!entry)
+        return 0;
+
+    const smac_rules *rules = s->world.rules;
+    const char *title = entry->caption;
+    const char *body = dialog_body(entry);
+    if (modal.kind == 3) {
+        if (!title[0]) title = "Interlude";
+        body = entry->body;
+    } else if (rules) {
+        size_t id = (size_t)modal.art_id;
+        if (modal.kind == 1 && rules->techs && id < rules->tech_count && rules->techs[id].name[0])
+            title = rules->techs[id].name;
+        else if (modal.kind == 2 && rules->facilities && id < rules->facility_count)
+            title = rules->facilities[id].name;
+    }
+    smac_ui_open_modal(&s->ui, modal.kind, modal.art_id, title, body);
+    return 1;
+}
+
+static int observe_world_audio_deltas(smac_session *s)
+{
+    sync_amb_theme(s);
+    if (s->movie.active || s->ui.screen == SMAC_UI_SCREEN_HANDOVER ||
+        s->ui.screen == SMAC_UI_SCREEN_RECONNECT || s->ui.screen == SMAC_UI_SCREEN_TITLE ||
+        s->ui.screen == SMAC_UI_SCREEN_SETUP)
+        return 0;
+
+    const smac_world *w = &s->world;
+    uint8_t cur_elim = eliminated_factions_mask(w);
+    if (cur_elim & ~s->prev_eliminated_mask)
+        (void)smac_audio_play_cue(&s->audio, SMAC_AUDIO_CUE_FACTION_GONE);
+    s->prev_eliminated_mask = cur_elim;
+
+    uint8_t fac = w->active_faction;
+    if (fac >= 1 && fac < SMAC_SIM_MAX_FACTIONS && w->factions[fac].active &&
+        w->factions[fac].is_human && s->ui.viewer_faction == fac) {
+        char path[40];
+        uint64_t added_tech[2] = {
+            w->factions[fac].tech_mask[0] & ~s->prev_tech_mask[fac][0],
+            w->factions[fac].tech_mask[1] & ~s->prev_tech_mask[fac][1]
+        };
+        if (added_tech[0] || added_tech[1])
+            (void)smac_audio_play_cue(&s->audio, SMAC_AUDIO_CUE_NEW_DATA);
+        for (unsigned word = 0; word < 2; ++word) {
+            uint64_t added = added_tech[word];
+            for (unsigned tech = word * 64u; added; ++tech, added >>= 1) {
+                if (!(added & UINT64_C(1))) continue;
+                snprintf(path, sizeof path, "voices/tech%u.mp3", tech);
+                queue_voice_if_present(s, path, 0);
+                queue_pending_modal(s, fac, 1, (int16_t)tech, 0);
+            }
+        }
+
+        uint16_t cur_fac_counts[128];
+        uint32_t riots, golden;
+        collect_base_audio_state(w, fac, cur_fac_counts, &riots, &golden);
+        const smac_rules *rules = w->rules;
+        for (unsigned facility = 0; facility < 128; ++facility) {
+            if (cur_fac_counts[facility] <= s->prev_fac_counts[fac][facility]) continue;
+            snprintf(path, sizeof path, "voices/fac%u.mp3", facility + 1u);
+            uint64_t hash = smac_audio_path_hash(path);
+            if (smac_audio_find_vfs_by_hash(s->vfs, hash)) {
+                (void)smac_audio_queue_speech_hash(&s->audio, hash, 1, 0);
+            } else {
+                snprintf(path, sizeof path, "voices/fac%u0.mp3", facility + 1u);
+                queue_voice_if_present(s, path, 0);
+            }
+            if (rules && rules->facilities && facility < rules->facility_count &&
+                rules->facilities[facility].is_project)
+                queue_pending_modal(s, fac, 2, (int16_t)facility, 0);
+        }
+
+        if (riots > s->prev_riot_count[fac])
+            (void)smac_audio_play_cue(&s->audio, SMAC_AUDIO_CUE_DRONE_RIOT);
+        else if (riots < s->prev_riot_count[fac])
+            (void)smac_audio_play_cue(&s->audio, SMAC_AUDIO_CUE_DRONE_RIOT_END);
+        if (golden > s->prev_golden_count[fac])
+            (void)smac_audio_play_cue(&s->audio, SMAC_AUDIO_CUE_GOLDEN_AGE);
+        else if (golden < s->prev_golden_count[fac])
+            (void)smac_audio_play_cue(&s->audio, SMAC_AUDIO_CUE_GOLDEN_AGE_END);
+        if (!s->prev_low_energy[fac] && w->factions[fac].energy_credits < 10)
+            (void)smac_audio_play_cue(&s->audio, SMAC_AUDIO_CUE_LOW_ENERGY);
+
+        uint32_t newly_reached = current_interlude_mask(s, fac) & ~s->interludes_shown_mask[fac];
+        for (unsigned idx = 0; idx < 6; ++idx) {
+            uint32_t bit = 1u << idx;
+            if (!(newly_reached & bit)) continue;
+            s->interludes_shown_mask[fac] |= bit;
+            queue_pending_modal(s, fac, 3, -1, (uint8_t)idx);
+        }
+        s->ui.interludes_shown_mask = s->interludes_shown_mask[fac];
+        snapshot_faction_audio_state(s, fac);
+    }
+    return flush_pending_modal(s);
+}
+
 static uint64_t built_projects_mask(const smac_world *w)
 {
     if (!w || !w->rules || !w->rules->facilities) return 0u;
@@ -454,6 +901,8 @@ int smac_session_open(smac_session *s, const smac_session_cfg *cfg, smac_seats *
     if (cfg->vw > SIZE_MAX / sizeof(uint32_t) / cfg->vh) return -1;
 
     smac_session tmp = {0};
+    smac_portrait_flc_init(&tmp.leader_flc);
+    tmp.leader_flc_failed_stem[0] = '\0';
     if (cfg->overlay_dir_count > 0 && cfg->overlay_dirs) {
         tmp.vfs = smac_vfs_open_overlays(cfg->data_dir, cfg->overlay_dirs, cfg->overlay_dir_count);
     } else {
@@ -566,9 +1015,19 @@ int smac_session_open(smac_session *s, const smac_session_cfg *cfg, smac_seats *
     if (cfg->bugfix_rules) tmp.world.bugfix_rules = 1u;
 
     load_assets(&tmp, cfg);
+    tmp.assets.vfs = tmp.vfs;
     if (load_optional_script(tmp.vfs, SCENARIO_TXT_HASH, &tmp.scenario_script) != 0 ||
         load_optional_script(tmp.vfs, TUTOR_TXT_HASH, &tmp.tutor_script) != 0)
         goto fail;
+    if (cfg->use_expansion) {
+        load_optional_script_ci(tmp.vfs, "blurbsx.txt", &tmp.blurbs_script);
+        load_optional_script_ci(tmp.vfs, "interludex.txt", &tmp.interlude_script);
+    }
+    if (tmp.blurbs_script.entry_count == 0)
+        load_optional_script_ci(tmp.vfs, "Blurbs.txt", &tmp.blurbs_script);
+    if (tmp.interlude_script.entry_count == 0)
+        load_optional_script_ci(tmp.vfs, "Interlude.txt", &tmp.interlude_script);
+    load_faction_scripts(&tmp);
     tmp.fb = calloc((size_t)cfg->vw * cfg->vh, sizeof(*tmp.fb));
     if (!tmp.fb) goto fail;
     tmp.vw = cfg->vw;
@@ -604,6 +1063,7 @@ int smac_session_open(smac_session *s, const smac_session_cfg *cfg, smac_seats *
     if (cfg->save_path && *cfg->save_path &&
         smac_ui_set_save_path(&tmp.ui, cfg->save_path) != 0) goto fail;
     if (apply_start_screen(&tmp, cfg) != 0) goto fail;
+    sync_diplo_flavour(&tmp);
     if (tmp.world.scenario.active && tmp.ui.screen == SMAC_UI_SCREEN_MAP) {
         const smac_dialog_entry *intro = smac_dialog_script_find_scenario_msg(
             &tmp.scenario_script, SMAC_SCEN_MSG_INTRO);
@@ -618,8 +1078,11 @@ int smac_session_open(smac_session *s, const smac_session_cfg *cfg, smac_seats *
 
     smac_audio_init(&tmp.audio, tmp.vfs,
                     (cfg->has_seed ? cfg->seed : UINT64_C(0x534d4143)) ^ UINT64_C(0xA0D10));
-    (void)smac_audio_set_theme(&tmp.audio,
-        tmp.world.ruleset_is_expansion ? SMAC_AUDIO_THEME_SET_A : SMAC_AUDIO_THEME_START);
+    snapshot_all_audio_state(&tmp);
+    smac_ui_clear_audio_evts(&tmp.ui);
+    smac_audio_theme theme = resolve_amb_theme(&tmp);
+    tmp.active_amb_theme = (uint8_t)theme;
+    (void)smac_audio_set_theme(&tmp.audio, theme);
     smac_movie_index_init(&tmp.movie_index);
     (void)smac_movie_index_load(&tmp.movie_index, tmp.vfs);
     smac_movie_init(&tmp.movie);
@@ -651,6 +1114,7 @@ int smac_session_open(smac_session *s, const smac_session_cfg *cfg, smac_seats *
         pcam.clip_h = (uint16_t)lay.bottom_bar.y;
     }
     smac_iso_prewarm(&s->world, &s->assets, &pcam, pviewer, s->vw, s->vh);
+    sync_leader_portrait_flc(s);
     return 0;
 
 fail:
@@ -661,15 +1125,24 @@ fail:
 void smac_session_close(smac_session *s)
 {
     if (!s) return;
+    s->leader_flc_failed_stem[0] = '\0';
+    s->assets.active_portrait_flc = (smac_iso_sprite){0};
+    s->assets.active_portrait_faction = 0;
+    smac_portrait_flc_close(&s->leader_flc);
     smac_movie_close(&s->movie);
     smac_audio_free(&s->audio);
     free(s->fb);
     smac_ui_free(&s->ui);
+    s->assets.vfs = NULL;
     smac_iso_assets_free(&s->assets);
     smac_world_free(&s->world);
     smac_rules_free(&s->rules);
     smac_dialog_script_free(&s->scenario_script);
     smac_dialog_script_free(&s->tutor_script);
+    smac_dialog_script_free(&s->blurbs_script);
+    smac_dialog_script_free(&s->interlude_script);
+    for (unsigned fac = 0; fac < SMAC_SIM_MAX_FACTIONS; ++fac)
+        smac_dialog_script_free(&s->faction_scripts[fac]);
     if (s->vfs) smac_vfs_close(s->vfs);
     *s = (smac_session){0};
 }
@@ -803,17 +1276,8 @@ int smac_session_play_ending_movie(smac_session *s)
         s->world.victory_type == SMAC_VICTORY_RETIREMENT) {
         uint8_t fac = s->ui.viewer_faction;
         const smac_faction *fr = smac_world_faction_rules(&s->world, fac);
-        int is_alien = 0;
-        if (fr) {
-            for (size_t m = 0u; m < fr->mod_count && m < SMAC_RULES_MAX_MODS; ++m) {
-                if (smac_txt_ieq(fr->mods[m].kind, "ALIEN")) {
-                    is_alien = 1;
-                    break;
-                }
-            }
-        }
         int is_female = fr && (fr->leader_gender[0] == 'F' || fr->leader_gender[0] == 'f');
-        if (is_alien) h = SMAC_MOVIE_HASH_DEFEAT_A;
+        if (faction_rules_are_alien(fr)) h = SMAC_MOVIE_HASH_DEFEAT_A;
         else if (is_female) h = SMAC_MOVIE_HASH_DEFEAT_W;
         else h = SMAC_MOVIE_HASH_DEFEAT_M;
     } else if (s->world.victory_type == SMAC_VICTORY_CONQUEST) {
@@ -848,13 +1312,15 @@ static void check_world_movie_triggers(smac_session *s)
 int smac_session_tick(smac_session *s, uint32_t dt_ms)
 {
     if (!s || !s->loaded) return 0;
+    smac_audio_service_reloads(&s->audio);
     if (s->movie.active) {
+        sync_leader_portrait_flc(s);
+        drain_ui_audio_evts(s);
         int was_paused = s->movie.paused;
         uint32_t prev_frame = s->movie.frames_shown;
         int still = smac_movie_step(&s->movie, dt_ms);
-        if (!still || (!was_paused && s->movie.frames_shown != prev_frame))
-            return 1;
-        return 0;
+        int dirty = observe_world_audio_deltas(s);
+        return dirty || !still || (!was_paused && s->movie.frames_shown != prev_frame);
     }
     int dirty = smac_ui_tick_camera(&s->ui, &s->world);
     if (s->ui.anim_unit_id && s->ui.anim_duration_ms > 0) {
@@ -877,6 +1343,27 @@ int smac_session_tick(smac_session *s, uint32_t dt_ms)
         dirty = 1;
     check_world_movie_triggers(s);
     smac_ui_multiplayer_tick(&s->ui, &s->world);
+    drain_ui_audio_evts(s);
+    dirty |= observe_world_audio_deltas(s);
+    sync_diplo_flavour(s);
+    sync_leader_portrait_flc(s);
+    if (!s->movie.active && s->leader_flc.active) {
+        char prev_stem[sizeof(s->leader_flc.stem)];
+        snprintf(prev_stem, sizeof prev_stem, "%s", s->leader_flc.stem);
+        int stepped = smac_portrait_flc_step(&s->leader_flc, dt_ms);
+        if (!s->leader_flc.active) {
+            snprintf(s->leader_flc_failed_stem, sizeof s->leader_flc_failed_stem, "%s", prev_stem);
+            s->assets.active_portrait_flc = (smac_iso_sprite){0};
+            s->assets.active_portrait_faction = 0;
+            dirty = 1;
+        } else if (stepped) {
+            if (!smac_portrait_flc_sprite(&s->leader_flc, &s->assets.active_portrait_flc)) {
+                s->assets.active_portrait_flc = (smac_iso_sprite){0};
+                s->assets.active_portrait_faction = 0;
+            }
+            dirty = 1;
+        }
+    }
     if (s->ui.mp_ctx != NULL && s->ui.screen == SMAC_UI_SCREEN_MULTIPLAYER) {
         dirty = 1;
     }
@@ -899,6 +1386,7 @@ int smac_session_handle_event(smac_session *s, smac_seats *seats,
         case SMAC_CMD_CANCEL:
         case SMAC_CMD_NAV_BACK:
             smac_movie_skip(&s->movie);
+            observe_world_audio_deltas(s);
             return 1;
         default:
             return 0;
@@ -910,6 +1398,9 @@ int smac_session_handle_event(smac_session *s, smac_seats *seats,
         if (prev_screen == SMAC_UI_SCREEN_SETUP &&
             s->ui.screen != SMAC_UI_SCREEN_SETUP &&
             s->ui.screen != SMAC_UI_SCREEN_TITLE) {
+            snapshot_all_audio_state(s);
+            s->leader_flc_failed_stem[0] = '\0';
+            load_faction_scripts(s);
             for (uint8_t fid = 1; fid < SMAC_SIM_MAX_FACTIONS; ++fid) {
                 if (!s->world.factions[fid].active ||
                     !s->world.factions[fid].file_stem[0])
@@ -923,9 +1414,21 @@ int smac_session_handle_event(smac_session *s, smac_seats *seats,
                 }
             }
         }
-        if (ev->cmd == SMAC_CMD_MENU || ev->cmd == SMAC_CMD_SELECT)
+        int menu_click = ev->cmd == SMAC_CMD_MENU || ev->cmd == SMAC_CMD_SELECT;
+        for (unsigned i = 0; menu_click && i < s->ui.audio_evt_count; ++i) {
+            const smac_ui_audio_evt *e = &s->ui.audio_evts[i];
+            if (e->kind == SMAC_UI_AEVT_CUE && e->cue == SMAC_AUDIO_CUE_MENU_CLICK)
+                menu_click = 0;
+        }
+        drain_ui_audio_evts(s);
+        if (menu_click)
             (void)smac_audio_play_cue(&s->audio, SMAC_AUDIO_CUE_MENU_CLICK);
         check_world_movie_triggers(s);
+        observe_world_audio_deltas(s);
+    } else if (handled == 0) {
+        handled = flush_pending_modal(s);
     }
+    sync_diplo_flavour(s);
+    sync_leader_portrait_flc(s);
     return handled;
 }

@@ -133,7 +133,7 @@ static int select_pointer(smac_ui_state *ui, smac_world *w, uint8_t fac,
     return 0;
 }
 
-int smac_ui_handle_socio_event(smac_ui_state *ui, smac_world *w,
+static int handle_socio_event(smac_ui_state *ui, smac_world *w,
                                const smac_ui_layout *lay, const smac_input_event *ev)
 {
     if (!ui || !w || !lay || !ev) return 0;
@@ -281,4 +281,15 @@ void smac_ui_render_socio(const smac_ui_state *ui, const smac_world *w,
                         ui->socio_focus_zone == 2 && ui->socio_btn_idx == 0);
     smac_ui_draw_button(assets, fb, vw, vh, lay->socio_close_btn, "Close",
                         ui->socio_focus_zone == 2 && ui->socio_btn_idx == 1);
+}
+
+int smac_ui_handle_socio_event(smac_ui_state *ui, smac_world *w,
+    const smac_ui_layout *lay, const smac_input_event *ev)
+{
+    if (!ui) return 0;
+    const unsigned old[] = {ui->socio_focus_zone, ui->socio_cat, ui->socio_slot, ui->socio_alloc_row, ui->socio_btn_idx};
+    int result = handle_socio_event(ui, w, lay, ev);
+    if (old[0] != ui->socio_focus_zone || old[1] != ui->socio_cat || old[2] != ui->socio_slot || old[3] != ui->socio_alloc_row || old[4] != ui->socio_btn_idx)
+        smac_ui_emit_audio_cue(ui, SMAC_UI_CUE_BUTTON_CHANGE);
+    return result;
 }

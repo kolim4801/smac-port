@@ -6,9 +6,8 @@ Status as of 2026-12-09. `ROADMAP.md` is the canonical tracked slice tracker.
 CTest targets in each of Release and ASan, ARM64 cross-build + `qemu-aarch64`,
 MSI Claw `1920x1200@120Hz` Wayland/GLES2, and `check-clean`.
 
-**Scope qualification:** local hotseat for up to 6 humans mixed with AI, plus
-lossless plaintext legacy v86 `.sav`/`.SC` interchange. No online/network multiplayer
-server, no split-screen, no remote/PBEM modes, no 7th human; never claim unqualified
+**Scope qualification:** local hotseat for up to 6 humans mixed with AI, lossless plaintext legacy v86 `.sav`/`.SC` interchange, passworded PBEM and peer-hosted LAN. Obfuscated multiplayer legacy `.sav` decoding fails closed until cipher support is available. No central matchmaker
+server, no split-screen, no 7th human; never claim unqualified
 “full parity”. `L4-14`/`L5-07` physical Khadas VIM1S (`Linux vim1s-console 7.0.0+ #3 aarch64`, `[ONLINE]`) v0.2.2 physical Khadas VIM1S real owner-corpus checks (`test_perf_l2` `frame_p50=19.92ms`, `frame_p95=21.28ms`, `frame_p99=169.17ms` cold-frame spike / `perf_rc=1` on strict `p99 <= 50ms` desktop gate, `rss_mib=34.9`; live Panfrost Wayland GLES2 `smac`/`smax`; 10-minute / `607s`, `60/60` iteration sustained Wayland GLES2 + `--replay 300` `bd2acc471cbbc983` run at `43.8 -> 44.1 C`, peak `44.4 C`, `94 -> 123 MB` / `1935 MB` RAM) are **Verified**, while the separate 60-minute sustained thermal/memory soak under `L4-14`/`L5-07` remains **Open**; earlier `L0-6` board bring-up, ARM64/QEMU and MSI Claw verification are complete ([VIM1S evidence](docs/VIM1S.md)).
 
 ## Dispatch contract
@@ -189,6 +188,10 @@ through all endings, all original authoring/data workflows supported, every scre
 usable with each input method, device authority proven, budgets passed on VIM1S,
 and no proprietary material distributed. A release is never called “full parity”
 without the explicitly stated multiplayer scope qualification.
+
+## v0.3.0 — Original 1999 Immersion & Parity Pack
+
+Audio, clean-room script presentation, composite voxels, animated portraits, base views and secondary screen chrome are summarized in [README](README.md#whats-new-in-v030--original-1999-immersion--parity-pack). The opt-in AI and Council rule polishes retain the default `--replay 60` digest `bd2acc471cbbc983`; Linux Release CTest passed `58/58`, including `tests/test_immersion.c`. Slice F will record exact multi-platform and VIM1S checks; the 60-minute VIM1S soak remains **Open**.
 
 ## v0.2.0 — QoL, Mods, PlusAI/Scient, PBEM/LAN & Portability (2026-12-08)
 

@@ -25,3 +25,4 @@
    dependencies (e.g. video codec libraries via dlopen) are never bundled; nothing LGPL
    is linked statically into release binaries.
 7. **Compatibility scope.** Local hotseat supports up to 6 humans mixed with AI, lossless plaintext legacy v86 `.sav`/`.SC` interchange, offline passworded `.smacpbem` PBEM turns, and peer-hosted LAN TCP 7744 / UDP 7745 discovery/relay with turn-sync verification. No central online matchmaker/server, split-screen, or 7th human are included. Parity claims must carry this qualification; unqualified “full parity” is not claimed.
+   Obfuscated multiplayer legacy `.sav` decoding fails closed pending cipher support. The v0.3.0 immersion features read the owner's media and text at runtime under the same clean-room and no-redistribution rules above.

@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "render/iso.h"
 #include "fmt/pcx.h"
+#include "vfs/vfs.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -302,10 +303,160 @@ int smac_iso_assets_load_sprite_pcx(smac_iso_sprite *out, const uint8_t *pcx, si
     return result;
 }
 
+static smac_iso_sprite load_thumb_pcx(const smac_vfs *vfs, const char *path)
+{
+    uint8_t *buf;
+    size_t len;
+    if (!path || smac_vfs_read_file(vfs, path, 2u * 1024u * 1024u, &buf, &len) != 0)
+        return (smac_iso_sprite){0};
+
+    smac_pcx_image img;
+    int rc = smac_pcx_decode(buf, len, &img);
+    free(buf);
+    if (rc != 0)
+        return (smac_iso_sprite){0};
+
+    size_t w = img.width;
+    size_t h = img.height;
+    const size_t max_dim = w > h ? w : h;
+    if (max_dim > SMAC_ISO_THUMB_MAX_DIM) {
+        w = w * SMAC_ISO_THUMB_MAX_DIM / max_dim;
+        h = h * SMAC_ISO_THUMB_MAX_DIM / max_dim;
+        if (w == 0u) w = 1u;
+        if (h == 0u) h = 1u;
+    }
+
+    smac_iso_sprite sprite = {0};
+    uint32_t *rgba = malloc(w * h * sizeof *rgba);
+    if (rgba) {
+        /* Expand only the palette entries sampled by the thumbnail. */
+        for (size_t y = 0; y < h; ++y) {
+            const uint8_t *row = img.pixels + (y * img.height / h) * img.width;
+            for (size_t x = 0; x < w; ++x) {
+                const uint8_t *rgb = img.palette + 3u * row[x * img.width / w];
+                rgba[y * w + x] = ((uint32_t)rgb[0] << 24) |
+                                  ((uint32_t)rgb[1] << 16) |
+                                  ((uint32_t)rgb[2] << 8) | 0xFFu;
+            }
+        }
+        sprite = (smac_iso_sprite){rgba, (uint16_t)w, (uint16_t)h, 0, 0};
+    }
+    smac_pcx_free(&img);
+    return sprite;
+}
+
+const smac_iso_sprite *smac_iso_assets_get_thumb_pcx(smac_iso_assets *a,
+                                                   const struct smac_vfs *vfs,
+                                                   const char *rel_path)
+{
+    if (!a || !rel_path || !*rel_path)
+        return NULL;
+    const smac_vfs *use_vfs = vfs ? vfs : a->vfs;
+    if (!use_vfs)
+        return NULL;
+
+    const uint64_t hash = smac_vfs_path_hash(rel_path);
+    smac_iso_thumb_entry *slot = &a->thumbs[0];
+    for (size_t i = 0; i < SMAC_ISO_THUMB_SLOTS; ++i) {
+        smac_iso_thumb_entry *entry = &a->thumbs[i];
+        if (entry->used && entry->path_hash == hash) {
+            entry->last_used = ++a->thumb_tick;
+            return entry->sprite.rgba ? &entry->sprite : NULL;
+        }
+        if (slot->used && (!entry->used || entry->last_used < slot->last_used))
+            slot = entry;
+    }
+
+    const char *path = smac_vfs_find_by_hash(use_vfs, hash);
+    sprite_free(&slot->sprite);
+    *slot = (smac_iso_thumb_entry){
+        .path_hash = hash,
+        .last_used = ++a->thumb_tick,
+        .sprite = load_thumb_pcx(use_vfs, path),
+        .used = 1u
+    };
+    return slot->sprite.rgba ? &slot->sprite : NULL;
+}
+
+static void clear_composite_voxels(smac_voxel_cache *cache)
+{
+    for (size_t i = 0; i < SMAC_VOXEL_CACHE_CAPACITY; ++i) {
+        smac_voxel_cache_entry *entry = &cache->entries[i];
+        if (entry->used && (entry->model_key & SMAC_ISO_COMPOSITE_KEY_BIT)) {
+            smac_voxel_sprite_free(&entry->sprite);
+            *entry = (smac_voxel_cache_entry){0};
+            --cache->count;
+        }
+    }
+}
+
+int smac_iso_assets_load_extra_cvr(smac_iso_assets *a, unsigned kind, unsigned idx,
+                                   const uint8_t *data, size_t len)
+{
+    if (!a || !data || !len)
+        return -1;
+
+    smac_cvr *cvrs;
+    uint8_t *loaded;
+    unsigned count;
+    switch (kind) {
+    case 0:
+        cvrs = a->chassis_cvrs;
+        loaded = a->has_chassis_cvr;
+        count = SMAC_ISO_CHASSIS_CVR_COUNT;
+        break;
+    case 1:
+        cvrs = a->weapon_cvrs;
+        loaded = a->has_weapon_cvr;
+        count = SMAC_ISO_WEAPON_CVR_COUNT;
+        break;
+    case 2:
+        cvrs = a->special_cvrs;
+        loaded = a->has_special_cvr;
+        count = SMAC_ISO_SPECIAL_CVR_COUNT;
+        break;
+    default:
+        return -1;
+    }
+
+    if (idx >= count || smac_cvr_parse(data, len, &cvrs[idx]) != 0)
+        return -1;
+    if (loaded[idx]) {
+        clear_composite_voxels(&a->voxel_cache);
+        clear_composite_voxels(&a->ui_voxel_cache);
+        a->console_surface_valid = 0;
+    }
+    loaded[idx] = 1u;
+    return 0;
+}
+
 void smac_iso_assets_free_extra(smac_iso_assets *a)
 {
     if (!a)
         return;
+    clear_composite_voxels(&a->voxel_cache);
+    clear_composite_voxels(&a->ui_voxel_cache);
+    for (unsigned i = 0; i < SMAC_ISO_CHASSIS_CVR_COUNT; ++i) {
+        if (a->has_chassis_cvr[i])
+            smac_cvr_free(&a->chassis_cvrs[i]);
+        a->has_chassis_cvr[i] = 0;
+    }
+    for (unsigned i = 0; i < SMAC_ISO_WEAPON_CVR_COUNT; ++i) {
+        if (a->has_weapon_cvr[i])
+            smac_cvr_free(&a->weapon_cvrs[i]);
+        a->has_weapon_cvr[i] = 0;
+    }
+    for (unsigned i = 0; i < SMAC_ISO_SPECIAL_CVR_COUNT; ++i) {
+        if (a->has_special_cvr[i])
+            smac_cvr_free(&a->special_cvrs[i]);
+        a->has_special_cvr[i] = 0;
+    }
+    for (size_t i = 0; i < SMAC_ISO_THUMB_SLOTS; ++i) {
+        sprite_free(&a->thumbs[i].sprite);
+        a->thumbs[i] = (smac_iso_thumb_entry){0};
+    }
+    a->vfs = NULL;
+    a->thumb_tick = 0;
     for (unsigned i = 0; i < SMAC_TER_COUNT; ++i)
         sprite_free(&a->ter_sprites[i]);
     for (unsigned i = 0; i < 8; ++i) {

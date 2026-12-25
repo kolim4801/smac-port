@@ -107,6 +107,21 @@ typedef enum smac_ui_text_purpose {
     SMAC_UI_TEXT_EDITOR_FACTION_SAVE
 } smac_ui_text_purpose;
 
+enum { SMAC_UI_AUDIO_EVT_CAP = 16 };
+
+typedef enum smac_ui_audio_evt_kind {
+    SMAC_UI_AEVT_CUE = 0,
+    SMAC_UI_AEVT_BATTLE,
+    SMAC_UI_AEVT_SPEECH_PATH
+} smac_ui_audio_evt_kind;
+
+typedef struct smac_ui_audio_evt {
+    uint8_t kind;
+    uint8_t cue; /* Matches smac_audio_cue values 0..18 in src/audio/audio.h. */
+    uint8_t interrupt;
+    char path[40];
+} smac_ui_audio_evt;
+
 typedef struct smac_ui_state {
     smac_ui_screen screen;
     smac_iso_camera cam;
@@ -125,6 +140,7 @@ typedef struct smac_ui_state {
     uint16_t base_prod_scroll;
     uint8_t base_action_idx;
     uint8_t base_spec_slot;
+    uint8_t base_view_mode;     /* 0 = Radius Map, 1 = Aerial View, 2 = Psych/Overview */
     uint8_t socio_draft[SMAC_RULES_SOCIO_CATEGORIES];
     uint8_t socio_alloc[3];
     uint8_t socio_focus_zone, socio_cat, socio_slot, socio_alloc_row, socio_btn_idx;
@@ -134,6 +150,15 @@ typedef struct smac_ui_state {
     uint8_t diplo_focus_zone, diplo_fac_cursor, diplo_param_row, diplo_btn_idx;
     uint8_t diplo_offer_kind, diplo_give_ec_step, diplo_want_ec_step, diplo_maps_mode;
     int16_t diplo_give_tech, diplo_want_tech;
+    char diplo_flavour[192];
+    uint8_t modal_open;
+    uint8_t modal_kind;       /* 0=none, 1=tech, 2=project/facility, 3=interlude */
+    int16_t modal_art_id;     /* tech or facility index, or -1 */
+    char modal_title[96];
+    char modal_body[8193]; /* SMAC_DIALOG_BODY_MAX_BYTES + 1 */
+    uint16_t modal_scroll_line;
+    uint16_t modal_max_scroll;
+    uint32_t interludes_shown_mask;
     uint8_t council_focus_zone, council_cursor, council_scroll, council_btn_idx;
     uint8_t orders_focus_zone, orders_cursor, orders_scroll, orders_btn_idx;
     uint32_t probe_unit_id;
@@ -238,6 +263,9 @@ typedef struct smac_ui_state {
     uint8_t gpu_shader_active;
     uint8_t gpu_zoom_preview;
     uint16_t cam_zoom_base_tw;
+    /* Presentation-only audio events, oldest first. */
+    smac_ui_audio_evt audio_evts[SMAC_UI_AUDIO_EVT_CAP];
+    uint8_t audio_evt_count;
 } smac_ui_state;
 
 typedef struct smac_ui_layout smac_ui_layout;

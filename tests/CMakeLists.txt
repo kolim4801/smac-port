@@ -375,6 +375,14 @@ else()
   set_tests_properties(audio PROPERTIES TIMEOUT 180)
 endif()
 
+add_executable(test_immersion test_immersion.c)
+target_include_directories(test_immersion PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(test_immersion PRIVATE
+  smac_ui smac_sim smac_render smac_audio smac_rules smac_fmt smac_vfs
+  smac_input smac_core ${SMAC_MATH_LIB})
+add_test(NAME immersion COMMAND test_immersion)
+set_tests_properties(immersion PROPERTIES TIMEOUT 180)
+
 add_executable(test_movies test_movies.c)
 target_include_directories(test_movies PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(test_movies PRIVATE smac_ui smac_sim smac_render smac_audio smac_rules smac_fmt smac_vfs smac_input smac_core ${SMAC_MATH_LIB})
