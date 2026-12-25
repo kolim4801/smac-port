@@ -159,17 +159,31 @@ typedef struct smac_iso_tile_vtx {
     int16_t vc_contour[4];
     int16_t vc_rain[4];
     int16_t vc_shade[4];
+    uint8_t vc_explored_w[4];
+    uint8_t vc_sight_w[4];
     int16_t center_contour;
     int16_t center_rain;
     int16_t center_shade;
     uint8_t explored;
     uint8_t sight;
+    uint8_t explored_w;
+    uint8_t sight_w;
+    int16_t ridge_shade;
     uint32_t gen;
 } smac_iso_tile_vtx;
+
+typedef struct smac_iso_unit_facing {
+    uint32_t unit_id;
+    int16_t last_x;
+    int16_t last_y;
+    uint8_t facing;
+    uint8_t used;
+} smac_iso_unit_facing;
 
 typedef struct smac_iso_assets {
     smac_iso_swatch biomes[SMAC_ISO_BIOME_COUNT];
     uint8_t has_biome[SMAC_ISO_BIOME_COUNT];
+    uint8_t hd_biome_mask;
     uint32_t *land_swatches[8][4]; /* Opaque 56x56 RGBA8888 cells. */
     uint32_t *rocky_overlays[4];   /* Remaining atlases use 0 for transparency. */
     uint32_t *land_fungus[15];
@@ -263,6 +277,14 @@ typedef struct smac_iso_assets {
     uint8_t cache_viewer, cache_hide_grid, cache_anim_phase;
     uint8_t cache_mono_active;
     uint8_t vtx_viewer;
+    uint8_t cache_graphics_mode;
+    uint8_t vtx_graphics_mode;
+    smac_iso_unit_facing unit_facings[256];
+    int32_t facing_axis_x;
+    uint32_t *bloom_buf_a;
+    uint32_t *bloom_buf_b;
+    unsigned bloom_w, bloom_h;
+    size_t bloom_cap;
     uint32_t terrain_assets_gen;
     uint32_t vtx_gen;
     uint32_t cache_assets_gen;
@@ -295,6 +317,7 @@ typedef struct smac_iso_camera {
     uint16_t voxel_tile_w;   /* 0 = use tile_w. */
     int32_t hover_x, hover_y;
     uint8_t hover_valid;
+    uint8_t graphics_mode; /* 0 = Classic, 1 = Enhanced, 2 = Ultra */
 } smac_iso_camera;
 
 void smac_iso_assets_init(smac_iso_assets *a);
@@ -393,5 +416,15 @@ void smac_iso_draw_text_ex(smac_iso_assets *assets, int font_role, uint32_t *fb,
                            const char *text, uint32_t rgba);
 int32_t smac_iso_measure_text_ex(smac_iso_assets *assets, int font_role, const char *text);
 int32_t smac_iso_font_line_height(const smac_iso_assets *assets, int font_role);
+
+void smac_iso_set_unit_facing(smac_iso_assets *a, uint32_t unit_id,
+                              int32_t from_x, int32_t from_y, int32_t to_x, int32_t to_y);
+uint8_t smac_iso_get_unit_facing(smac_iso_assets *a, const smac_sim_unit *u);
+int smac_iso_assets_load_hd_pack(smac_iso_assets *a, const char *dir);
+const smac_voxel_sprite *smac_iso_resolve_proto_voxel_ex(
+    const smac_world *w, smac_iso_assets *a, smac_voxel_cache *cache,
+    const smac_sim_proto *p, uint8_t faction_id, uint32_t frame_index,
+    uint8_t facing_octant, uint32_t color, uint16_t sprite_w, uint16_t sprite_h,
+    int allow_bake, uint8_t quality);
 
 #endif

@@ -414,7 +414,7 @@ static void test_prefs_autosave_and_48_roster(void)
     smac_ui_set_save_dir(&ui, saves);
 
     smac_ui_open_prefs(&ui);
-    CHECK(SMAC_UI_PREFS_ROW_COUNT == 13);
+    CHECK(SMAC_UI_PREFS_ROW_COUNT == 14);
     
     smac_input_event ev = { .device = dev, .player = 1, .epoch = seats.epoch, .instance = SMAC_SEAT_MOUSE_INSTANCE, .generation = seats.dev[dev].generation };
     ui.prefs_row = 3; // Autosave row
@@ -430,6 +430,15 @@ static void test_prefs_autosave_and_48_roster(void)
     smac_ui_handle_event(&ui, &w, &seats, &ev);
     CHECK(ui.prefs.split_screen);
     smac_ui_handle_event(&ui, &w, &seats, &ev);
+
+    ui.prefs_row = 13;
+    ui.prefs.graphics_mode = 2;
+    smac_ui_handle_event(&ui, &w, &seats, &ev);
+    CHECK(ui.prefs.graphics_mode == 0);
+    smac_ui_handle_event(&ui, &w, &seats, &ev);
+    CHECK(ui.prefs.graphics_mode == 1);
+    smac_ui_handle_event(&ui, &w, &seats, &ev);
+    CHECK(ui.prefs.graphics_mode == 2);
 
     for (int i = 0; i < 4; ++i) {
         CHECK(smac_ui_end_turn_and_advance(&ui, &w, &seats) == 0);

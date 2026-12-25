@@ -5,7 +5,7 @@ Crossfire** expansion, targeting **Linux (x86_64/ARM64), Windows x64 (`mingw-w64
 and macOS arm64 (`sdl2-compat`)**. Pure C11 and SDL2, with CMake/Ninja. Minimum
 Linux hardware target: **Khadas VIM1S**, using GLES2 or software rendering.
 
-**Status (v0.4.1).** All 10 core C11 modules (`core`, `platform`,
+**Status (v0.5.0).** All 10 core C11 modules (`core`, `platform`,
 `render`, `input`, `vfs`, `fmt`, `rules`, `sim`, `ui`, `audio`) plus the companion
 `smac_net` static library (`pbem`, `net_mp`, `net_client`, `net_host`, `matchmaker`) are implemented.
 Verification for `v0.3.0`:
@@ -30,6 +30,20 @@ Both formats support verified decoding and bit-exact lossless export.
 **Hardware acceptance:** The `v0.2.5` physical VIM1S owner `test_perf_l2` run recorded `frame_p50=5.05-5.07ms`, `frame_p95=8.64-8.66ms`, `voxel_kib=147.7`, and `rss_mib=42.3` before review-gate polishes. The `v0.2.2` 10-minute / `607s` sustained run recorded `43.8 -> 44.1 C`, peak `44.4 C`, and `94 -> 123 MB` of `1935 MB` RAM. The `v0.3.1` (`e7e85a5`) 60-minute physical VIM1S thermal/memory soak under `L4-14`/`L5-07` is **Verified**: `3606s`, `291/291` passes, zero failures, peak `44.4 C`, and no thermal throttling or unbounded memory leak. See [VIM1S evidence](docs/VIM1S.md).
 
 - **v0.3.1 Plan-10:** Supply crawler convoy orders (`SMAC_ORDER_CONVOY_NUTRIENTS/MINERALS/ENERGY`), yield preview in Orders, `C` stack glyph, `smart_ai` automation, and native save validation.
+
+## What's New in v0.5.0
+
+- **Cinematic HD-2D Graphics Overhaul:** Three live presets via `--graphics classic|enhanced|ultra`, `[video] graphics_mode` in `smacport.ini`, Preferences row 14 "Graphics", and the **`F10`** hotkey.
+  - **3D Voxels (`src/render/voxel.{h,c}`):** 2× supersampled anti-aliased `.cvr` rendering, Z-buffer crevice ambient occlusion, Blinn-Phong metallic specular and warm/cool hemisphere shading, and 8-direction unit facing (`src/render/iso.c`).
+  - **Terrain, Ocean, Atmosphere & Shadows (`src/render/iso.c`, `src/render/postfx.{h,c}`):** Bilinear terrain and world-sprite filtering with procedural micro-grain; directional hillshading with warm/cool slope tint and cast ridge shadows; deepened ocean bathymetry with animated shoreline surf foam and caustics; bioluminescent xenofungus and monolith/borehole glow; feathered cosmic-indigo fog-of-war; grounded contact shadows and elevated air-unit hover shadows; drifting planet cloud shadows and environmental micro-particles. SIMD (ARM64 NEON / x86 SSE2) and 4-thread quarter-resolution selective map bloom and subtle vignette are confined to the map pane, keeping UI/Datalinks text glare-free.
+  - **Weapon-Typed Combat VFX (`src/ui/ui_render.c`):** Glowing laser/plasma beams, parabolic missile/artillery trails, concentric psi-combat distortion rings, planet buster shockwaves, radial sparks, and damped micro-shake.
+  - **Clean-Room External HD Pack Loader (`src/fmt/hd_img.{h,c}`, `--hd-pack DIR`):** Zero-dependency pure-C11 bounded `PNG`/`TGA`/`BMP` override loader; no proprietary assets shipped.
+- **Physical Khadas VIM1S ARM64 FPS** (`--bench-frames 120`, real owner Chiron):
+  - `800×600` (4:3): Classic `140.99 FPS` (`7.09 ms`) · Enhanced `132.90 FPS` (`7.53 ms`) · Ultra `89.48 FPS` (`11.18 ms`).
+  - `1024×768` (4:3): Classic `100.00 FPS` (`10.00 ms`) · Enhanced `95.01 FPS` (`10.53 ms`) · Ultra `60.55 FPS` (`16.52 ms`).
+  - `1280×720` (16:9): Classic `82.94 FPS` (`12.06 ms`) · Enhanced `79.22 FPS` (`12.62 ms`) · Ultra `53.37 FPS` (`18.74 ms`).
+  - Owner Chiron `test_perf_l2` (Ultra): `frame_p50=9.05ms`, `frame_p95=13.56ms`, `frame_p99=47.27ms`, `rss_mib=53.3`, `voxel_kib=158.2 ok`.
+- Verified on Linux `x86_64` (`59/59` CTest + owner corpus, `0` warnings, ASan/UBSan/LSan `0` leaks), Windows `x64` (`mingw-w64` + Wine `0.5.0` SMAX Ultra), macOS `arm64` (`AppleClang 21.0`), and physical Khadas VIM1S (`--replay 60` `bd2acc471cbbc983`, `./tools/check-clean.sh` clean).
 
 ## What's New in v0.4.1
 

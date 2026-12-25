@@ -30,6 +30,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+static const char *const graphics_mode_names[] = {"classic", "enhanced", "ultra"};
+
 static volatile sig_atomic_t g_mm_stop = 0;
 
 static void on_mm_sig(int sig)
@@ -224,6 +226,15 @@ static void on_event(void *user, const void *sdl_event)
     SDL_Keymod mods = (SDL_Keymod)ev->key.keysym.mod;
     SDL_Scancode sc = ev->key.keysym.scancode;
 
+    if (sc == SDL_SCANCODE_F10 && !(mods & (KMOD_SHIFT | KMOD_CTRL | KMOD_ALT | KMOD_GUI | KMOD_MODE))) {
+      static const char *const statuses[] = {"Graphics: Classic", "Graphics: Enhanced", "Graphics: Ultra"};
+      a->session.ui.prefs.graphics_mode = (uint8_t)((a->session.ui.prefs.graphics_mode + 1u) % 3u);
+      a->session.ui.cam.graphics_mode = a->session.ui.prefs.graphics_mode;
+      snprintf(a->session.ui.status_msg, sizeof a->session.ui.status_msg, "%s",
+               statuses[a->session.ui.prefs.graphics_mode]);
+      a->dirty = 1;
+      return;
+    }
     if (sc == SDL_SCANCODE_F11 && (mods & KMOD_SHIFT)) {
       a->session.ui.prefs.shader_mode = (uint8_t)((a->session.ui.prefs.shader_mode + 1u) % 3u);
       sync_shader_mode(a);
@@ -640,6 +651,9 @@ static void usage(FILE *out)
           "  --replay N         run N headless replay passes; same scripted inputs\n"
           "                     must yield the identical digest, then exit\n"
           "  --render PATH      auto|gles2|soft present path (default: auto)\n"
+          "  --graphics MODE    classic|enhanced|ultra (default: ultra)\n"
+          "  --hd-pack DIR      optional external HD PNG/TGA/BMP override directory\n"
+          "  --bench-frames N   render N frames headless and print FPS timing, then exit\n"
           "  --settings PATH    settings INI (default: ./smacport.ini if present)\n"
           "  --log-level L      trace|debug|info|warn|error (default: info; env SMAC_LOG)\n"
           "  --headless         force the SDL dummy video driver (no display needed)\n"
@@ -838,6 +852,10 @@ static int run_replay_gate(uint32_t passes)
 int main(int argc, char **argv)
 {
   uint32_t ticks = 0;
+  int have_graphics = 0;
+  uint8_t graphics_mode = 2;
+  const char *hd_pack_dir = NULL;
+  uint32_t bench_frames = 0;
   uint32_t replay_passes = 0;
   uint64_t seed = 0x534d4143ULL;
   int have_seed = 0;
@@ -1056,6 +1074,49 @@ int main(int argc, char **argv)
       usage(stderr);
       return 2;
     }
+    if (strcmp(argv[i], "--graphics") == 0) {
+      if (i + 1 >= argc || !argv[i + 1]) {
+        fprintf(stderr, "smacport: %s needs a value\n", argv[i]);
+        return 2;
+      }
+      const char *mode = argv[++i];
+      if (strcmp(mode, graphics_mode_names[0]) == 0)
+        graphics_mode = 0u;
+      else if (strcmp(mode, graphics_mode_names[1]) == 0)
+        graphics_mode = 1u;
+      else if (strcmp(mode, graphics_mode_names[2]) == 0)
+        graphics_mode = 2u;
+      else {
+        fprintf(stderr, "smacport: invalid graphics mode: %s\n", mode);
+        return 2;
+      }
+      have_graphics = 1;
+      continue;
+    }
+    if (strcmp(argv[i], "--hd-pack") == 0) {
+      if (i + 1 >= argc || !argv[i + 1]) {
+        fprintf(stderr, "smacport: %s needs a value\n", argv[i]);
+        return 2;
+      }
+      hd_pack_dir = argv[++i];
+      if (!hd_pack_dir[0] || strncmp(hd_pack_dir, "--", 2) == 0) {
+        fprintf(stderr, "smacport: --hd-pack needs a directory\n");
+        return 2;
+      }
+      continue;
+    }
+    if (strcmp(argv[i], "--bench-frames") == 0) {
+      if (i + 1 >= argc || !argv[i + 1]) {
+        fprintf(stderr, "smacport: %s needs a value\n", argv[i]);
+        return 2;
+      }
+      if (!parse_u32(argv[++i], &bench_frames) || bench_frames == 0) {
+        fprintf(stderr, "smacport: invalid benchmark frame count: %s\n", argv[i]);
+        return 2;
+      }
+      headless = 1;
+      continue;
+    }
     if (strcmp(argv[i], "--ticks") == 0) {
       if (!parse_u32(argv[++i], &ticks)) {
         fprintf(stderr, "smacport: invalid tick count: %s\n", argv[i]);
@@ -1240,6 +1301,10 @@ int main(int argc, char **argv)
     fprintf(stderr, "smacport: --screenshot requires --data-dir\n");
     return 2;
   }
+  if (bench_frames > 0 && scfg.data_dir == NULL) {
+    fprintf(stderr, "smacport: --bench-frames requires --data-dir\n");
+    return 2;
+  }
   if (overlay_count > 0 && scfg.data_dir == NULL) {
     fprintf(stderr, "smacport: --overlay requires --data-dir\n");
     return 2;
@@ -1263,7 +1328,8 @@ int main(int argc, char **argv)
   if (smac_settings_load(&s, settings_path) != 0)
     return 1;
 
-  print_banner();
+  if (bench_frames == 0)
+    print_banner();
 
   if (matchmaker_mode) {
     smac_matchmaker mm;
@@ -1350,6 +1416,9 @@ int main(int argc, char **argv)
     if (bugfix_rules) s.bugfix_rules = 1;
     scfg.smart_ai = s.smart_ai ? 1u : 0u;
     scfg.bugfix_rules = s.bugfix_rules ? 1u : 0u;
+    scfg.hd_pack_dir = hd_pack_dir ? hd_pack_dir : (s.hd_pack[0] ? s.hd_pack : NULL);
+    scfg.has_graphics_mode = 1;
+    scfg.graphics_mode = have_graphics ? graphics_mode : (uint8_t)s.graphics_mode;
     if (smac_session_open(&a.session, &scfg, smac_input_seats(a.input)) != 0) {
       smac_log(SMAC_LOG_ERROR, "session", "failed to open session from %s",
                scfg.data_dir);
@@ -1432,7 +1501,32 @@ int main(int argc, char **argv)
     a.session.ui.prefs.bugfix_rules = a.session.world.bugfix_rules;
     a.session.ui.pending_smart_ai = a.session.ui.prefs.smart_ai;
     a.session.ui.pending_bugfix_rules = a.session.ui.prefs.bugfix_rules;
-    a.session.ui.cam.anim_enabled = (!headless && ticks == 0) ? 1u : 0u;
+    a.session.ui.cam.anim_enabled = (bench_frames > 0 || (!headless && ticks == 0)) ? 1u : 0u;
+    if (bench_frames > 0 && a.has_session) {
+      smac_iso_camera *cam = &a.session.ui.cam;
+      const double start = smac_platform_now_s();
+      for (uint32_t frame = 0; frame < bench_frames; ++frame) {
+        cam->pan_px_x += 10;
+        if (cam->pan_px_x >= cam->tile_w && cam->tile_w > 0) {
+          cam->center_x = smac_world_wrap_x(&a.session.world,
+                                           cam->center_x + 2 * (cam->pan_px_x / cam->tile_w));
+          cam->pan_px_x %= cam->tile_w;
+        }
+        ++a.session.ui.anim_tick;
+        if (smac_session_render(&a.session) != 0) {
+          smac_log(SMAC_LOG_ERROR, "render", "failed to render benchmark frame");
+          rc = 1;
+          goto cleanup;
+        }
+      }
+      const double elapsed = smac_platform_now_s() - start;
+      printf("bench: mode=%s res=%ux%u frames=%u total_ms=%.2f avg_ms=%.3f fps=%.2f\n",
+             graphics_mode_names[a.session.ui.prefs.graphics_mode], a.session.vw, a.session.vh,
+             (unsigned)bench_frames, elapsed * 1000.0, elapsed * 1000.0 / bench_frames,
+             elapsed > 0.0 ? bench_frames / elapsed : 0.0);
+      rc = 0;
+      goto cleanup;
+    }
     if (!headless && ticks == 0) {
       a.session.assets.voxel_bake_budget = 2u;
       a.session.ui.cam_smooth_enabled = 1u;

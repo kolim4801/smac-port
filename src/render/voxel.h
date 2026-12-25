@@ -39,6 +39,16 @@ int smac_voxel_rasterize_composite(const smac_voxel_part *parts, size_t part_cou
                                    uint32_t frame_index, float yaw_deg,
                                    uint32_t faction_rgb, uint16_t sprite_w,
                                    uint16_t sprite_h, smac_voxel_sprite *out);
+/* Quality 0 selects Classic. All nonzero values select HD lighting and 2x SSAA. */
+int smac_voxel_rasterize_ex(const smac_cvr *cvr, uint32_t frame_index,
+                            float yaw_deg, uint32_t faction_rgb,
+                            uint16_t sprite_w, uint16_t sprite_h, uint8_t quality,
+                            smac_voxel_sprite *out);
+int smac_voxel_rasterize_composite_ex(const smac_voxel_part *parts, size_t part_count,
+                                      uint32_t frame_index, float yaw_deg,
+                                      uint32_t faction_rgb, uint16_t sprite_w,
+                                      uint16_t sprite_h, uint8_t quality,
+                                      smac_voxel_sprite *out);
 void smac_voxel_sprite_free(smac_voxel_sprite *s);
 
 typedef struct smac_voxel_cache_entry {
@@ -49,6 +59,7 @@ typedef struct smac_voxel_cache_entry {
     uint16_t sprite_h;
     uint8_t facing_octant;
     uint8_t used;
+    uint8_t quality;
     uint64_t last_used;
     smac_voxel_sprite sprite;
 } smac_voxel_cache_entry;
@@ -86,5 +97,20 @@ const smac_voxel_sprite *smac_voxel_cache_get_composite(smac_voxel_cache *c,
                                                         uint32_t faction_rgb,
                                                         uint16_t sprite_w,
                                                         uint16_t sprite_h);
+
+/* Cached quality uses the same Classic and HD modes as rasterization. */
+const smac_voxel_sprite *smac_voxel_cache_peek_ex(smac_voxel_cache *c, uint64_t model_key,
+                                                 uint32_t frame_index, uint8_t facing_octant,
+                                                 uint32_t faction_rgb, uint16_t sprite_w,
+                                                 uint16_t sprite_h, uint8_t quality);
+const smac_voxel_sprite *smac_voxel_cache_get_ex(smac_voxel_cache *c, uint64_t model_key,
+                                                const smac_cvr *cvr, uint32_t frame_index,
+                                                uint8_t facing_octant, uint32_t faction_rgb,
+                                                uint16_t sprite_w, uint16_t sprite_h,
+                                                uint8_t quality);
+const smac_voxel_sprite *smac_voxel_cache_get_composite_ex(
+    smac_voxel_cache *c, uint64_t model_key, const smac_voxel_part *parts, size_t part_count,
+    uint32_t frame_index, uint8_t facing_octant, uint32_t faction_rgb,
+    uint16_t sprite_w, uint16_t sprite_h, uint8_t quality);
 
 #endif

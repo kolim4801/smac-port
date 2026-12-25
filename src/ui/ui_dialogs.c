@@ -74,7 +74,7 @@ static void draw_dialog_header(smac_iso_assets *assets, uint32_t *fb, unsigned v
 static const char *const prefs_labels[SMAC_UI_PREFS_ROW_COUNT] = {
     "Minimap", "Map Grid", "Confirm Actions", "Auto-Save Turn", "Pause End Turn",
     "Tile Yields", "Colony Radius", "Display Shader", "UI Scale",
-    "Smart AI", "Bugfix Rules", "Pad Prompts", "Split Screen"
+    "Smart AI", "Bugfix Rules", "Pad Prompts", "Split Screen", "Graphics"
 };
 
 static const char *const prefs_buttons[SMAC_UI_PREFS_BTN_COUNT] = {"Defaults", "Close"};
@@ -136,6 +136,10 @@ static void adjust_pref(smac_ui_state *ui, int dir)
         ui->pad_glyph_style = ui->prefs.pad_glyph_style;
         break;
     case 12: ui->prefs.split_screen = !ui->prefs.split_screen; break;
+    case 13:
+        ui->prefs.graphics_mode = (uint8_t)((ui->prefs.graphics_mode + 3 + (dir < 0 ? -1 : 1)) % 3);
+        ui->cam.graphics_mode = ui->prefs.graphics_mode;
+        break;
     }
 }
 
@@ -143,7 +147,8 @@ static int prefs_button(smac_ui_state *ui)
 {
     if (ui->prefs_btn_idx == 1) return show_screen(ui, SMAC_UI_SCREEN_MAP);
     ui->show_minimap = 0;
-    ui->prefs = (smac_ui_prefs){.show_grid = 1, .confirm_actions = 1, .ui_scale_pct = 100};
+    ui->prefs = (smac_ui_prefs){.show_grid = 1, .confirm_actions = 1, .ui_scale_pct = 100, .graphics_mode = 2};
+    ui->cam.graphics_mode = 2;
     ui->cam.hide_grid = 0; ui->cam.show_yields = 0; ui->cam.colony_preview = 0;
     ui->pad_glyph_style = 0; ui->pending_smart_ai = 0; ui->pending_bugfix_rules = 0;
     return dialog_status(ui, "Defaults restored");
@@ -260,8 +265,11 @@ void smac_ui_render_prefs(const smac_ui_state *ui, const smac_ui_layout *lay,
         } else if (row == 11) {
             const char *styles[] = {"Xbox", "PlayStation", "Nintendo"};
             display = styles[ui->prefs.pad_glyph_style % 3];
-        } else {
+        } else if (row == 12) {
             display = ui->prefs.split_screen ? "On" : "Off";
+        } else {
+            const char *modes[] = {"Classic", "Enhanced", "Ultra"};
+            display = modes[ui->prefs.graphics_mode % 3];
         }
 
         smac_ui_draw_label(assets, fb, vw, vh, label, prefs_labels[row], 0);

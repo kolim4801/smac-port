@@ -401,8 +401,9 @@ void smac_ui_init(smac_ui_state *ui, const smac_world *w, smac_seats *seats,
                 .elev_px = SMAC_ISO_DEFAULT_ELEV_PX, .zoom_step = 2}};
     ui->render_alpha = 1.0f;
     ui->prefs = (smac_ui_prefs){.show_grid = 1, .confirm_actions = 1, .autosave_turn = 0,
-                              .pause_end_turn = 0, .ui_scale_pct = 100};
+                              .pause_end_turn = 0, .ui_scale_pct = 100, .graphics_mode = 2};
     ui->cam.hide_grid = 0;
+    ui->cam.graphics_mode = 2;
     for (uint8_t i = 0; i < 7; ++i) ui->setup_roster[i] = i;
     if (w && w->rules && w->rules->faction_count >= 14 && w->rules->is_expansion) {
         for (uint8_t i = 0; i < 7; ++i) ui->setup_roster[i] = (uint8_t)(7u + i);
@@ -732,13 +733,22 @@ static int activate_tile(smac_ui_state *ui, smac_world *w, smac_seats *seats, in
             native_attack = def && (!def->faction_id ||
                 (def->proto_id < w->proto_count && w->protos[def->proto_id].is_psi_armor));
         }
+        uint8_t weapon_kind = mp && (mp->offense >= 99 || strstr(mp->name, "Buster") ||
+                                     strstr(mp->name, "Planet")) ? 4 :
+                              is_psi || native_attack ? 3 :
+                              mp && (mp->ability_flags & SMAC_ABIL_HEAVY_ARTILLERY) ? 2 :
+                              mp && mp->offense >= 4 ? 1 : 0;
         if (!smac_world_move_unit(w, u->id, dir, &combat)) {
+            ui->facing_unit_id = moved_id;
+            ui->facing_fx = fx; ui->facing_fy = fy;
+            ui->facing_tx = x; ui->facing_ty = y;
+            ui->facing_pending = 1;
             if (combat.happened) {
                 smac_ui_emit_audio_battle(ui);
                 if (native_attack) smac_ui_emit_audio_cue(ui, SMAC_UI_CUE_NATIVE_ATTACK);
                 if (combat.attacker_hp_left <= 0 || combat.defender_hp_left <= 0)
                     smac_ui_emit_audio_cue(ui, SMAC_UI_CUE_EXPLOSION);
-                smac_ui_record_combat_fx(ui, fx, fy, x, y, is_psi,
+                smac_ui_record_combat_fx_ex(ui, fx, fy, x, y, is_psi, weapon_kind,
                     combat.base_captured ? "BASE CAPTURED" :
                     !smac_ui_find_unit(w, moved_id) ? "UNIT LOST" : "COMBAT WON");
                 if (ui->fx_banner[0]) smac_ui_emit_audio_cue(ui, SMAC_UI_CUE_COMBAT_REPORT);

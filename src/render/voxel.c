@@ -6,7 +6,7 @@
 #include <math.h>
 #include <stdlib.h>
 
-enum { MAX_PARTS = 8, CACHE_PIXEL_BUDGET = 1024 * 1024 };
+enum { MAX_PARTS = 8, CACHE_PIXEL_BUDGET = 1024 * 1024, MAX_SSAA_DIM = 256 };
 
 typedef struct {
     float x, y, depth;
@@ -164,7 +164,7 @@ static void ensure_trig_lut(void)
 
 static uint32_t voxel_color(const smac_cvr_palette *palette, const smac_cvr_voxel *v,
                             const smac_cvr_frame *local, const smac_cvr_frame *dummy,
-                            float cy, float sy, uint32_t faction_rgb)
+                            float cy, float sy, uint32_t faction_rgb, uint8_t quality)
 {
     unsigned ni = v->normal_index & 2047u;
     unsigned ai = ni & 63u;
@@ -199,7 +199,23 @@ static uint32_t voxel_color(const smac_cvr_palette *palette, const smac_cvr_voxe
     float sun = fmaxf(0.0f, dot);
     float sky = (nz + 1.0f) * 0.5f;
     float shade = (fminf(1.0f, fmaxf(-1.0f, dot)) + 1.0f) * 7.5f;
-    if (!trim) {
+    float spec = 0.0f;
+    if (quality) {
+        /* The view vector has unit length to float precision. */
+        const float view_y = -0.8660254f, view_z = 0.5f;
+        const float light_length = sqrtf(0.42f * 0.42f + 0.48f * 0.48f + 0.77f * 0.77f);
+        const float half[3] = {-0.42f / light_length, 0.48f / light_length + view_y,
+                               0.77f / light_length + view_z};
+        float nh = (nx * half[0] + ny * half[1] + nz * half[2]) / sqrtf(row_dot(half, half));
+        spec = powf(fmaxf(nh, 0.0f), 16.0f) * 0.22f;
+        sun = fmaxf(0.0f, dot / light_length);
+        if (!trim) {
+            float ground = fmaxf(0.0f, -nz) * 0.08f;
+            float rim = fmaxf(0.0f, 1.0f - fabsf(ny * view_y + nz * view_z));
+            shade = 15.0f * fminf(1.0f, 0.25f + 0.40f * sun + 0.20f * sky + ground +
+                                  0.13f * rim * (0.25f + 0.75f * sky));
+        }
+    } else if (!trim) {
         float rim = fmaxf(0.0f, 1.0f - fabsf(0.8660254f * ny + 0.5f * nz));
         shade = 15.0f * (0.32f + 0.39f * sun + 0.19f * sky +
                          0.10f * rim * (0.25f + 0.75f * sky));
@@ -214,9 +230,22 @@ static uint32_t voxel_color(const smac_cvr_palette *palette, const smac_cvr_voxe
         uint32_t scale = lum * 255u / 176u;
         if (scale > 255u)
             scale = 255u;
+        if (quality)
+            scale = 48u + scale * 207u / 255u;
         r = (((faction_rgb >> 16u) & 255u) * scale) >> 8u;
         g = (((faction_rgb >> 8u) & 255u) * scale) >> 8u;
         b = ((faction_rgb & 255u) * scale) >> 8u;
+        if (quality) {
+            float gleam = spec * 0.20f;
+            r += (uint32_t)((255u - r) * gleam + 0.5f);
+            g += (uint32_t)((255u - g) * gleam * 0.94f + 0.5f);
+            b += (uint32_t)((255u - b) * gleam * 0.84f + 0.5f);
+        }
+    } else if (quality) {
+        float warmth = 0.09f * sun - 0.08f * sky;
+        r = (uint32_t)fminf(255.0f, r * (1.0f + warmth) + spec * 255.0f + 0.5f);
+        g = (uint32_t)fminf(255.0f, g + spec * 240.0f + 0.5f);
+        b = (uint32_t)fminf(255.0f, b * (1.0f - warmth) + spec * 214.0f + 0.5f);
     } else {
         float warmth = 0.05f * sun - 0.04f * sky;
         r = (uint32_t)fminf(255.0f, (float)r * (1.0f + warmth) + 0.5f);
@@ -244,9 +273,74 @@ static int valid_parts(const smac_voxel_part *parts, size_t part_count)
     return parts && part_count >= 1 && part_count <= MAX_PARTS && parts[0].cvr;
 }
 
+static void apply_crevice_ao(uint32_t *rgba, const float *zbuf, int w, int h, float threshold)
+{
+    for (int y = 0; y < h; ++y) {
+        for (int x = 0; x < w; ++x) {
+            size_t p = (size_t)y * w + x;
+            if (!rgba[p])
+                continue;
+            unsigned occ = 0;
+            for (int distance = 1; distance <= 2; ++distance) {
+                for (int dy = -distance; dy <= distance; dy += distance) {
+                    int sy = y + dy;
+                    if (sy < 0 || sy >= h)
+                        continue;
+                    for (int dx = -distance; dx <= distance; dx += distance) {
+                        int sx = x + dx;
+                        if ((!dx && !dy) || sx < 0 || sx >= w)
+                            continue;
+                        float neighbor = zbuf[(size_t)sy * w + sx];
+                        /* Larger depth wins the rasterizer's depth test. */
+                        if (neighbor != -FLT_MAX && neighbor - zbuf[p] > threshold)
+                            ++occ;
+                    }
+                }
+            }
+            if (!occ)
+                continue;
+            float shade = 1.0f - fminf(0.32f, occ * 0.045f);
+            uint32_t color = rgba[p];
+            uint32_t r = (uint32_t)((color >> 24u) * shade + 0.5f);
+            uint32_t g = (uint32_t)(((color >> 16u) & 255u) * shade + 0.5f);
+            uint32_t b = (uint32_t)(((color >> 8u) & 255u) * shade + 0.5f);
+            rgba[p] = (r << 24u) | (g << 16u) | (b << 8u) | (color & 255u);
+        }
+    }
+}
+
+static void downsample_2x(uint32_t *rgba, const uint32_t *ss_rgba, size_t w, size_t h)
+{
+    size_t rw = w * 2u;
+    for (size_t y = 0; y < h; ++y) {
+        for (size_t x = 0; x < w; ++x) {
+            const uint32_t *sample = ss_rgba + 2u * y * rw + 2u * x;
+            uint32_t r = 0, g = 0, b = 0, alpha = 0;
+            for (size_t dy = 0; dy < 2; ++dy) {
+                for (size_t dx = 0; dx < 2; ++dx) {
+                    uint32_t color = sample[dy * rw + dx];
+                    uint32_t a = color & 255u;
+                    alpha += a;
+                    r += (color >> 24u) * a;
+                    g += ((color >> 16u) & 255u) * a;
+                    b += ((color >> 8u) & 255u) * a;
+                }
+            }
+            if (alpha) {
+                /* Return straight RGB after filtering the premultiplied samples. */
+                r = (r + alpha / 2u) / alpha;
+                g = (g + alpha / 2u) / alpha;
+                b = (b + alpha / 2u) / alpha;
+                rgba[y * w + x] = (r << 24u) | (g << 16u) | (b << 8u) | ((alpha + 2u) / 4u);
+            }
+        }
+    }
+}
+
 static int rasterize_parts(const smac_voxel_part *parts, size_t part_count,
                            uint32_t frame_index, float yaw_deg, uint32_t faction_rgb,
-                           uint16_t sprite_w, uint16_t sprite_h, smac_voxel_sprite *out)
+                           uint16_t sprite_w, uint16_t sprite_h, uint8_t quality,
+                           smac_voxel_sprite *out)
 {
     if (!out || !has_model_frame(parts[0].cvr, frame_index) ||
         sprite_w < SMAC_VOXEL_MIN_SPRITE_DIM || sprite_w > SMAC_VOXEL_MAX_SPRITE_DIM ||
@@ -277,6 +371,11 @@ static int rasterize_parts(const smac_voxel_part *parts, size_t part_count,
     float *zbuf_heap = NULL;
     float *zbuf = zbuf_stack;
     uint32_t *rgba = NULL;
+    uint32_t *ss_rgba = NULL;
+
+    /* Check the cap before doubling either dimension. */
+    int samples = quality && sprite_w <= MAX_SSAA_DIM / 2 && sprite_h <= MAX_SSAA_DIM / 2 ? 2 : 1;
+    int rw = sprite_w * samples, rh = sprite_h * samples;
 
     size_t object_count = 0;
     for (size_t k = 0; k < part_count; ++k) {
@@ -337,6 +436,7 @@ static int rasterize_parts(const smac_voxel_part *parts, size_t part_count,
     float rad = yaw_deg * (3.14159265358979323846f / 180.0f);
     float cy = cosf(rad), sy = sinf(rad);
     float min_x = FLT_MAX, min_y = FLT_MAX, max_x = -FLT_MAX, max_y = -FLT_MAX;
+    float min_z = FLT_MAX, max_z = -FLT_MAX;
     size_t proj_used = 0;
     for (size_t o = 0; o < slice_count; ++o) {
         obj_slice *s = &slices[o];
@@ -375,6 +475,10 @@ static int rasterize_parts(const smac_voxel_part *parts, size_t part_count,
             if (px1 > max_x) max_x = px1;
             if (py0 < min_y) min_y = py0;
             if (py1 > max_y) max_y = py1;
+            if (samples == 2) {
+                if (point.depth < min_z) min_z = point.depth;
+                if (point.depth > max_z) max_z = point.depth;
+            }
             proj_buf[proj_used++] = (proj_rec){point.x, point.y, point.depth, voxel_idx, s->part_index};
         }
         s->count = proj_used - s->start;
@@ -390,13 +494,19 @@ static int rasterize_parts(const smac_voxel_part *parts, size_t part_count,
     if (span_y < 1e-4f)
         span_y = 1.0f;
     float fx = (sprite_w - 4) / span_x, fy = (sprite_h - 4) / span_y;
-    float fit = fx < fy ? fx : fy;
+    float fit = (fx < fy ? fx : fy) * samples;
     float center_x = min_x * 0.5f + max_x * 0.5f;
     float center_y = min_y * 0.5f + max_y * 0.5f;
-    size_t pixels = (size_t)sprite_w * sprite_h;
-    rgba = calloc(pixels, sizeof(*rgba));
+    size_t pixels = (size_t)rw * rh;
+    rgba = calloc((size_t)sprite_w * sprite_h, sizeof(*rgba));
     if (!rgba)
         goto fail;
+    if (samples == 2) {
+        ss_rgba = calloc(pixels, sizeof(*ss_rgba));
+        if (!ss_rgba)
+            goto fail;
+    }
+    uint32_t *render_rgba = ss_rgba ? ss_rgba : rgba;
     if (pixels > sizeof zbuf_stack / sizeof zbuf_stack[0]) {
         zbuf_heap = malloc(pixels * sizeof(*zbuf_heap));
         if (!zbuf_heap)
@@ -416,34 +526,45 @@ static int rasterize_parts(const smac_voxel_part *parts, size_t part_count,
         const smac_cvr_frame *dummy = mounts[s->part_index];
         for (size_t i = s->start; i < s->start + s->count; ++i) {
             const proj_rec rec = proj_buf[i];
-            float x = (rec.x - center_x) * fit + sprite_w * 0.5f;
-            float y = (rec.y - center_y) * fit + sprite_h * 0.5f;
+            float x = (rec.x - center_x) * fit + rw * 0.5f;
+            float y = (rec.y - center_y) * fit + rh * 0.5f;
+            if (samples == 2) {
+                /* Evaluate HD coverage at the center of each supersample. */
+                x -= 0.5f;
+                y -= 0.5f;
+            }
             float lf = x - sx_half, rf = x + sx_half;
             float tf = y - sy_half, bf = y + sy_half;
-            if (!(lf < (float)sprite_w && rf >= 0.0f && tf < (float)sprite_h && bf >= 0.0f))
+            if (!(lf < (float)rw && rf >= 0.0f && tf < (float)rh && bf >= 0.0f))
                 continue;
-            int x0 = lf <= 0.0f ? 0 : (int)lf;
-            int x1 = rf >= (float)(sprite_w - 1) ? (int)(sprite_w - 1) : (int)rf;
-            int y0 = tf <= 0.0f ? 0 : (int)tf;
-            int y1 = bf >= (float)(sprite_h - 1) ? (int)(sprite_h - 1) : (int)bf;
+            int x0 = lf <= 0.0f ? 0 : (int)(samples == 2 ? ceilf(lf) : lf);
+            int x1 = rf >= (float)(rw - 1) ? rw - 1 : (int)rf;
+            int y0 = tf <= 0.0f ? 0 : (int)(samples == 2 ? ceilf(tf) : tf);
+            int y1 = bf >= (float)(rh - 1) ? rh - 1 : (int)bf;
             uint32_t color = 0;
             for (int py = y0; py <= y1; ++py) {
-                size_t row_off = (size_t)py * sprite_w;
+                size_t row_off = (size_t)py * rw;
                 for (int px = x0; px <= x1; ++px) {
                     size_t p = row_off + (size_t)px;
                     if (rec.depth > zbuf[p]) {
                         if (!color) {
                             const smac_cvr *cvr = parts[rec.part_index].cvr;
                             color = voxel_color(&cvr->palette, &cvr->voxels[rec.voxel_idx],
-                                                local, dummy, cy, sy, faction_rgb);
+                                                local, dummy, cy, sy, faction_rgb, quality);
                         }
                         zbuf[p] = rec.depth;
-                        rgba[p] = color;
+                        render_rgba[p] = color;
                     }
                 }
             }
         }
     }
+    if (ss_rgba) {
+        float threshold = (float)(((double)max_z - min_z) * 0.025f);
+        apply_crevice_ao(ss_rgba, zbuf, rw, rh, threshold);
+        downsample_2x(rgba, ss_rgba, sprite_w, sprite_h);
+    }
+    free(ss_rgba);
     free(zbuf_heap);
     free(proj_heap);
     free(slices_heap);
@@ -457,6 +578,7 @@ static int rasterize_parts(const smac_voxel_part *parts, size_t part_count,
     return 0;
 
 fail:
+    free(ss_rgba);
     free(rgba);
     free(zbuf_heap);
     free(proj_heap);
@@ -469,8 +591,18 @@ int smac_voxel_rasterize(const smac_cvr *cvr, uint32_t frame_index,
                          uint16_t sprite_w, uint16_t sprite_h,
                          smac_voxel_sprite *out)
 {
+    return smac_voxel_rasterize_ex(cvr, frame_index, yaw_deg, faction_rgb,
+                                   sprite_w, sprite_h, 0, out);
+}
+
+int smac_voxel_rasterize_ex(const smac_cvr *cvr, uint32_t frame_index,
+                            float yaw_deg, uint32_t faction_rgb,
+                            uint16_t sprite_w, uint16_t sprite_h, uint8_t quality,
+                            smac_voxel_sprite *out)
+{
     const smac_voxel_part part = {.cvr = cvr};
-    return rasterize_parts(&part, 1, frame_index, yaw_deg, faction_rgb, sprite_w, sprite_h, out);
+    return rasterize_parts(&part, 1, frame_index, yaw_deg, faction_rgb,
+                           sprite_w, sprite_h, quality, out);
 }
 
 int smac_voxel_rasterize_composite(const smac_voxel_part *parts, size_t part_count,
@@ -478,10 +610,20 @@ int smac_voxel_rasterize_composite(const smac_voxel_part *parts, size_t part_cou
                                    uint32_t faction_rgb, uint16_t sprite_w,
                                    uint16_t sprite_h, smac_voxel_sprite *out)
 {
+    return smac_voxel_rasterize_composite_ex(parts, part_count, frame_index, yaw_deg,
+                                             faction_rgb, sprite_w, sprite_h, 0, out);
+}
+
+int smac_voxel_rasterize_composite_ex(const smac_voxel_part *parts, size_t part_count,
+                                      uint32_t frame_index, float yaw_deg,
+                                      uint32_t faction_rgb, uint16_t sprite_w,
+                                      uint16_t sprite_h, uint8_t quality,
+                                      smac_voxel_sprite *out)
+{
     if (!valid_parts(parts, part_count))
         return -1;
     return rasterize_parts(parts, part_count, frame_index, yaw_deg, faction_rgb,
-                           sprite_w, sprite_h, out);
+                           sprite_w, sprite_h, quality, out);
 }
 
 void smac_voxel_cache_init(smac_voxel_cache *c)
@@ -501,11 +643,12 @@ void smac_voxel_cache_free(smac_voxel_cache *c)
 
 static int cache_entry_matches(const smac_voxel_cache_entry *entry, uint64_t model_key,
                                uint32_t frame_index, uint8_t facing_octant,
-                               uint32_t faction_rgb, uint16_t sprite_w, uint16_t sprite_h)
+                               uint32_t faction_rgb, uint16_t sprite_w, uint16_t sprite_h,
+                               uint8_t quality)
 {
     return entry->used && entry->model_key == model_key && entry->frame_index == frame_index &&
            entry->facing_octant == facing_octant && entry->faction_rgb == faction_rgb &&
-           entry->sprite_w == sprite_w && entry->sprite_h == sprite_h;
+           entry->sprite_w == sprite_w && entry->sprite_h == sprite_h && entry->quality == quality;
 }
 
 const smac_voxel_sprite *smac_voxel_cache_peek(smac_voxel_cache *c,
@@ -516,14 +659,24 @@ const smac_voxel_sprite *smac_voxel_cache_peek(smac_voxel_cache *c,
                                               uint16_t sprite_w,
                                               uint16_t sprite_h)
 {
+    return smac_voxel_cache_peek_ex(c, model_key, frame_index, facing_octant,
+                                    faction_rgb, sprite_w, sprite_h, 0);
+}
+
+const smac_voxel_sprite *smac_voxel_cache_peek_ex(smac_voxel_cache *c, uint64_t model_key,
+                                                 uint32_t frame_index, uint8_t facing_octant,
+                                                 uint32_t faction_rgb, uint16_t sprite_w,
+                                                 uint16_t sprite_h, uint8_t quality)
+{
     if (!c)
         return NULL;
     facing_octant &= 7u;
     faction_rgb &= 0x00FFFFFFu;
+    quality = quality ? 1u : 0u;
     for (size_t i = 0; i < SMAC_VOXEL_CACHE_CAPACITY; ++i) {
         smac_voxel_cache_entry *entry = &c->entries[i];
         if (cache_entry_matches(entry, model_key, frame_index, facing_octant,
-                                faction_rgb, sprite_w, sprite_h)) {
+                                faction_rgb, sprite_w, sprite_h, quality)) {
             entry->last_used = ++c->tick;
             return &entry->sprite;
         }
@@ -563,12 +716,14 @@ static const smac_voxel_sprite *cache_get_parts(smac_voxel_cache *c, uint64_t mo
                                                 const smac_voxel_part *parts, size_t part_count,
                                                 uint32_t frame_index, uint8_t facing_octant,
                                                 uint32_t faction_rgb, uint16_t sprite_w,
-                                                uint16_t sprite_h, int enforce_budget)
+                                                uint16_t sprite_h, uint8_t quality,
+                                                int enforce_budget)
 {
     if (!c)
         return NULL;
     facing_octant &= 7u;
     faction_rgb &= 0x00FFFFFFu;
+    quality = quality ? 1u : 0u;
 
     size_t unused = SMAC_VOXEL_CACHE_CAPACITY, oldest = 0;
     for (size_t i = 0; i < SMAC_VOXEL_CACHE_CAPACITY; ++i) {
@@ -577,7 +732,7 @@ static const smac_voxel_sprite *cache_get_parts(smac_voxel_cache *c, uint64_t mo
             if (unused == SMAC_VOXEL_CACHE_CAPACITY)
                 unused = i;
         } else if (cache_entry_matches(entry, model_key, frame_index, facing_octant,
-                                       faction_rgb, sprite_w, sprite_h)) {
+                                       faction_rgb, sprite_w, sprite_h, quality)) {
             entry->last_used = ++c->tick;
             if (enforce_budget)
                 trim_cache(c, entry);
@@ -589,7 +744,7 @@ static const smac_voxel_sprite *cache_get_parts(smac_voxel_cache *c, uint64_t mo
 
     smac_voxel_sprite tmp = {0};
     if (rasterize_parts(parts, part_count, frame_index, (float)facing_octant * 45.0f,
-                        faction_rgb, sprite_w, sprite_h, &tmp) != 0)
+                        faction_rgb, sprite_w, sprite_h, quality, &tmp) != 0)
         return NULL;
     size_t slot = unused == SMAC_VOXEL_CACHE_CAPACITY ? oldest : unused;
     smac_voxel_cache_entry *entry = &c->entries[slot];
@@ -599,7 +754,7 @@ static const smac_voxel_sprite *cache_get_parts(smac_voxel_cache *c, uint64_t mo
     *entry = (smac_voxel_cache_entry){
         .model_key = model_key, .frame_index = frame_index, .faction_rgb = faction_rgb,
         .sprite_w = sprite_w, .sprite_h = sprite_h, .facing_octant = facing_octant,
-        .used = 1, .last_used = ++c->tick, .sprite = tmp
+        .used = 1, .quality = quality, .last_used = ++c->tick, .sprite = tmp
     };
     if (enforce_budget)
         trim_cache(c, entry);
@@ -615,9 +770,19 @@ const smac_voxel_sprite *smac_voxel_cache_get(smac_voxel_cache *c,
                                              uint16_t sprite_w,
                                              uint16_t sprite_h)
 {
+    return smac_voxel_cache_get_ex(c, model_key, cvr, frame_index, facing_octant,
+                                   faction_rgb, sprite_w, sprite_h, 0);
+}
+
+const smac_voxel_sprite *smac_voxel_cache_get_ex(smac_voxel_cache *c, uint64_t model_key,
+                                                const smac_cvr *cvr, uint32_t frame_index,
+                                                uint8_t facing_octant, uint32_t faction_rgb,
+                                                uint16_t sprite_w, uint16_t sprite_h,
+                                                uint8_t quality)
+{
     const smac_voxel_part part = {.cvr = cvr};
     return cache_get_parts(c, model_key, &part, 1, frame_index, facing_octant,
-                           faction_rgb, sprite_w, sprite_h, 0);
+                           faction_rgb, sprite_w, sprite_h, quality, quality != 0);
 }
 
 const smac_voxel_sprite *smac_voxel_cache_get_composite(smac_voxel_cache *c,
@@ -630,8 +795,17 @@ const smac_voxel_sprite *smac_voxel_cache_get_composite(smac_voxel_cache *c,
                                                         uint16_t sprite_w,
                                                         uint16_t sprite_h)
 {
+    return smac_voxel_cache_get_composite_ex(c, model_key, parts, part_count, frame_index,
+                                             facing_octant, faction_rgb, sprite_w, sprite_h, 0);
+}
+
+const smac_voxel_sprite *smac_voxel_cache_get_composite_ex(
+    smac_voxel_cache *c, uint64_t model_key, const smac_voxel_part *parts, size_t part_count,
+    uint32_t frame_index, uint8_t facing_octant, uint32_t faction_rgb,
+    uint16_t sprite_w, uint16_t sprite_h, uint8_t quality)
+{
     if (!valid_parts(parts, part_count))
         return NULL;
     return cache_get_parts(c, model_key, parts, part_count, frame_index, facing_octant,
-                           faction_rgb, sprite_w, sprite_h, 1);
+                           faction_rgb, sprite_w, sprite_h, quality, 1);
 }

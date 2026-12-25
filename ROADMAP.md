@@ -188,6 +188,10 @@ usable with each input method, device authority proven, budgets passed on VIM1S,
 and no proprietary material distributed. A release is never called “full parity”
 without the explicitly stated multiplayer scope qualification.
 
+## v0.5.0 — Cinematic HD-2D Graphics
+
+Shipped the Cinematic HD-2D graphics overhaul and clean-room external HD pack loader. Physical Khadas VIM1S Ultra benchmarks exceeded 60 FPS at `800×600` and `1024×768`; at `1280×720`, Ultra measured `53.37 FPS`.
+
 ## v0.4.1 — Obfuscated Multiplayer .sav Codec & Full Win64 Verification
 
 Clean-room plaintext and obfuscated multiplayer v86 `.sav`/`.SC` decoding and bit-exact lossless export are verified with synthetic cases, 16/16 owner `.SC` scenarios, and 6/6 owner `.sav` fixtures, including SMAX 2-human hotseat saves. The SMAC and SMAX codec supports per-chunk zero-preserving transforms and multiplayer framing; `real_sim_roundtrip` is verified. Full Windows `x64` (`mingw-w64`) Release build and Wine verification join Linux `x86_64`, ASan/UBSan/LSan, ARM64 NEON/VIM1S, and macOS `arm64` verification.

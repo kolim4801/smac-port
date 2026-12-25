@@ -34,6 +34,9 @@ typedef struct smac_session_cfg {
     uint8_t start_screen;      /* smac_ui_screen; ignored unless has_start_screen */
     uint8_t smart_ai;
     uint8_t bugfix_rules;
+    uint8_t has_graphics_mode;
+    uint8_t graphics_mode;
+    const char *hd_pack_dir;
 } smac_session_cfg;
 
 /* Up to 128 techs and 128 facilities per faction, plus six interludes. */

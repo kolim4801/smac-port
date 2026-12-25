@@ -58,7 +58,7 @@ enum {
     SMAC_UI_REP_TAB_COUNT = 4,
     SMAC_UI_REP_VISIBLE_ROWS = 8,
     SMAC_UI_REP_BTN_COUNT = 6,
-    SMAC_UI_PREFS_ROW_COUNT = 13,
+    SMAC_UI_PREFS_ROW_COUNT = 14,
     SMAC_UI_PREFS_BTN_COUNT = 2,
     SMAC_UI_MODS_VISIBLE_ROWS = 8,
     SMAC_UI_MODS_BTN_COUNT = 5,
@@ -318,6 +318,7 @@ void smac_ui_editor_scrub(smac_ui_state *ui);
 void smac_ui_apply_shader_fb(uint32_t *fb, unsigned vw, unsigned vh, uint8_t shader_mode);
 void smac_ui_record_move_fx(smac_ui_state *ui, uint32_t unit_id, int32_t fx, int32_t fy, int32_t tx, int32_t ty);
 void smac_ui_record_combat_fx(smac_ui_state *ui, int32_t fx, int32_t fy, int32_t tx, int32_t ty, int is_psi, const char *banner);
+void smac_ui_record_combat_fx_ex(smac_ui_state *ui, int32_t fx, int32_t fy, int32_t tx, int32_t ty, int is_psi, uint8_t weapon_kind, const char *banner);
 void smac_ui_set_zoom_step(smac_iso_camera *cam, uint8_t step);
 void smac_ui_open_mods(smac_ui_state *ui);
 int smac_ui_handle_mods_event(smac_ui_state *ui, smac_world *w, smac_seats *seats_opt, const smac_ui_layout *lay, const smac_input_event *ev);

@@ -21,6 +21,8 @@ typedef struct {
   int fullscreen;       /* [video] fullscreen bool (0/1),       default 0     */
   int vsync;            /* [video] vsync bool (0/1),            default 1     */
   int32_t shader_mode;  /* [video] shader_mode (0=sharp,1=int,2=crt), default 0 */
+  int32_t graphics_mode; /* [video] graphics_mode (0=classic,1=enhanced,2=ultra), default 2 */
+  char hd_pack[256]; /* [video] hd_pack override dir, default "" */
   int32_t ui_scale_pct; /* [video] ui_scale_pct (100..200), default 100        */
   uint32_t tick_hz;     /* [game] tick_hz,    clamp 10..240,    default 60    */
   uint32_t max_catchup; /* [game] max_catchup, clamp 1..60,     default 5     */

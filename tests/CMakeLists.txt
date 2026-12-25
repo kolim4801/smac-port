@@ -286,7 +286,7 @@ target_include_directories(test_perf_l2 PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(test_perf_l2 PRIVATE smac_ui smac_sim smac_render smac_rules smac_fmt smac_vfs smac_input smac_core ${SMAC_MATH_LIB})
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   add_test(NAME perf_l2 COMMAND test_perf_l2)
-  set_tests_properties(perf_l2 PROPERTIES LABELS "perf" TIMEOUT 180)
+  set_tests_properties(perf_l2 PROPERTIES LABELS "perf" TIMEOUT 180 RUN_SERIAL TRUE)
 endif()
 
 add_executable(test_worldgen test_worldgen.c)
@@ -450,3 +450,13 @@ add_test(NAME smoothness COMMAND test_smoothness)
 set_tests_properties(smoothness PROPERTIES
   TIMEOUT 180
   ENVIRONMENT "SDL_VIDEODRIVER=offscreen;SDL_AUDIODRIVER=dummy;ASAN_OPTIONS=detect_leaks=0")
+
+add_executable(test_graphics_hd test_graphics_hd.c)
+target_include_directories(test_graphics_hd PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_compile_definitions(test_graphics_hd PRIVATE
+  SMAC_TEST_SCRATCH_DIR="${CMAKE_CURRENT_BINARY_DIR}")
+target_link_libraries(test_graphics_hd PRIVATE
+  smac_ui smac_sim smac_render smac_audio smac_rules smac_fmt smac_vfs
+  smac_input smac_platform smac_core ${SMAC_MATH_LIB})
+add_test(NAME graphics_hd COMMAND test_graphics_hd)
+set_tests_properties(graphics_hd PROPERTIES TIMEOUT 180)

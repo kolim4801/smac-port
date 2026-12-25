@@ -1015,6 +1015,8 @@ int smac_session_open(smac_session *s, const smac_session_cfg *cfg, smac_seats *
     if (cfg->bugfix_rules) tmp.world.bugfix_rules = 1u;
 
     load_assets(&tmp, cfg);
+    if (cfg->hd_pack_dir && cfg->hd_pack_dir[0])
+        (void)smac_iso_assets_load_hd_pack(&tmp.assets, cfg->hd_pack_dir);
     tmp.assets.vfs = tmp.vfs;
     if (load_optional_script(tmp.vfs, SCENARIO_TXT_HASH, &tmp.scenario_script) != 0 ||
         load_optional_script(tmp.vfs, TUTOR_TXT_HASH, &tmp.tutor_script) != 0)
@@ -1034,6 +1036,20 @@ int smac_session_open(smac_session *s, const smac_session_cfg *cfg, smac_seats *
     tmp.vh = cfg->vh;
     tmp.loaded = 1;
     smac_ui_init(&tmp.ui, &tmp.world, seats_opt, tmp.vw, tmp.vh);
+    if (cfg->has_graphics_mode) {
+        tmp.ui.prefs.graphics_mode = (uint8_t)(cfg->graphics_mode <= 2u ? cfg->graphics_mode : 2u);
+    } else {
+        const char *mode = getenv("SMAC_GRAPHICS_MODE");
+        if (mode) {
+            if (strcmp(mode, "0") == 0 || strcmp(mode, "classic") == 0)
+                tmp.ui.prefs.graphics_mode = 0u;
+            else if (strcmp(mode, "1") == 0 || strcmp(mode, "enhanced") == 0)
+                tmp.ui.prefs.graphics_mode = 1u;
+            else if (strcmp(mode, "2") == 0 || strcmp(mode, "ultra") == 0)
+                tmp.ui.prefs.graphics_mode = 2u;
+        }
+    }
+    tmp.ui.cam.graphics_mode = tmp.ui.prefs.graphics_mode;
     tmp.ui.render_alpha = 1.0f;
     tmp.ui.prefs.smart_ai = tmp.world.smart_ai;
     tmp.ui.prefs.bugfix_rules = tmp.world.bugfix_rules;
@@ -1098,6 +1114,7 @@ int smac_session_open(smac_session *s, const smac_session_cfg *cfg, smac_seats *
     smac_ui_layout lay;
     smac_ui_compute_layout_for_ui(&s->ui, s->vw, s->vh, &lay);
     smac_iso_camera pcam = s->ui.cam;
+    pcam.graphics_mode = s->ui.prefs.graphics_mode;
     pcam.hide_grid = !s->ui.prefs.show_grid;
     pcam.view_h = (lay.has_console && lay.bottom_bar.y > 0) ? (uint16_t)lay.bottom_bar.y : 0;
     pcam.anim_tick = s->ui.anim_tick;
@@ -1180,6 +1197,7 @@ int smac_session_format_scenario_msg(const smac_session *s, smac_scenario_msg_ki
 int smac_session_render(smac_session *s)
 {
     if (!s || !s->loaded || !s->fb) return -1;
+    s->ui.cam.graphics_mode = s->ui.prefs.graphics_mode;
     if (s->movie.active) {
         int rc = smac_movie_render(&s->movie, s->fb, s->vw, s->vh, &s->assets);
         if (rc == 0 && !s->ui.gpu_shader_active && s->ui.prefs.shader_mode != 0u)
@@ -1335,8 +1353,12 @@ int smac_session_tick(smac_session *s, uint32_t dt_ms)
     }
     if (s->ui.fx_active && s->ui.fx_ticks_left > 0) {
         --s->ui.fx_ticks_left;
-        if (s->ui.fx_ticks_left == 0)
+        if (s->ui.fx_shake_ticks > 0)
+            --s->ui.fx_shake_ticks;
+        if (s->ui.fx_ticks_left == 0) {
             s->ui.fx_active = 0;
+            s->ui.fx_shake_ticks = 0;
+        }
         dirty = 1;
     }
     if (smac_ui_step_ai_turn(&s->ui, &s->world, s->ui.ai_turn_seats) > 0)

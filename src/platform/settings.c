@@ -105,6 +105,15 @@ static void apply(smac_settings *s, const char *sec, const char *key, const char
       apply_bool(val, &s->vsync, "video.vsync");
     else if (eq_ci(key, "shader_mode"))
       apply_ll(val, 0, 2, &s->shader_mode, "video.shader_mode");
+    else if (eq_ci(key, "graphics_mode"))
+      apply_ll(val, 0, 2, &s->graphics_mode, "video.graphics_mode");
+    else if (eq_ci(key, "hd_pack")) {
+      size_t n = strlen(val);
+      if (n >= sizeof(s->hd_pack))
+        n = sizeof(s->hd_pack) - 1;
+      memcpy(s->hd_pack, val, n);
+      s->hd_pack[n] = '\0';
+    }
     else if (eq_ci(key, "ui_scale_pct"))
       apply_ll(val, 100, 200, &s->ui_scale_pct, "video.ui_scale_pct");
     /* unknown keys ignored: forward compatibility with future versions */
@@ -236,6 +245,7 @@ void smac_settings_defaults(smac_settings *s)
   s->fullscreen = 0;
   s->vsync = 1;
   s->shader_mode = 0;
+  s->graphics_mode = 2;
   s->ui_scale_pct = 100;
   s->tick_hz = 60;
   s->max_catchup = 5;

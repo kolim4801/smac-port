@@ -2,7 +2,7 @@
 # smacport build: C11, CMake + Ninja, family warn level (swat3-port L0-1 style).
 # The src/ tree mirrors MASTER-PLAN.md §3 1:1 — one static lib per module.
 cmake_minimum_required(VERSION 3.20)
-project(smacport VERSION 0.4.1 LANGUAGES C)
+project(smacport VERSION 0.5.0 LANGUAGES C)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -381,14 +381,15 @@ target_sources(smac_core PRIVATE src/core/version.c src/core/log.c
 target_sources(smac_platform PRIVATE src/platform/settings.c src/platform/tickloop.c)
 # L0-3: render gains the deterministic scene builder + both present backends.
 target_sources(smac_render PRIVATE src/render/scene.c src/render/gles2.c src/render/soft.c
-  src/render/voxel.c src/render/iso_text.c src/render/iso_assets.c src/render/iso.c)
+  src/render/voxel.c src/render/iso_text.c src/render/iso_assets.c src/render/iso.c
+  src/render/postfx.c)
 # L0-4: input gains the seat registry, data-driven bindings, pure touch
 # recognizer and the SDL2 event adapter (input.c keeps the module identity).
 target_sources(smac_input PRIVATE src/input/seats.c src/input/bindings.c
   src/input/touch.c src/input/sdl.c)
 target_sources(smac_fmt PRIVATE src/fmt/pcx.c src/fmt/txt.c src/fmt/map.c src/fmt/wav.c src/fmt/flc.c src/fmt/av_dl.c src/fmt/mp3.c src/fmt/wve.c
   src/fmt/ft_dl.c src/fmt/ttf.c src/fmt/amb.c src/fmt/cvr.c src/fmt/sav.c
-  src/fmt/scenario_txt.c)
+  src/fmt/scenario_txt.c src/fmt/hd_img.c)
 target_sources(smac_sim PRIVATE src/sim/world.c src/sim/economy.c src/sim/init.c
   src/sim/actions.c src/sim/persist.c src/sim/socio.c src/sim/terraform.c src/sim/workshop.c src/sim/combat.c
   src/sim/diplomacy.c src/sim/legacy_sav.c

@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "ui/internal.h"
 #include "sim/internal.h"
+#include "render/postfx.h"
 
 #include <inttypes.h>
 #include <math.h>
@@ -86,17 +87,24 @@ void smac_ui_record_move_fx(smac_ui_state *ui, uint32_t unit_id, int32_t fx, int
     ui->anim_duration_ms = 180;
 }
 
-void smac_ui_record_combat_fx(smac_ui_state *ui, int32_t fx, int32_t fy, int32_t tx, int32_t ty, int is_psi, const char *banner)
+void smac_ui_record_combat_fx_ex(smac_ui_state *ui, int32_t fx, int32_t fy, int32_t tx, int32_t ty, int is_psi, uint8_t weapon_kind, const char *banner)
 {
     if (!ui) return;
     ui->fx_active = 1;
     ui->fx_is_psi = is_psi ? 1 : 0;
-    ui->fx_ticks_left = 14;
+    ui->fx_weapon_kind = weapon_kind;
+    ui->fx_ticks_left = (uint8_t)(weapon_kind == 4u ? 22u : 16u);
+    ui->fx_shake_ticks = (uint8_t)(weapon_kind == 4u ? 14u : (weapon_kind >= 2u ? 6u : 3u));
     ui->fx_from_x = fx;
     ui->fx_from_y = fy;
     ui->fx_to_x = tx;
     ui->fx_to_y = ty;
     snprintf(ui->fx_banner, sizeof(ui->fx_banner), "%s", banner ? banner : "");
+}
+
+void smac_ui_record_combat_fx(smac_ui_state *ui, int32_t fx, int32_t fy, int32_t tx, int32_t ty, int is_psi, const char *banner)
+{
+    smac_ui_record_combat_fx_ex(ui, fx, fy, tx, ty, is_psi, is_psi ? 3u : 0u, banner);
 }
 
 void smac_ui_draw_panel(uint32_t *fb, unsigned vw, unsigned vh, smac_ui_rect r,
@@ -2463,9 +2471,44 @@ static void draw_setup(canvas c, const smac_ui_layout *lay, const smac_ui_state 
     button(c, lay->setup_btns[1], "Back", ui->setup_focus_zone == 3 && ui->setup_btn_idx == 1);
 }
 
+static void blend_fx_px(uint32_t *fb, unsigned vw, int max_y, int32_t x, int32_t y, uint32_t color, unsigned alpha)
+{
+    if (x < 0 || (unsigned)x >= vw || y < 0 || y >= max_y) return;
+    uint32_t *p = &fb[(size_t)y * vw + (unsigned)x], old = *p;
+    unsigned r = ((old >> 24) & 255u) + (((color >> 24) & 255u) * alpha / 255u);
+    unsigned g = ((old >> 16) & 255u) + (((color >> 16) & 255u) * alpha / 255u);
+    unsigned b = ((old >> 8) & 255u) + (((color >> 8) & 255u) * alpha / 255u);
+    *p = ((r > 255u ? 255u : r) << 24) | ((g > 255u ? 255u : g) << 16) |
+         ((b > 255u ? 255u : b) << 8) | (old & 255u);
+}
+
+static void draw_fx_disc(uint32_t *fb, unsigned vw, int max_y, int32_t x, int32_t y,
+                         int radius, uint32_t color, unsigned alpha)
+{
+    for (int dy = -radius; dy <= radius; ++dy)
+        for (int dx = -radius; dx <= radius; ++dx)
+            if (dx * dx + dy * dy <= radius * radius)
+                blend_fx_px(fb, vw, max_y, x + dx, y + dy, color, alpha);
+}
+
+static void draw_fx_ring(uint32_t *fb, unsigned vw, int max_y, int32_t x, int32_t y,
+                         int radius, uint32_t color, unsigned alpha)
+{
+    int inner = radius > 2 ? radius - 2 : 0;
+    for (int dy = -radius; dy <= radius; ++dy)
+        for (int dx = -radius; dx <= radius; ++dx) {
+            int d = dx * dx + dy * dy;
+            if (d <= radius * radius && d >= inner * inner)
+                blend_fx_px(fb, vw, max_y, x + dx, y + dy, color, alpha);
+        }
+}
+
 static void draw_unit_fx(canvas c, const smac_ui_layout *lay, const smac_ui_state *ui, const smac_world *w, const smac_iso_camera *cam, uint8_t map_viewer)
 {
     int32_t max_y = lay->has_console ? lay->bottom_bar.y : (int32_t)c.vh;
+    if (max_y < 0) max_y = 0;
+    if (max_y > (int32_t)c.vh) max_y = (int32_t)c.vh;
+    if (cam->clip_h > 0 && cam->clip_h < (unsigned)max_y) max_y = cam->clip_h;
     if (ui->anim_unit_id && ui->anim_duration_ms > 0 && ui->anim_progress_ms < ui->anim_duration_ms) {
         const smac_sim_unit *u = smac_ui_find_unit(w, ui->anim_unit_id);
         int32_t x0 = 0, y0 = 0, x1 = 0, y1 = 0;
@@ -2507,19 +2550,66 @@ static void draw_unit_fx(canvas c, const smac_ui_layout *lay, const smac_ui_stat
         int32_t x0 = 0, y0 = 0, x1 = 0, y1 = 0;
         if (smac_iso_tile_to_screen(w, cam, map_viewer, ui->fx_from_x, ui->fx_from_y, c.vw, c.vh, &x0, &y0) == 0 &&
             smac_iso_tile_to_screen(w, cam, map_viewer, ui->fx_to_x, ui->fx_to_y, c.vw, c.vh, &x1, &y1) == 0) {
-            if (y0 < max_y && y1 < max_y) {
+            if (cam->graphics_mode == 0u && y0 < max_y && y1 < max_y) {
                  uint32_t col = ui->fx_is_psi ? 0xD060FFFFu : 0xFF7040FFu;
                  int32_t dx = x1 - x0, dy = y1 - y0, steps = (abs(dx) > abs(dy) ? abs(dx) : abs(dy)) / 2 + 1;
                  for (int i = 0; i <= steps; ++i) {
                      int32_t sx = x0 + dx * i / steps, sy = y0 + dy * i / steps;
                      if (sx >= 0 && sx < (int32_t)c.vw && sy >= 0 && sy < max_y && sy < (int32_t)c.vh) c.fb[(size_t)sy * c.vw + (size_t)sx] = col;
                  }
+            } else if (cam->graphics_mode >= 1u) {
+                float duration = ui->fx_weapon_kind == 4u ? 22.0f : 16.0f;
+                float t = 1.0f - fminf((float)ui->fx_ticks_left / duration, 1.0f);
+                float dx = (float)x1 - (float)x0, dy = (float)y1 - (float)y0;
+                int steps = (int)fminf(fmaxf(fabsf(dx), fabsf(dy)), 2048.0f) + 1;
+                unsigned kind = ui->fx_weapon_kind;
+                if (kind == 0u) {
+                    for (int i = 0; i <= steps; ++i) {
+                        float s = (float)i / (float)steps;
+                        int32_t x = (int32_t)((float)x0 + dx * s), y = (int32_t)((float)y0 + dy * s);
+                        draw_fx_disc(c.fb, c.vw, max_y, x, y, 4, 0xFF4020FFu, 12);
+                        draw_fx_disc(c.fb, c.vw, max_y, x, y, 2, 0xFF8030FFu, 45);
+                        blend_fx_px(c.fb, c.vw, max_y, x, y, 0xFFFFFFFFu, 210);
+                    }
+                    draw_fx_disc(c.fb, c.vw, max_y, x0, y0, 4 + (ui->fx_ticks_left & 3u), 0xFFB060FFu, 80);
+                    for (int i = 0; i < 12; ++i) {
+                        float a = (float)i * 0.5235988f + t * 3.0f;
+                        int r = 5 + (int)(t * 15.0f);
+                        draw_fx_disc(c.fb, c.vw, max_y, x1 + (int)(cosf(a) * r), y1 + (int)(sinf(a) * r), 1, 0xFFB040FFu, 180);
+                    }
+                } else if (kind == 1u || kind == 2u) {
+                    float travel = fminf(t * 1.4f, 1.0f);
+                    for (int i = 12; i >= 0; --i) {
+                        float s = fmaxf(0.0f, travel - (float)i * 0.025f);
+                        int32_t x = (int32_t)((float)x0 + dx * s);
+                        int32_t y = (int32_t)((float)y0 + dy * s - (kind == 2u ? sinf(s * 3.14159265f) * 38.0f : 0.0f));
+                        if (kind == 1u) {
+                            draw_fx_disc(c.fb, c.vw, max_y, x, y, i == 0 ? 6 : 2, i & 1 ? 0x40FF80FFu : 0xFFB020FFu, i == 0 ? 75 : 55);
+                            if (i == 0) draw_fx_disc(c.fb, c.vw, max_y, x, y, 2, 0xFFF0A0FFu, 220);
+                        } else {
+                            draw_fx_disc(c.fb, c.vw, max_y, x, y, i == 0 ? 4 : 2 + i / 5, i == 0 ? 0xFFB040FFu : 0x808080FFu, i == 0 ? 150 : 28);
+                        }
+                    }
+                    if (travel >= 1.0f) {
+                        if (kind == 1u) draw_fx_disc(c.fb, c.vw, max_y, x1, y1, 8 + (int)(t * 8.0f), 0xA0FF60FFu, 45);
+                        else draw_fx_ring(c.fb, c.vw, max_y, x1, y1, 4 + (int)((t - 0.714f) * 70.0f), 0xFFC060FFu, 150);
+                    }
+                } else if (kind == 3u) {
+                    for (int i = 0; i < 3; ++i)
+                        draw_fx_ring(c.fb, c.vw, max_y, x1, y1, 5 + i * 7 + (int)(t * 12.0f), i & 1 ? 0x9040FFFFu : 0xFF40D0FFu, 100);
+                    for (int i = 0; i <= steps; ++i) {
+                        float s = (float)i / (float)steps;
+                        float wave = sinf(s * 18.0f + (float)ui->fx_ticks_left) * sinf(s * 3.14159265f) * 8.0f;
+                        for (int j = -1; j <= 1; j += 2)
+                            draw_fx_disc(c.fb, c.vw, max_y, (int32_t)((float)x0 + dx * s), (int32_t)((float)y0 + dy * s + wave * j), 1, 0xD050FFFFu, 70);
+                    }
+                } else if (kind == 4u) {
+                    draw_fx_disc(c.fb, c.vw, max_y, x1, y1, 18 + (int)(t * 12.0f), 0xFFB030FFu, 80);
+                    draw_fx_disc(c.fb, c.vw, max_y, x1, y1, 10 + (int)(t * 8.0f), 0xFFF8D0FFu, 220);
+                    draw_fx_ring(c.fb, c.vw, max_y, x1, y1, 12 + (int)(t * 65.0f), 0xFF8010FFu, 160);
+                    draw_fx_ring(c.fb, c.vw, max_y, x1, y1, 7 + (int)(t * 52.0f), 0x40EFFFFFu, 140);
+                }
             }
-        }
-        if (ui->fx_banner[0]) {
-            smac_ui_rect r = {(int32_t)c.vw/2 - 60, 20, 120, 30};
-            smac_ui_draw_panel(c.fb, c.vw, c.vh, r, 0x202836FFu, 0x586579FFu);
-            draw_label_ex(c.assets, SMAC_ISO_FONT_BOLD, c.fb, c.vw, c.vh, r, ui->fx_banner, 1, 0xEDF4FFFFu);
         }
     }
 }
@@ -2708,7 +2798,7 @@ static void draw_modal(canvas c, smac_ui_state *ui, const smac_world *w)
 
 static int render_split_map(canvas c, const smac_ui_state *ui, const smac_world *w,
                             const smac_iso_camera *base_cam, uint8_t left_id, uint8_t left_viewer,
-                            int32_t badge_y, int32_t top_bar_h)
+                            unsigned post_h, uint8_t *right_id_out)
 {
     unsigned left_w = c.vw / 2u;
     unsigned right_w = c.vw - left_w;
@@ -2722,6 +2812,9 @@ static int render_split_map(canvas c, const smac_ui_state *ui, const smac_world 
         free(tmp_fb);
         return -1;
     }
+    if (base_cam->graphics_mode >= 2u)
+        smac_postfx_apply_map(tmp_fb, left_w, c.vh, post_h, c.assets, w, &left_cam,
+                              left_viewer, ui->anim_tick, left_cam.graphics_mode);
     for (unsigned y = 0; y < c.vh; ++y)
         memcpy(c.fb + (size_t)y * c.vw, tmp_fb + (size_t)y * left_w,
                left_w * sizeof *tmp_fb);
@@ -2791,11 +2884,22 @@ static int render_split_map(canvas c, const smac_ui_state *ui, const smac_world 
     c.assets->last_frame_has_unit_anim |= unit_anim;
     c.assets->last_frame_cursor_visible |= cursor_visible;
     c.assets->voxel_bake_deferred |= bake_deferred;
+    if (base_cam->graphics_mode >= 2u)
+        smac_postfx_apply_map(tmp_fb, right_w, c.vh, post_h, c.assets, w, &right_cam,
+                              right_viewer, ui->anim_tick, right_cam.graphics_mode);
     for (unsigned y = 0; y < c.vh; ++y)
         memcpy(c.fb + (size_t)y * c.vw + left_w, tmp_fb + (size_t)y * right_w,
                right_w * sizeof *tmp_fb);
     free(tmp_fb);
 
+    *right_id_out = right_id;
+    return 0;
+}
+
+static void draw_split_overlay(canvas c, const smac_world *w, const smac_iso_camera *base_cam,
+                               uint8_t left_id, uint8_t right_id, int32_t badge_y, int32_t top_bar_h)
+{
+    unsigned left_w = c.vw / 2u, right_w = c.vw - left_w;
     unsigned pane_h = (base_cam->clip_h > 0 && base_cam->clip_h < c.vh) ? base_cam->clip_h : c.vh;
     smac_iso_draw_rect(c.fb, c.vw, c.vh, (int32_t)left_w - 1, top_bar_h, 1, (int32_t)pane_h - top_bar_h, edge);
     smac_iso_draw_rect(c.fb, c.vw, c.vh, (int32_t)left_w, top_bar_h, 1, (int32_t)pane_h - top_bar_h, focus);
@@ -2814,7 +2918,6 @@ static int render_split_map(canvas c, const smac_ui_state *ui, const smac_world 
     }
     panel(c, right_badge, steel, focus);
     draw_label_ex(c.assets, SMAC_ISO_FONT_BOLD, c.fb, c.vw, c.vh, right_badge, name, 1, ink);
-    return 0;
 }
 
 int smac_ui_render(smac_ui_state *ui, const smac_world *w, smac_iso_assets *assets,
@@ -2860,6 +2963,7 @@ int smac_ui_render(smac_ui_state *ui, const smac_world *w, smac_iso_assets *asse
         } else {
             int split = ui->prefs.split_screen && ui->screen == SMAC_UI_SCREEN_MAP &&
                         vw >= 640u && id != 0 && id < SMAC_SIM_MAX_FACTIONS;
+            uint8_t split_right_id = 0;
             smac_iso_camera cam;
             if (ui->cam_smooth_enabled) {
                 float a = fmaxf(0.0f, fminf(1.0f, ui->render_alpha));
@@ -2871,6 +2975,15 @@ int smac_ui_render(smac_ui_state *ui, const smac_world *w, smac_iso_assets *asse
                 ui->disp_glide_px_x = ui->disp_glide_px_y = 0;
             }
             smac_ui_display_camera(ui, &lay, vw, vh, &cam);
+            cam.graphics_mode = ui->prefs.graphics_mode;
+            if (ui->fx_active && ui->fx_shake_ticks > 0 && cam.graphics_mode >= 1u && !split) {
+                int magnitude = ui->fx_weapon_kind == 4u ? 4 : 2;
+                int duration = ui->fx_weapon_kind == 4u ? 14 : (ui->fx_weapon_kind >= 2u ? 6 : 3);
+                int amplitude = (magnitude * ui->fx_shake_ticks + duration - 1) / duration;
+                if (amplitude > magnitude) amplitude = magnitude;
+                cam.pan_px_x += (ui->fx_shake_ticks & 1u) ? amplitude : -amplitude;
+                cam.pan_px_y += (ui->fx_shake_ticks & 2u) ? amplitude : -amplitude;
+            }
             cam.hide_grid = !ui->prefs.show_grid;
             if (ui->hover_valid && ui->screen == SMAC_UI_SCREEN_MAP && !ui->radial_open &&
                 !ui->cheat_sheet_open && !ui->editor_paint_mode) {
@@ -2894,13 +3007,29 @@ int smac_ui_render(smac_ui_state *ui, const smac_world *w, smac_iso_assets *asse
                        (unsigned)lay.bottom_bar.y < vh) {
                 cam.clip_h = (uint16_t)lay.bottom_bar.y;
             }
+            if (ui->facing_pending && assets) {
+                if (w) assets->facing_axis_x = (int32_t)w->axis_x;
+                smac_iso_set_unit_facing(assets, ui->facing_unit_id, ui->facing_fx, ui->facing_fy, ui->facing_tx, ui->facing_ty);
+                ui->facing_pending = 0;
+            }
+            unsigned post_h = (lay.bottom_bar.y > 0 && (unsigned)lay.bottom_bar.y < vh &&
+                               (lay.has_console || lay.bottom_bar.h > 0)) ? (unsigned)lay.bottom_bar.y : vh;
             if (split)
-                ret = render_split_map(c, ui, w, &cam, id, map_viewer,
-                                       lay.top_bar.h > 0 ? lay.top_bar.h + 4 : 4, lay.top_bar.h);
+                ret = render_split_map(c, ui, w, &cam, id, map_viewer, post_h, &split_right_id);
             else if (smac_iso_render_world(w, assets, &cam, map_viewer, ui->cursor_x, ui->cursor_y, fb, vw, vh))
                 ret = -1;
             if (ret == 0) {
                 if (!split) draw_unit_fx(c, &lay, ui, w, &cam, map_viewer);
+                if (!split && cam.graphics_mode >= 2u) {
+                    smac_postfx_apply_map(fb, vw, vh, post_h, assets, w, &cam, map_viewer, ui->anim_tick, cam.graphics_mode);
+                }
+                if (split) draw_split_overlay(c, w, &cam, id, split_right_id,
+                                              lay.top_bar.h > 0 ? lay.top_bar.h + 4 : 4, lay.top_bar.h);
+                if (!split && ui->fx_active && ui->fx_ticks_left > 0 && ui->fx_banner[0]) {
+                    smac_ui_rect r = {(int32_t)vw / 2 - 60, 20, 120, 30};
+                    smac_ui_draw_panel(fb, vw, vh, r, 0x202836FFu, 0x586579FFu);
+                    draw_label_ex(assets, SMAC_ISO_FONT_BOLD, fb, vw, vh, r, ui->fx_banner, 1, 0xEDF4FFFFu);
+                }
                 if (lay.has_console && assets->console_bezel.rgba) {
                     draw_console(c, &lay, ui, w, f, id, map_viewer);
                 } else {

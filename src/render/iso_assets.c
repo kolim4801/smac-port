@@ -1,15 +1,150 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "render/iso.h"
+#include "fmt/hd_img.h"
 #include "fmt/pcx.h"
 #include "vfs/vfs.h"
 
 #include <stdlib.h>
+#include <stdio.h>
 #include <string.h>
 
 static void sprite_free(smac_iso_sprite *sp)
 {
     free(sp->rgba);
     *sp = (smac_iso_sprite){0};
+}
+
+static int hd_load(const char *dir, const char *name, smac_hd_image *img)
+{
+    static const char *const extensions[] = {"png", "tga", "bmp"};
+    char path[1024];
+
+    for (size_t i = 0; i < sizeof(extensions) / sizeof(extensions[0]); ++i) {
+        int n = snprintf(path, sizeof(path), "%s/%s.%s", dir, name, extensions[i]);
+        if (n < 0 || (size_t)n >= sizeof(path))
+            return -1;
+        if (smac_hd_img_load_file(path, img) == 0)
+            return 0;
+    }
+    return -1;
+}
+
+static int hd_swatch(smac_iso_swatch *out, const smac_hd_image *img)
+{
+    uint32_t *pixels = malloc(56u * 56u * sizeof(*pixels));
+    uint64_t sums[3] = {0, 0, 0};
+    if (!pixels)
+        return -1;
+
+    for (unsigned y = 0; y < 56; ++y) {
+        uint32_t sy = (uint32_t)((uint64_t)y * (img->height - 1u) * 65536u / 55u);
+        uint32_t y0 = sy >> 16, y1 = y0 + (y0 + 1u < img->height);
+        uint32_t fy = sy & 65535u;
+        for (unsigned x = 0; x < 56; ++x) {
+            uint32_t sx = (uint32_t)((uint64_t)x * (img->width - 1u) * 65536u / 55u);
+            uint32_t x0 = sx >> 16, x1 = x0 + (x0 + 1u < img->width);
+            uint32_t fx = sx & 65535u;
+            uint32_t p[4] = {img->rgba[(size_t)y0 * img->width + x0],
+                             img->rgba[(size_t)y0 * img->width + x1],
+                             img->rgba[(size_t)y1 * img->width + x0],
+                             img->rgba[(size_t)y1 * img->width + x1]};
+            uint32_t pixel = 0;
+            for (unsigned c = 0; c < 4; ++c) {
+                unsigned shift = 24u - 8u * c;
+                uint64_t top = (uint64_t)((p[0] >> shift) & 255u) * (65536u - fx) +
+                               (uint64_t)((p[1] >> shift) & 255u) * fx;
+                uint64_t bottom = (uint64_t)((p[2] >> shift) & 255u) * (65536u - fx) +
+                                  (uint64_t)((p[3] >> shift) & 255u) * fx;
+                uint32_t value = (uint32_t)((top * (65536u - fy) + bottom * fy +
+                                             UINT64_C(0x80000000)) >> 32);
+                pixel |= value << shift;
+                if (c < 3)
+                    sums[c] += value;
+            }
+            pixels[y * 56u + x] = pixel;
+        }
+    }
+    free(out->rgba);
+    *out = (smac_iso_swatch){56, 56,
+        ((uint32_t)(sums[0] / 3136u) << 24) |
+        ((uint32_t)(sums[1] / 3136u) << 16) |
+        ((uint32_t)(sums[2] / 3136u) << 8) | 255u, pixels};
+    return 0;
+}
+
+static void hd_sprite(smac_iso_sprite *out, smac_hd_image *img,
+                      unsigned ax, unsigned ay)
+{
+    sprite_free(out);
+    *out = (smac_iso_sprite){img->rgba, (uint16_t)img->width,
+                             (uint16_t)img->height, (int16_t)ax, (int16_t)ay};
+    img->rgba = NULL;
+}
+
+int smac_iso_assets_load_hd_pack(smac_iso_assets *a, const char *dir)
+{
+    static const char *const biomes[SMAC_ISO_BIOME_COUNT] = {
+        "deep_sea", "shelf", "soil", "moist", "rainy", "arid", "rocky", "fungus"
+    };
+    static const char *const terrain[SMAC_TER_COUNT] = {
+        "monolith", "nutrient_sea", "nutrient_land", "mineral_sea", "mineral_land",
+        "energy_sea", "energy_land", "mine_sea", "mine_land", "solar_sea",
+        "solar_land", "kelp", "condenser", "mirror", "borehole", "pod_sea",
+        "pod_land", "farm", "enricher", "bunker", "airbase", "sensor"
+    };
+    smac_hd_image img = {0};
+    char name[128];
+    int loaded = 0;
+
+    if (!a || !dir || !dir[0])
+        return -1;
+    for (unsigned i = 0; i < SMAC_ISO_BIOME_COUNT; ++i) {
+        (void)snprintf(name, sizeof(name), "terrain/%s", biomes[i]);
+        if (hd_load(dir, name, &img) == 0) {
+            if (hd_swatch(&a->biomes[i], &img) == 0) {
+                a->has_biome[i] = 1;
+                a->hd_biome_mask |= (uint8_t)(1u << i);
+                loaded = 1;
+            }
+            smac_hd_img_free(&img);
+        }
+    }
+    for (unsigned i = 0; i < SMAC_TER_COUNT; ++i) {
+        (void)snprintf(name, sizeof(name), "ter/%s", terrain[i]);
+        if (hd_load(dir, name, &img) == 0) {
+            hd_sprite(&a->ter_sprites[i], &img, 49u * img.width / 100u,
+                      43u * img.height / 62u);
+            smac_hd_img_free(&img);
+            loaded = 1;
+        }
+    }
+    for (unsigned slot = 1; slot <= 7; ++slot) {
+        smac_iso_faction_art *fa = &a->faction_art[slot];
+        for (unsigned r = 0; r < 6; ++r) {
+            for (unsigned c = 0; c < 4; ++c) {
+                (void)snprintf(name, sizeof(name), "bases/%u_%u_%u", slot, r, c);
+                if (hd_load(dir, name, &img) == 0) {
+                    hd_sprite(&fa->base_sprites[r][c], &img, img.width / 2u,
+                              45u * img.height / 75u);
+                    smac_hd_img_free(&img);
+                    fa->loaded = 1;
+                    loaded = 1;
+                }
+            }
+        }
+        (void)snprintf(name, sizeof(name), "portraits/%u_diplo", slot);
+        if (hd_load(dir, name, &img) == 0) {
+            hd_sprite(&fa->portrait_diplo, &img, 0, 0);
+            smac_hd_img_free(&img);
+            loaded = 1;
+        }
+    }
+    if (!loaded)
+        return -1;
+    ++a->terrain_assets_gen;
+    ++a->faction_assets_gen;
+    a->terrain_cache_valid = 0;
+    return 0;
 }
 
 static int extract_sprite(const smac_pcx_image *img, uint16_t x, uint16_t y,

@@ -94,6 +94,7 @@ typedef struct smac_ui_prefs {
     uint8_t bugfix_rules;
     uint8_t pad_glyph_style;
     uint8_t split_screen;
+    uint8_t graphics_mode; /* 0 = Classic, 1 = Enhanced, 2 = Ultra */
 } smac_ui_prefs;
 
 typedef enum smac_ui_text_purpose {
@@ -230,6 +231,10 @@ typedef struct smac_ui_state {
     uint8_t fx_active, fx_is_psi, fx_ticks_left;
     int32_t fx_from_x, fx_from_y, fx_to_x, fx_to_y;
     char fx_banner[64];
+    uint8_t fx_weapon_kind, fx_shake_ticks;
+    uint32_t facing_unit_id;
+    int32_t facing_fx, facing_fy, facing_tx, facing_ty;
+    uint8_t facing_pending;
     uint8_t radial_open, radial_cursor;
     uint8_t cheat_sheet_open, pad_glyph_style;
     uint8_t autosave_slot, screenshot_requested;
