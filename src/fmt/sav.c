@@ -4,6 +4,50 @@
 #include <stdlib.h>
 #include <string.h>
 
+enum {
+    SAV_SCENARIO_BLOCK_BYTES = 152,
+    SAV_CONTINENT_CHUNK_BYTES = SMAC_SAV_CONTINENT_COUNT * SMAC_SAV_CONTINENT_BYTES,
+    SAV_PROTOTYPE_CHUNK_BYTES = SMAC_SAV_PROTOTYPE_COUNT * SMAC_SAV_PROTOTYPE_BYTES
+};
+
+/* Every v86 obfuscated section is even-sized; probe_full and smac_sav_encode
+ * enforce replay_bytes % 8u == 0u. */
+static void sav_obf_decode(const uint8_t *src, size_t len, uint8_t *dst)
+{
+    uint8_t k0 = 0x80u, k1 = 0x80u;
+    for (size_t p = 0; p < len / 2u; ++p) {
+        k0 = (uint8_t)(k0 + 1u);
+        k1 = (uint8_t)(k1 - 1u);
+        uint8_t b = src[2u * p], a = src[2u * p + 1u];
+        if (a && (a ^ k0)) {
+            a ^= k0;
+        }
+        if (b && (b ^ k1)) {
+            b ^= k1;
+        }
+        dst[2u * p] = a;
+        dst[2u * p + 1u] = b;
+    }
+}
+
+static void sav_obf_encode(const uint8_t *src, size_t len, uint8_t *dst)
+{
+    uint8_t k0 = 0x80u, k1 = 0x80u;
+    for (size_t p = 0; p < len / 2u; ++p) {
+        k0 = (uint8_t)(k0 + 1u);
+        k1 = (uint8_t)(k1 - 1u);
+        uint8_t a = src[2u * p], b = src[2u * p + 1u];
+        if (a && (a ^ k0)) {
+            a ^= k0;
+        }
+        if (b && (b ^ k1)) {
+            b ^= k1;
+        }
+        dst[2u * p] = b;
+        dst[2u * p + 1u] = a;
+    }
+}
+
 static uint16_t read_u16le(const uint8_t *p)
 {
     return (uint16_t)((uint32_t)p[0] | ((uint32_t)p[1] << 8));
@@ -70,6 +114,15 @@ static uint8_t *dup_bytes(const uint8_t *src, size_t len)
     uint8_t *dst = malloc(len != 0u ? len : 1u);
     if (dst != NULL && len != 0u) {
         memcpy(dst, src, len);
+    }
+    return dst;
+}
+
+static uint8_t *dup_decoded_chunk(const uint8_t *src, size_t len)
+{
+    uint8_t *dst = malloc(len);
+    if (dst != NULL) {
+        sav_obf_decode(src, len, dst);
     }
     return dst;
 }
@@ -270,6 +323,39 @@ struct sav_layout {
     size_t expected_tail;
 };
 
+static int validate_mp_tail(const uint8_t *tail, size_t tail_len, size_t base_tail)
+{
+    if (base_tail < 12u) {
+        return -1;
+    }
+    size_t off = base_tail - 12u + SMAC_SAV_MP_TAIL_PRE_QUEUE_EXTRA;
+    if (tail_len < off + SMAC_SAV_MP_TAIL_POST_QUEUE_BYTES) {
+        return -1;
+    }
+    for (size_t q = 0; q < SMAC_SAV_MP_TAIL_QUEUE_COUNT; ++q) {
+        if (tail_len - off < 4u) {
+            return -1;
+        }
+        uint32_t count = read_u32le(tail + off);
+        off += 4u;
+        if (count > SMAC_SAV_MP_QUEUE_MAX_ITEMS) {
+            return -1;
+        }
+        for (size_t i = 0; i < count; ++i) {
+            if (tail_len - off < 8u) {
+                return -1;
+            }
+            uint32_t slen = read_u32le(tail + off + 4u);
+            off += 8u;
+            if (slen > SMAC_SAV_MP_QUEUE_MAX_ITEM_BYTES || slen > tail_len - off) {
+                return -1;
+            }
+            off += slen;
+        }
+    }
+    return tail_len - off == SMAC_SAV_MP_TAIL_POST_QUEUE_BYTES ? 0 : -1;
+}
+
 static int probe_prefix(const uint8_t *data, size_t len, int is_smax,
                         smac_sav_header *out_hdr, size_t *out_moff)
 {
@@ -300,14 +386,12 @@ static int probe_prefix(const uint8_t *data, size_t len, int is_smax,
     h.human_players_mask = (len > hshift + 100u) ? (uint8_t)(header[100] & 0xfeu) : 0u;
     h.has_scenario_path = (uint8_t)((h.scenario_flags & (uint32_t)SMAC_SAV_SCENARIO_PATH_FLAG) != 0u);
     h.is_obfuscated_multiplayer = (h.scenario_flags & SMAC_SAV_MP_OBFUSCATED_FLAG) != 0u;
-    if (h.is_obfuscated_multiplayer && !is_smax) {
-        return -1;
-    }
-
-    size_t moff = is_smax ? SMAC_SAV_MAP_OFFSET_SMAX : SMAC_SAV_MAP_OFFSET_SMAC;
-    if (h.is_obfuscated_multiplayer) {
-        moff = SMAC_SAV_MAP_OFFSET_SMAX_MP;
-    }
+    size_t moff = h.is_obfuscated_multiplayer
+        ? (is_smax ? SMAC_SAV_MAP_OFFSET_SMAX_MP : SMAC_SAV_MAP_OFFSET_SMAC_MP)
+        : (is_smax ? SMAC_SAV_MAP_OFFSET_SMAX : SMAC_SAV_MAP_OFFSET_SMAC);
+    size_t ext_off = is_smax ? SMAC_SAV_MP_EXT_FLAG_OFFSET_SMAX : SMAC_SAV_MP_EXT_FLAG_OFFSET_SMAC;
+    h.has_mp_tail = (uint8_t)(h.is_obfuscated_multiplayer && len > ext_off &&
+                             (data[ext_off] & SMAC_SAV_MP_TAIL_FLAG) != 0u);
     size_t map_consumed;
     if (len < moff ||
         validate_embedded_map_bounds(data + moff, len - moff, &h.map_axis_x,
@@ -323,13 +407,12 @@ static int probe_prefix(const uint8_t *data, size_t len, int is_smax,
     return 0;
 }
 
-static int probe_plaintext(const uint8_t *data, size_t len, int is_smax,
-                           smac_sav_header *out_hdr, struct sav_layout *out_lay)
+static int probe_full(const uint8_t *data, size_t len, int is_smax,
+                      smac_sav_header *out_hdr, struct sav_layout *out_lay)
 {
     smac_sav_header h;
     size_t moff;
-    if (probe_prefix(data, len, is_smax, &h, &moff) != 0 ||
-        h.is_obfuscated_multiplayer != 0u) {
+    if (probe_prefix(data, len, is_smax, &h, &moff) != 0) {
         return -1;
     }
 
@@ -339,7 +422,13 @@ static int probe_plaintext(const uint8_t *data, size_t len, int is_smax,
         checked_add(replay_off, 4u, &l.cont_off) != 0 || l.cont_off > len) {
         return -1;
     }
-    l.replay_bytes = read_u32le(data + replay_off);
+    uint8_t replay_plain[4];
+    const uint8_t *replay = data + replay_off;
+    if (h.is_obfuscated_multiplayer) {
+        sav_obf_decode(replay, sizeof(replay_plain), replay_plain);
+        replay = replay_plain;
+    }
+    l.replay_bytes = read_u32le(replay);
     l.base_sz = is_smax ? SMAC_SAV_BASE_BYTES_SMAX : SMAC_SAV_BASE_BYTES_SMAC;
     size_t continent_bytes;
     size_t vehicle_bytes;
@@ -357,15 +446,26 @@ static int probe_plaintext(const uint8_t *data, size_t len, int is_smax,
         return -1;
     }
 
-    l.expected_tail = SMAC_SAV_TAIL_CORE_BYTES + SMAC_SAV_TAIL_FOOTER_BYTES +
+    size_t base_tail = SMAC_SAV_TAIL_CORE_BYTES + SMAC_SAV_TAIL_FOOTER_BYTES +
         (h.has_scenario_path ? SMAC_SAV_SCENARIO_PATH_BYTES : 0u) +
         (h.has_history_block ? SMAC_SAV_TAIL_HISTORY_BYTES : 0u) +
         (is_smax ? SMAC_SAV_TAIL_SMAX_EXTRA_BYTES : 0u);
-    if (len - l.tail_off != l.expected_tail) {
+    l.expected_tail = len - l.tail_off;
+    if (h.has_mp_tail ? validate_mp_tail(data + l.tail_off, l.expected_tail, base_tail) != 0
+                      : l.expected_tail != base_tail) {
         return -1;
     }
 
+    uint8_t *veh_plain = NULL;
+    uint8_t *base_plain = NULL;
     const uint8_t *veh = data + l.veh_off;
+    if (h.is_obfuscated_multiplayer && vehicle_bytes != 0u) {
+        veh_plain = dup_decoded_chunk(veh, vehicle_bytes);
+        if (veh_plain == NULL) {
+            goto fail;
+        }
+        veh = veh_plain;
+    }
     for (size_t i = 0; i < h.declared_vehicles; ++i, veh += SMAC_SAV_VEH_BYTES) {
         int16_t x = read_i16le(veh);
         int16_t y = read_i16le(veh + 2u);
@@ -376,7 +476,7 @@ static int probe_plaintext(const uint8_t *data, size_t len, int is_smax,
             unit_id < 0 || unit_id >= SMAC_SAV_PROTOTYPE_COUNT ||
             veh[14] > SMAC_SAV_MAX_FACTIONS ||
             home_base_id < -1 || home_base_id >= (int32_t)h.declared_bases) {
-            return -1;
+            goto fail;
         }
     }
 
@@ -389,6 +489,13 @@ static int probe_plaintext(const uint8_t *data, size_t len, int is_smax,
     }
 
     const uint8_t *base = data + l.base_off;
+    if (h.is_obfuscated_multiplayer && base_bytes != 0u) {
+        base_plain = dup_decoded_chunk(base, base_bytes);
+        if (base_plain == NULL) {
+            goto fail;
+        }
+        base = base_plain;
+    }
     for (size_t i = 0; i < h.declared_bases; ++i, base += l.base_sz) {
         int16_t bx = read_i16le(base);
         int16_t by = read_i16le(base + 2u);
@@ -396,19 +503,26 @@ static int probe_plaintext(const uint8_t *data, size_t len, int is_smax,
             by < 0 || by >= (int32_t)h.map_axis_y ||
             ((bx + by) & 1) != 0 || base[4] > SMAC_SAV_MAX_FACTIONS ||
             base[5] > SMAC_SAV_MAX_FACTIONS) {
-            return -1;
+            goto fail;
         }
         size_t tidx = (size_t)by * ((size_t)h.map_axis_x / 2u) + (size_t)(bx / 2);
         uint8_t bit = (uint8_t)(1u << (tidx & 7u));
         if ((occupied[tidx >> 3u] & bit) != 0u) {
-            return -1;
+            goto fail;
         }
         occupied[tidx >> 3u] |= bit;
     }
 
+    free(base_plain);
+    free(veh_plain);
     *out_hdr = h;
     *out_lay = l;
     return 0;
+
+fail:
+    free(base_plain);
+    free(veh_plain);
+    return -1;
 }
 
 static int valid_prefix(const uint8_t *data, size_t len)
@@ -448,7 +562,7 @@ int smac_sav_decode(const uint8_t *data, size_t len, smac_sav_variant variant,
 
     smac_sav_header hdr;
     struct sav_layout lay;
-    if (probe_plaintext(data, len, variant == SMAC_SAV_VARIANT_SMAX, &hdr, &lay) != 0) {
+    if (probe_full(data, len, variant == SMAC_SAV_VARIANT_SMAX, &hdr, &lay) != 0) {
         return -1;
     }
 
@@ -457,8 +571,13 @@ int smac_sav_decode(const uint8_t *data, size_t len, smac_sav_variant variant,
         return -1;
     }
 
+    uint8_t *proto_plain = NULL;
+    uint8_t *veh_plain = NULL;
+    uint8_t *base_plain = NULL;
+    int obf = hdr.is_obfuscated_multiplayer;
     tmp->version = hdr.version;
     tmp->is_smax = hdr.is_smax;
+    tmp->has_mp_tail = hdr.has_mp_tail;
     tmp->has_scenario_path = hdr.has_scenario_path;
     tmp->has_history_block = hdr.has_history_block;
     tmp->human_players_mask = hdr.human_players_mask;
@@ -482,8 +601,7 @@ int smac_sav_decode(const uint8_t *data, size_t len, smac_sav_variant variant,
             goto fail;
         }
     }
-    tmp->proto_tail = dup_bytes(data + lay.proto_off +
-        SMAC_SAV_PROTOTYPE_COUNT * SMAC_SAV_PROTOTYPE_BYTES,
+    tmp->proto_tail = dup_bytes(data + lay.proto_off + SAV_PROTOTYPE_CHUNK_BYTES,
         SMAC_SAV_PROTOTYPE_TAIL_BYTES);
     tmp->tail_raw = dup_bytes(data + lay.tail_off, lay.expected_tail);
     if (tmp->pre_map == NULL || tmp->post_map_fixed == NULL ||
@@ -491,27 +609,83 @@ int smac_sav_decode(const uint8_t *data, size_t len, smac_sav_variant variant,
         goto fail;
     }
 
-    decode_factions(data + lay.moff - SMAC_SAV_MFACTION_BEFORE_MAP, tmp);
+    if (obf) {
+        uint8_t mf_plain[SMAC_SAV_MFACTION_CHUNK_BYTES];
+        sav_obf_decode(data + lay.moff - SMAC_SAV_MFACTION_CHUNK_BEFORE_MAP,
+                       sizeof(mf_plain), mf_plain);
+        decode_factions(mf_plain + SMAC_SAV_MFACTION_FIRST_OFFSET, tmp);
+        sav_obf_decode(tmp->post_map_fixed, SMAC_SAV_POST_MAP_FIXED_BYTES, tmp->post_map_fixed);
+        if (lay.replay_bytes != 0u) {
+            sav_obf_decode(tmp->replay_data, lay.replay_bytes, tmp->replay_data);
+        }
+        sav_obf_decode(tmp->proto_tail, SMAC_SAV_PROTOTYPE_TAIL_BYTES, tmp->proto_tail);
+    } else {
+        decode_factions(data + lay.moff - SMAC_SAV_MFACTION_BEFORE_MAP, tmp);
+    }
     if (smac_map_decode_body(data + lay.moff, lay.map_end - lay.moff, NULL, &tmp->map) != 0) {
         goto fail;
     }
-    for (size_t i = 0; i < SMAC_SAV_CONTINENT_COUNT; ++i) {
-        memcpy(tmp->continents[i].raw, data + lay.cont_off + i * SMAC_SAV_CONTINENT_BYTES,
-               SMAC_SAV_CONTINENT_BYTES);
+    uint8_t cont_plain[SAV_CONTINENT_CHUNK_BYTES];
+    const uint8_t *cont = data + lay.cont_off;
+    if (obf) {
+        sav_obf_decode(cont, sizeof(cont_plain), cont_plain);
+        cont = cont_plain;
     }
-    if (decode_records(data + lay.proto_off, data + lay.veh_off, data + lay.base_off,
-                       lay.base_sz, tmp) != 0) {
+    for (size_t i = 0; i < SMAC_SAV_CONTINENT_COUNT; ++i, cont += SMAC_SAV_CONTINENT_BYTES) {
+        memcpy(tmp->continents[i].raw, cont, SMAC_SAV_CONTINENT_BYTES);
+    }
+    const uint8_t *proto = data + lay.proto_off;
+    const uint8_t *veh = data + lay.veh_off;
+    const uint8_t *base = data + lay.base_off;
+    if (obf) {
+        proto_plain = dup_decoded_chunk(proto, SAV_PROTOTYPE_CHUNK_BYTES);
+        if (proto_plain == NULL) {
+            goto fail;
+        }
+        proto = proto_plain;
+        if (hdr.declared_vehicles != 0u) {
+            veh_plain = dup_decoded_chunk(veh, lay.base_off - lay.veh_off);
+            if (veh_plain == NULL) {
+                goto fail;
+            }
+            veh = veh_plain;
+        }
+        if (hdr.declared_bases != 0u) {
+            base_plain = dup_decoded_chunk(base, lay.tail_off - lay.base_off);
+            if (base_plain == NULL) {
+                goto fail;
+            }
+            base = base_plain;
+        }
+    }
+    if (decode_records(proto, veh, base, lay.base_sz, tmp) != 0) {
         goto fail;
     }
     const uint8_t *tail = data + lay.tail_off;
-    const uint8_t *sblk;
+    size_t sblk_off = (hdr.has_scenario_path ? 2u : 1u) * SMAC_SAV_SCENARIO_PATH_BYTES;
+    if (lay.expected_tail < sblk_off + SAV_SCENARIO_BLOCK_BYTES) {
+        goto fail;
+    }
+    const uint8_t *subpath = tail + sblk_off - SMAC_SAV_SCENARIO_PATH_BYTES;
+    const uint8_t *sblk = tail + sblk_off;
+    uint8_t path_plain[SMAC_SAV_SCENARIO_PATH_BYTES];
+    uint8_t sblk_plain[SAV_SCENARIO_BLOCK_BYTES];
     if (hdr.has_scenario_path) {
-        copy_cstr(tmp->scenario_path, tail, SMAC_SAV_SCENARIO_PATH_BYTES);
-        copy_cstr(tmp->scenario_subpath, tail + SMAC_SAV_SCENARIO_PATH_BYTES,
-                  SMAC_SAV_SCENARIO_PATH_BYTES);
-        sblk = tail + 2u * SMAC_SAV_SCENARIO_PATH_BYTES;
-    } else {
-        sblk = tail + SMAC_SAV_SCENARIO_PATH_BYTES;
+        const uint8_t *path = tail;
+        if (obf) {
+            sav_obf_decode(path, sizeof(path_plain), path_plain);
+            path = path_plain;
+        }
+        copy_cstr(tmp->scenario_path, path, SMAC_SAV_SCENARIO_PATH_BYTES);
+    }
+    if (obf) {
+        sav_obf_decode(subpath, sizeof(path_plain), path_plain);
+        subpath = path_plain;
+        sav_obf_decode(sblk, sizeof(sblk_plain), sblk_plain);
+        sblk = sblk_plain;
+    }
+    if (obf || hdr.has_scenario_path) {
+        copy_cstr(tmp->scenario_subpath, subpath, SMAC_SAV_SCENARIO_PATH_BYTES);
     }
     tmp->objective_victory_count = read_i32le(sblk + 0u);
     tmp->objective_instant_count = read_i32le(sblk + 4u);
@@ -521,12 +695,18 @@ int smac_sav_decode(const uint8_t *data, size_t len, smac_sav_variant variant,
     tmp->scenario_end_year = read_u32le(sblk + 20u);
     tmp->footer_tail_u32 = read_u32le(data + len - 4u);
 
+    free(base_plain);
+    free(veh_plain);
+    free(proto_plain);
     smac_sav_free(out);
     *out = *tmp;
     free(tmp);
     return 0;
 
 fail:
+    free(base_plain);
+    free(veh_plain);
+    free(proto_plain);
     smac_sav_free(tmp);
     free(tmp);
     return -1;
@@ -640,16 +820,23 @@ int smac_sav_encode(const smac_sav *sav, uint8_t **out_buf, size_t *out_len)
     if (sav == NULL || out_buf == NULL || out_len == NULL ||
         sav->version != SMAC_SAV_VERSION || sav->is_smax > 1u ||
         sav->has_scenario_path > 1u || sav->has_history_block > 1u ||
-        (sav->scenario_flags & SMAC_SAV_MP_OBFUSCATED_FLAG) != 0u ||
+        sav->has_mp_tail > 1u ||
         ((sav->game_rules & SMAC_SAV_RULES_HISTORY_FLAG) != 0u) !=
             (sav->has_history_block != 0u) ||
         ((sav->scenario_flags & SMAC_SAV_SCENARIO_PATH_FLAG) != 0u) !=
             (sav->has_scenario_path != 0u)) {
         return -1;
     }
-    size_t moff = sav->is_smax ? SMAC_SAV_MAP_OFFSET_SMAX : SMAC_SAV_MAP_OFFSET_SMAC;
+    int obf = (sav->scenario_flags & SMAC_SAV_MP_OBFUSCATED_FLAG) != 0u;
+    if (!obf && sav->has_mp_tail) {
+        return -1;
+    }
+    size_t hshift = sav->is_smax ? SMAC_SAV_SMAX_HEADER_SHIFT : 0u;
+    size_t moff = obf ? (sav->is_smax ? SMAC_SAV_MAP_OFFSET_SMAX_MP : SMAC_SAV_MAP_OFFSET_SMAC_MP) :
+        (sav->is_smax ? SMAC_SAV_MAP_OFFSET_SMAX : SMAC_SAV_MAP_OFFSET_SMAC);
+    size_t ext_off = sav->is_smax ? SMAC_SAV_MP_EXT_FLAG_OFFSET_SMAX : SMAC_SAV_MP_EXT_FLAG_OFFSET_SMAC;
     size_t base_sz = sav->is_smax ? SMAC_SAV_BASE_BYTES_SMAX : SMAC_SAV_BASE_BYTES_SMAC;
-    size_t expected_tail = SMAC_SAV_TAIL_CORE_BYTES + SMAC_SAV_TAIL_FOOTER_BYTES +
+    size_t base_tail = SMAC_SAV_TAIL_CORE_BYTES + SMAC_SAV_TAIL_FOOTER_BYTES +
         (sav->has_scenario_path ? SMAC_SAV_SCENARIO_PATH_BYTES : 0u) +
         (sav->has_history_block ? SMAC_SAV_TAIL_HISTORY_BYTES : 0u) +
         (sav->is_smax ? SMAC_SAV_TAIL_SMAX_EXTRA_BYTES : 0u);
@@ -662,7 +849,14 @@ int smac_sav_encode(const smac_sav *sav, uint8_t **out_buf, size_t *out_len)
         sav->vehicle_count > SMAC_SAV_MAX_VEHICLES ||
         (sav->vehicle_count != 0u && sav->vehicles == NULL) ||
         sav->declared_bases != sav->base_count || sav->base_count > SMAC_SAV_MAX_BASES ||
-        (sav->base_count != 0u && sav->bases == NULL) || sav->tail_len != expected_tail) {
+        (sav->base_count != 0u && sav->bases == NULL) ||
+        (obf && (ext_off >= moff ||
+                 ((sav->pre_map[ext_off] & SMAC_SAV_MP_TAIL_FLAG) != 0u) !=
+                     (sav->has_mp_tail != 0u))) ||
+        (sav->has_mp_tail ? validate_mp_tail(sav->tail_raw, sav->tail_len, base_tail) != 0 :
+                            sav->tail_len != base_tail) ||
+        sav->tail_len < (sav->has_scenario_path ? 2u : 1u) *
+            SMAC_SAV_SCENARIO_PATH_BYTES + SAV_SCENARIO_BLOCK_BYTES) {
         return -1;
     }
 
@@ -724,7 +918,6 @@ int smac_sav_encode(const smac_sav *sav, uint8_t **out_buf, size_t *out_len)
     memcpy(buf, sav->pre_map, moff);
     memcpy(buf, "TERRAN\0\x1A", SMAC_SAV_MAGIC_LEN);
     write_u32le(buf + 8u, SMAC_SAV_VERSION);
-    size_t hshift = sav->is_smax ? SMAC_SAV_SMAX_HEADER_SHIFT : 0u;
     uint8_t *header = buf + hshift;
     write_u32le(header + 12u, sav->game_flags);
     write_u32le(header + 16u, sav->game_rules);
@@ -735,30 +928,60 @@ int smac_sav_encode(const smac_sav *sav, uint8_t **out_buf, size_t *out_len)
     write_u32le(header + 80u, sav->turn_current);
     write_u32le(header + 84u, sav->year_current);
     header[100] = (uint8_t)((header[100] & 0x01u) | (sav->human_players_mask & 0xfeu));
+    uint8_t *mf;
+    if (obf) {
+        size_t hdr_size = sav->is_smax ? SMAC_SAV_HEADER_BYTES_SMAX : SMAC_SAV_HEADER_BYTES_SMAC;
+        uint8_t *dup_hdr = buf + hshift + 12u + hdr_size;
+        sav_obf_decode(dup_hdr, hdr_size, dup_hdr);
+        write_u32le(dup_hdr, sav->game_flags);
+        write_u32le(dup_hdr + 4u, sav->game_rules);
+        write_u32le(dup_hdr + 8u, sav->game_more_rules);
+        write_u32le(dup_hdr + 48u, sav->scenario_flags);
+        write_u32le(dup_hdr + 56u, sav->declared_vehicles);
+        write_u32le(dup_hdr + 60u, sav->declared_bases);
+        write_u32le(dup_hdr + 68u, sav->turn_current);
+        write_u32le(dup_hdr + 72u, sav->year_current);
+        dup_hdr[88] = (uint8_t)((dup_hdr[88] & 0x01u) | (sav->human_players_mask & 0xfeu));
+        sav_obf_encode(dup_hdr, hdr_size, dup_hdr);
+        mf = buf + moff - SMAC_SAV_MFACTION_CHUNK_BEFORE_MAP;
+        sav_obf_decode(mf, SMAC_SAV_MFACTION_CHUNK_BYTES, mf);
+        mf += SMAC_SAV_MFACTION_FIRST_OFFSET;
+    } else {
+        mf = buf + moff - SMAC_SAV_MFACTION_BEFORE_MAP;
+    }
     for (size_t i = 0; i < SMAC_SAV_MAX_FACTIONS; ++i) {
         const smac_sav_faction_meta *f = &sav->factions[i];
-        uint8_t *dst = buf + moff - SMAC_SAV_MFACTION_BEFORE_MAP +
-            i * SMAC_SAV_MFACTION_STRIDE;
+        uint8_t *dst = mf + i * SMAC_SAV_MFACTION_STRIDE;
         patch_cstr(dst, f->filename, 24u);
         patch_cstr(dst + 24u, f->search_key, 24u);
         patch_cstr(dst + 48u, f->leader_name, 24u);
         patch_cstr(dst + 72u, f->leader_title, 24u);
         patch_cstr(dst + 896u, f->formal_name, 40u);
     }
+    if (obf) {
+        mf = buf + moff - SMAC_SAV_MFACTION_CHUNK_BEFORE_MAP;
+        sav_obf_encode(mf, SMAC_SAV_MFACTION_CHUNK_BYTES, mf);
+    }
     uint8_t *dst = buf + moff;
     memcpy(dst, map_buf, map_len);
     dst += map_len;
     memcpy(dst, sav->post_map_fixed, SMAC_SAV_POST_MAP_FIXED_BYTES);
+    if (obf) sav_obf_encode(dst, SMAC_SAV_POST_MAP_FIXED_BYTES, dst);
     dst += SMAC_SAV_POST_MAP_FIXED_BYTES;
     write_u32le(dst, sav->replay_bytes);
+    if (obf) sav_obf_encode(dst, 4u, dst);
     dst += 4u;
     if (sav->replay_bytes != 0u) {
         memcpy(dst, sav->replay_data, sav->replay_bytes);
+        if (obf) sav_obf_encode(dst, sav->replay_bytes, dst);
         dst += sav->replay_bytes;
     }
     for (size_t i = 0; i < SMAC_SAV_CONTINENT_COUNT; ++i, dst += SMAC_SAV_CONTINENT_BYTES) {
         memcpy(dst, sav->continents[i].raw, SMAC_SAV_CONTINENT_BYTES);
     }
+    if (obf) sav_obf_encode(dst - SMAC_SAV_CONTINENT_COUNT * SMAC_SAV_CONTINENT_BYTES,
+                            SMAC_SAV_CONTINENT_COUNT * SMAC_SAV_CONTINENT_BYTES,
+                            dst - SMAC_SAV_CONTINENT_COUNT * SMAC_SAV_CONTINENT_BYTES);
     for (size_t i = 0; i < sav->prototype_count; ++i, dst += SMAC_SAV_PROTOTYPE_BYTES) {
         const smac_sav_prototype *p = &sav->prototypes[i];
         memcpy(dst, p->raw, SMAC_SAV_PROTOTYPE_BYTES);
@@ -773,7 +996,11 @@ int smac_sav_encode(const smac_sav *sav, uint8_t **out_buf, size_t *out_len)
         dst[42] = p->plan;
         write_i16le(dst + 50u, p->preq_tech);
     }
+    if (obf) sav_obf_encode(dst - SMAC_SAV_PROTOTYPE_COUNT * SMAC_SAV_PROTOTYPE_BYTES,
+                            SMAC_SAV_PROTOTYPE_COUNT * SMAC_SAV_PROTOTYPE_BYTES,
+                            dst - SMAC_SAV_PROTOTYPE_COUNT * SMAC_SAV_PROTOTYPE_BYTES);
     memcpy(dst, sav->proto_tail, SMAC_SAV_PROTOTYPE_TAIL_BYTES);
+    if (obf) sav_obf_encode(dst, SMAC_SAV_PROTOTYPE_TAIL_BYTES, dst);
     dst += SMAC_SAV_PROTOTYPE_TAIL_BYTES;
     for (size_t i = 0; i < sav->vehicle_count; ++i, dst += SMAC_SAV_VEH_BYTES) {
         const smac_sav_vehicle *v = &sav->vehicles[i];
@@ -787,6 +1014,7 @@ int smac_sav_encode(const smac_sav *sav, uint8_t **out_buf, size_t *out_len)
         dst[17] = v->order;
         write_i16le(dst + 46u, v->home_base_id);
     }
+    if (obf && vehicle_bytes != 0u) sav_obf_encode(dst - vehicle_bytes, vehicle_bytes, dst - vehicle_bytes);
     for (size_t i = 0; i < sav->base_count; ++i, dst += base_sz) {
         const smac_sav_base *b = &sav->bases[i];
         uint32_t events = b->event_flags & ~(uint32_t)SMAC_SAV_BASE_OBJECTIVE_FLAG;
@@ -802,18 +1030,32 @@ int smac_sav_encode(const smac_sav *sav, uint8_t **out_buf, size_t *out_len)
         patch_cstr(dst + 19u, b->name, SMAC_SAV_BASE_NAME_BYTES);
         write_u32le(dst + 52u, events);
     }
+    if (obf && base_bytes != 0u) sav_obf_encode(dst - base_bytes, base_bytes, dst - base_bytes);
     memcpy(dst, sav->tail_raw, sav->tail_len);
-    if (sav->has_scenario_path) {
+    size_t sblk_off = (sav->has_scenario_path ? 2u : 1u) * SMAC_SAV_SCENARIO_PATH_BYTES;
+    if (obf) {
+        if (sav->has_scenario_path) {
+            sav_obf_decode(dst, SMAC_SAV_SCENARIO_PATH_BYTES, dst);
+            patch_cstr(dst, sav->scenario_path, SMAC_SAV_SCENARIO_PATH_BYTES);
+            sav_obf_encode(dst, SMAC_SAV_SCENARIO_PATH_BYTES, dst);
+        }
+        uint8_t *subpath = dst + sblk_off - SMAC_SAV_SCENARIO_PATH_BYTES;
+        sav_obf_decode(subpath, SMAC_SAV_SCENARIO_PATH_BYTES, subpath);
+        patch_cstr(subpath, sav->scenario_subpath, SMAC_SAV_SCENARIO_PATH_BYTES);
+        sav_obf_encode(subpath, SMAC_SAV_SCENARIO_PATH_BYTES, subpath);
+    } else if (sav->has_scenario_path) {
         patch_cstr(dst, sav->scenario_path, SMAC_SAV_SCENARIO_PATH_BYTES);
         patch_cstr(dst + 256u, sav->scenario_subpath, SMAC_SAV_SCENARIO_PATH_BYTES);
     }
-    uint8_t *sblk = dst + (sav->has_scenario_path ? 512u : 256u);
+    uint8_t *sblk = dst + sblk_off;
+    if (obf) sav_obf_decode(sblk, SAV_SCENARIO_BLOCK_BYTES, sblk);
     write_i32le(sblk, sav->objective_victory_count);
     write_i32le(sblk + 4u, sav->objective_instant_count);
     write_i32le(sblk + 8u, sav->scenario_param_a);
     write_i32le(sblk + 12u, sav->scenario_param_b);
     write_u32le(sblk + 16u, sav->scenario_start_year);
     write_u32le(sblk + 20u, sav->scenario_end_year);
+    if (obf) sav_obf_encode(sblk, SAV_SCENARIO_BLOCK_BYTES, sblk);
     write_u32le(buf + total_len - 4u, sav->footer_tail_u32);
     free(map_buf);
     *out_buf = buf;

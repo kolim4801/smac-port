@@ -12,7 +12,7 @@ Tags: `[PARITY]` original behavior/content; `[INPUT]` authorized device support;
 `[LEGAL]` provenance/distribution. `P0` blocks foundations/reference work; `P1` blocks
 feature completion; `P2` blocks final acceptance. Priority is not permission to omit.
 
-v0.3.0 advances B-004, B-006 and B-007 with script presentation, composite voxels and live audio/theme wiring; it does not close their remaining format and behavior questions. Slice F will record multi-platform/VIM1S checks; the 60-minute VIM1S soak (B-021) remains **Open**. Obfuscated multiplayer legacy `.sav` decoding remains fail-closed pending cipher support (B-005).
+v0.3.0 advances B-004, B-006 and B-007 with script presentation, composite voxels and live audio/theme wiring; it does not close their remaining format and behavior questions. Slice F will record multi-platform/VIM1S checks; the 60-minute VIM1S soak (B-021) remains **Open**. v0.4.1 implemented and verified plaintext and obfuscated multiplayer legacy v86 `.sav`/`.SC` decoding, bit-exact encoding and lossless world export across synthetic tests, 16/16 owner `.SC` scenarios and 6/6 owner `.sav` fixtures (B-005); password curtain prompt validation remains separate UI policy.
 
 | ID / priority | Tags and required outcome | Depends on | Roadmap / inventory |
 |---|---|---|---|
@@ -43,7 +43,7 @@ v0.3.0 advances B-004, B-006 and B-007 with script presentation, composite voxel
 
 ## Scope controls
 
-This historical scope baseline predates the owner-approved opt-in QoL, AI, PBEM and peer-hosted LAN additions recorded in [DECISIONS](DECISIONS.md). No backlog item itself authorizes new factions, balance changes, expanded world/entity
+This historical scope baseline predates the owner-approved opt-in QoL, AI, PBEM and peer-hosted LAN additions recorded in [DECISIONS](DECISIONS.md). v0.4.0/v0.4.1 also incorporate the owner-approved 7-human, side-by-side split-screen and optional self-hosted matchmaker additions. No backlog item itself authorizes new factions, balance changes, expanded world/entity
 limits, improved AI, online play, networking, split screen, a seventh human player,
 cloud integration or substituted/upscaled content. Historical patch features are
 research leads, not automatically requirements. Original text/faction/scenario

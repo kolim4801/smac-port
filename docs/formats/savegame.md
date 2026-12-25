@@ -124,10 +124,9 @@ Facts established first-hand (all log lines verbatim in `x.log` there):
      byte range is attributed to filename, timestamp, or curtain state alone
      until a matched same-filename reload control is collected in a follow-up
      `L1-09` slice.
-4. **Remaining unknowns (`OPEN-006`, `OPEN-017`):**
-   - Multiplayer obfuscation cipher and key schedule, password and curtain byte
-     bounds (awaiting a same-filename reload control), and the SMAC obfuscated
-     multiplayer map offset.
+4. **Remaining unknowns:**
+   - Password and curtain byte bounds await a same-filename reload control;
+     password curtain prompt validation remains a separate UI policy.
    - Vanilla vs PRACX save-file identity check.
    - Per-faction economy, tech, and diplomacy fields in the `8,380`-byte SMAC
      and `8,396`-byte SMAX faction state blocks, the exact RNG seed offset, and
@@ -141,7 +140,8 @@ It starts with `TERRAN\0\x1A` followed at offset `8` by little-endian
 
 | Variant | `hshift` | `moff` | `BASE` size |
 | --- | ---: | ---: | ---: |
-| SMAC | 0 | 79,372 | 304 B |
+| SMAC single-player | 0 | 79,372 | 304 B |
+| SMAC obfuscated multiplayer | 0 | 83,660 | 304 B |
 | SMAX single-player | 796 | 80,420 | 308 B |
 | SMAX obfuscated multiplayer | 796 | 84,832 | 308 B |
 
@@ -195,10 +195,76 @@ after the map, in file order.
 `smac_sav_decode` requires exact full-file plaintext framing and fails closed
 on obfuscated multiplayer saves (`scenario_flags & 0x10000000`). For obfuscated
 SMAX saves, `smac_sav_peek_header` performs a zero-allocation, read-only peek at
-the plaintext header and embedded map prefix at offset `84,832`. The opaque
-post-map body is outside the scope of the peek. Both APIs fail closed on
-obfuscated SMAC multiplayer saves pending a sample that establishes the map
-offset.
+the plaintext header and embedded map prefix at offset `84,832`; the post-map
+body is outside the scope of the peek. Both APIs currently fail closed on
+obfuscated SMAC multiplayer saves. The verified format below resolves the
+`OPEN-006` and `OPEN-017` obfuscated multiplayer cipher and framing questions;
+it does not by itself change those APIs.
+
+## Verified v86 obfuscated multiplayer container
+
+The plaintext prefix contains the `TERRAN` signature and version 86, with the
+796-byte SMAX shift described above. A plaintext game header of 796 bytes in
+SMAC or 920 bytes in SMAX precedes the obfuscated sections. When
+`scenario_flags & 0x10000000` is set, an additional block precedes the faction
+state block: 4,288 bytes in SMAC or 4,412 bytes in SMAX. It consists of a
+duplicate obfuscated game header (796 or 920 bytes respectively), followed by
+blocks of 3,296, 4 and 192 bytes for the session. The embedded map consequently
+starts at `moff = 83,660` in SMAC multiplayer and `moff = 84,832` in SMAX
+multiplayer.
+
+The eight-slot `MFaction` array is one 11,488-byte obfuscated chunk, with eight
+1,436-byte records. It starts at `moff - 11,520` and ends 32 bytes before the
+embedded map. Playable factions 1 through 7 begin at offset 1,440 within the
+chunk (1,436 plus 4 bytes), or `moff - 10,080`.
+
+### Per-chunk transform
+
+SMAC and SMAX use the same transform. The underlying chunk helper pads `len` bytes to
+`len + (len & 1)` bytes, with a trailing zero byte written when the length is
+odd. Reading consumes `(len + 1) & ~1` bytes and discards the trailing pad byte
+when `len` is odd. Every v86 `.sav`/`.SC` section is even-sized, including
+`replay_bytes`, which is strictly a multiple of 8. Therefore valid v86 files
+contain no odd-length padding, and the codec rejects replay lengths that are
+not multiples of 8.
+
+Two 8-bit running keys both reset to `0x80` at the start of each chunk. For each
+two-byte pair, in order from zero through `(padded_len / 2) - 1`, the first key
+increments modulo 256 and the second decrements modulo 256, giving `0x81`,
+`0x82`, ... and `0x7F`, `0x7E`, ... respectively. For each byte `x` and its
+corresponding key `k`, replace `x` with `x ^ k` only if `x != 0` and
+`(x ^ k) != 0`. Thus zero and the key value remain unchanged; the transform is
+a bijection and exactly self-inverse. Each transformed pair `(a', b')` is
+stored on disk in swapped order `(b', a')`.
+
+### Map, subsequent chunks and tail
+
+The embedded map from `moff` through `map_end` is plaintext. After `map_end`,
+the following sections are independently obfuscated chunks, in order:
+
+| Section | Unpadded size |
+| --- | ---: |
+| Fixed block | 16,000 B |
+| `replay_bytes` | 4 B |
+| Replay data, when nonzero | `replay_bytes` B |
+| Continents | 3,584 B (`128 * 28`) |
+| Prototypes | 26,624 B (`512 * 52`) |
+| Prototype tail | 4,096 B |
+| Vehicles, when `nv > 0` | `nv * 52` B |
+| Bases, when `nb > 0` | `nb * (304 \| 308)` B |
+
+The leading scenario chunks are individually obfuscated: the optional
+256-byte `scenario_path`, the 256-byte `scenario_subpath`, and the 152-byte
+scenario parameters. When header extension flag bit `0x20` is set at byte offset
+796 in SMAC or 1,716 in SMAX, the tail has `(base_tail - 12) + 9,536` bytes
+before the queues. The extra 9,536 bytes comprise four obfuscated chunks of
+9,216, 256, 32 and 32 bytes.
+
+Next are 28 plaintext variable-length message queues: seven per-faction and
+21 pairwise. Each queue has a `u32 count`, followed by `count` items, each
+containing `u32 kind`, `u32 byte_len`, and `byte_len` bytes. The final 236
+bytes comprise 224 bytes of obfuscated multiplayer state chunks, 8 plaintext
+bytes, and a 4-byte plaintext `footer_tail_u32`.
 
 The bounded C11 reader was verified on 16/16 owner `.SC` scenarios and 6/6
 minted `.sav` fixtures on x86_64 and ARM64.

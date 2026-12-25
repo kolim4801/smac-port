@@ -303,6 +303,74 @@ static void export_decode(const smac_world *w, const smac_sav *s, smac_sav *out)
     free(bytes); smac_sav_free(&exported);
 }
 
+static void obfuscate(uint8_t *p, size_t len)
+{
+    uint8_t a = 0x80, b = 0x80;
+    for (size_t i = 0; i + 1 < len; i += 2) {
+        uint8_t x = p[i], y = p[i + 1];
+        ++a; --b;
+        if (x && (x ^ a)) x ^= a;
+        if (y && (y ^ b)) y ^= b;
+        p[i] = y; p[i + 1] = x;
+    }
+}
+
+static void test_obfuscated_mp_interchange(void)
+{
+    for (int sx = 0; sx < 2; ++sx) {
+        size_t old_len, n = 0;
+        uint8_t *old = build_sav(sx, 1, 0, 0, &old_len), *out = NULL;
+        size_t old_map = sx ? SMAC_SAV_MAP_OFFSET_SMAX : SMAC_SAV_MAP_OFFSET_SMAC;
+        size_t map = sx ? SMAC_SAV_MAP_OFFSET_SMAX_MP : SMAC_SAV_MAP_OFFSET_SMAC_MP;
+        size_t map_len = SMAC_MAP_EMBEDDED_HEADER_BYTES + 32 * SMAC_MAP_TILE_BYTES + 8;
+        size_t post = map + map_len, rep = post + SMAC_SAV_POST_MAP_FIXED_BYTES;
+        size_t cont = rep + 20, proto = cont + SMAC_SAV_CONTINENT_COUNT * SMAC_SAV_CONTINENT_BYTES;
+        size_t veh = proto + SMAC_SAV_PROTOTYPE_BLOCK_BYTES;
+        size_t base = veh + SMAC_SAV_VEH_BYTES;
+        size_t tail = base + 2 * (sx ? SMAC_SAV_BASE_BYTES_SMAX : SMAC_SAV_BASE_BYTES_SMAC);
+        size_t base_tail = SMAC_SAV_TAIL_CORE_BYTES + SMAC_SAV_TAIL_FOOTER_BYTES +
+            SMAC_SAV_SCENARIO_PATH_BYTES + (sx ? SMAC_SAV_TAIL_SMAX_EXTRA_BYTES : 0);
+        size_t len = tail + base_tail - 12 + SMAC_SAV_MP_TAIL_PRE_QUEUE_EXTRA +
+            4 * SMAC_SAV_MP_TAIL_QUEUE_COUNT + SMAC_SAV_MP_TAIL_POST_QUEUE_BYTES;
+        uint8_t *data = calloc(len, 1); CHECK(data);
+        memcpy(data, old, old_map);
+        memcpy(data + map, old + old_map, old_len - old_map);
+        memcpy(data + map - SMAC_SAV_MFACTION_CHUNK_BEFORE_MAP,
+               old + old_map - SMAC_SAV_MFACTION_CHUNK_BEFORE_MAP, SMAC_SAV_MFACTION_CHUNK_BYTES);
+        uint8_t *h = data + (sx ? SMAC_SAV_SMAX_HEADER_SHIFT : 0);
+        put32(h + 60, SMAC_SAV_SCENARIO_PATH_FLAG | SMAC_SAV_MP_OBFUSCATED_FLAG);
+        size_t hs = sx ? SMAC_SAV_HEADER_BYTES_SMAX : SMAC_SAV_HEADER_BYTES_SMAC;
+        uint8_t *dup = h + SMAC_SAV_HEADER_PREFIX_BYTES + hs;
+        memcpy(dup, h + SMAC_SAV_HEADER_PREFIX_BYTES, hs); obfuscate(dup, hs);
+        data[sx ? SMAC_SAV_MP_EXT_FLAG_OFFSET_SMAX : SMAC_SAV_MP_EXT_FLAG_OFFSET_SMAC] |= SMAC_SAV_MP_TAIL_FLAG;
+        obfuscate(data + map - SMAC_SAV_MFACTION_CHUNK_BEFORE_MAP, SMAC_SAV_MFACTION_CHUNK_BYTES);
+        obfuscate(data + post, SMAC_SAV_POST_MAP_FIXED_BYTES);
+        obfuscate(data + rep, 4); obfuscate(data + rep + 4, 16);
+        obfuscate(data + cont, proto - cont);
+        obfuscate(data + proto, SMAC_SAV_PROTOTYPE_BLOCK_BYTES - SMAC_SAV_PROTOTYPE_TAIL_BYTES);
+        obfuscate(data + veh - SMAC_SAV_PROTOTYPE_TAIL_BYTES, SMAC_SAV_PROTOTYPE_TAIL_BYTES);
+        obfuscate(data + veh, base - veh); obfuscate(data + base, tail - base);
+        obfuscate(data + tail, SMAC_SAV_SCENARIO_PATH_BYTES);
+        obfuscate(data + tail + SMAC_SAV_SCENARIO_PATH_BYTES, SMAC_SAV_SCENARIO_PATH_BYTES);
+        obfuscate(data + tail + 2 * SMAC_SAV_SCENARIO_PATH_BYTES, 152);
+        smac_sav s = {0}, t = {0}, exported = {0}; smac_world w = {0};
+        uint32_t loss = UINT32_MAX;
+        CHECK(!smac_sav_decode(data, len, variant(sx), &s));
+        s.turn_current = 18; strcpy(s.factions[0].formal_name, "Updated");
+        strcpy(s.bases[0].name, "Changed"); s.vehicles[0].x = 6; s.vehicles[0].y = 4;
+        CHECK(!smac_sav_encode(&s, &out, &n));
+        CHECK(!smac_sav_decode(out, n, variant(sx), &t));
+        CHECK(t.turn_current == 18 && !strcmp(t.factions[0].formal_name, "Updated"));
+        CHECK(!strcmp(t.bases[0].name, "Changed") && t.vehicles[0].x == 6 && t.vehicles[0].y == 4);
+        rules.is_expansion = sx;
+        CHECK(!smac_world_init_from_sav(&w, &rules, &t, 123, 0));
+        CHECK(!smac_world_export_sav(&w, &t, &exported, &loss) && loss == 0);
+        CHECK(exported.scenario_flags & SMAC_SAV_MP_OBFUSCATED_FLAG);
+        smac_world_free(&w); smac_sav_free(&exported); smac_sav_free(&t); smac_sav_free(&s);
+        free(out); free(data); free(old);
+    }
+}
+
 static void test_world_export_roundtrip_and_state_loss(void)
 {
     for (int kind = 0; kind < 3; ++kind) {
@@ -498,7 +566,7 @@ static void test_owner_and_fixture_interchange(void)
     if (fixtures && *fixtures) {
         DIR *dir = opendir(fixtures);
         CHECK(dir);
-        size_t plain_count = 0, simulated[2] = {0, 0};
+        size_t fixture_count = 0, simulated[2] = {0, 0};
         struct dirent *entry;
         while ((entry = readdir(dir)) != NULL) {
             if (!suffix(entry->d_name, ".sav")) continue;
@@ -512,15 +580,13 @@ static void test_owner_and_fixture_interchange(void)
             if (smac_sav_peek_header(data, len, variant(0), &h)) {
                 sx = 1; CHECK(!smac_sav_peek_header(data, len, variant(1), &h));
             }
-            if (!h.is_obfuscated_multiplayer) {
-                smac_sav s = {0};
-                exact(data, len, &s, sx); ++plain_count;
-                if (vfs) { real_sim_roundtrip(&s, &loaded[sx], 1); ++simulated[sx]; }
-                smac_sav_free(&s);
-            }
+            smac_sav s = {0};
+            exact(data, len, &s, sx); ++fixture_count;
+            if (vfs) { real_sim_roundtrip(&s, &loaded[sx], 1); ++simulated[sx]; }
+            smac_sav_free(&s);
             free(data);
         }
-        CHECK(!closedir(dir) && plain_count >= 4);
+        CHECK(!closedir(dir) && fixture_count >= 6);
         if (vfs) CHECK(simulated[0] && simulated[1]);
     }
     if (vfs) {
@@ -532,6 +598,7 @@ int main(void)
 {
     smac_replay_init(&replay);
     test_sav_binary_roundtrip_and_rejections();
+    test_obfuscated_mp_interchange();
     test_world_export_roundtrip_and_state_loss();
     test_unit_order_and_morale_roundtrip();
     test_owner_and_fixture_interchange();

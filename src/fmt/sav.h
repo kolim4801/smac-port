@@ -14,8 +14,14 @@ enum {
     SMAC_SAV_SMAX_HEADER_SHIFT = 796,
     SMAC_SAV_MAP_OFFSET_SMAC = 79372,
     SMAC_SAV_MAP_OFFSET_SMAX = 80420,
+    SMAC_SAV_MAP_OFFSET_SMAC_MP = 83660,
     SMAC_SAV_MAP_OFFSET_SMAX_MP = 84832,
+    SMAC_SAV_HEADER_BYTES_SMAC = 796,
+    SMAC_SAV_HEADER_BYTES_SMAX = 920,
     SMAC_SAV_MFACTION_BEFORE_MAP = 10080,
+    SMAC_SAV_MFACTION_CHUNK_BYTES = 11488,
+    SMAC_SAV_MFACTION_CHUNK_BEFORE_MAP = 11520,
+    SMAC_SAV_MFACTION_FIRST_OFFSET = 1440,
     SMAC_SAV_MFACTION_STRIDE = 1436,
     SMAC_SAV_MAX_FACTIONS = 7,
     SMAC_SAV_FACTION_NAME_BYTES = 24,
@@ -42,6 +48,14 @@ enum {
     SMAC_SAV_MAX_REPLAY_BYTES = 1024 * 1024,
     SMAC_SAV_MAX_FILE_BYTES = 16 * 1024 * 1024,
     SMAC_SAV_MP_OBFUSCATED_FLAG = 0x10000000,
+    SMAC_SAV_MP_EXT_FLAG_OFFSET_SMAC = 796,
+    SMAC_SAV_MP_EXT_FLAG_OFFSET_SMAX = 1716,
+    SMAC_SAV_MP_TAIL_FLAG = 0x20,
+    SMAC_SAV_MP_TAIL_PRE_QUEUE_EXTRA = 9536,
+    SMAC_SAV_MP_TAIL_QUEUE_COUNT = 28,
+    SMAC_SAV_MP_TAIL_POST_QUEUE_BYTES = 236,
+    SMAC_SAV_MP_QUEUE_MAX_ITEMS = 1024,
+    SMAC_SAV_MP_QUEUE_MAX_ITEM_BYTES = 4096,
     SMAC_SAV_RULES_HISTORY_FLAG = 0x00004000,
     SMAC_SAV_SCENARIO_PATH_FLAG = 0x00000040,
     SMAC_SAV_BASE_OBJECTIVE_FLAG = 0x00008000
@@ -108,6 +122,7 @@ typedef struct smac_sav_header {
     uint32_t version;
     uint8_t is_smax;
     uint8_t is_obfuscated_multiplayer;
+    uint8_t has_mp_tail;
     uint8_t has_scenario_path;
     uint8_t has_history_block;
     uint8_t human_players_mask;
@@ -128,6 +143,7 @@ typedef struct smac_sav_header {
 typedef struct smac_sav {
     uint32_t version;
     uint8_t is_smax;
+    uint8_t has_mp_tail;
     uint8_t has_scenario_path;
     uint8_t has_history_block;
     uint8_t human_players_mask;
@@ -172,9 +188,8 @@ typedef struct smac_sav {
  * SMAC_SAV_VARIANT_SMAX because both formats share the same 12-byte v86
  * magic and version prefix. Invalid variants return -1 without touching *out.
  *
- * Strictly validate the full plaintext framing of a v86 scenario or savegame
- * for the selected variant, including the exact file length. Fail closed on
- * obfuscated multiplayer files (SMAC_SAV_MP_OBFUSCATED_FLAG).
+ * Decode plaintext and obfuscated multiplayer v86 .sav and .SC files.
+ * Validate the full framing and exact file length for the selected variant.
  * *out must be zero-initialized ({0}) or hold a previously decoded smac_sav.
  * On success, free prior allocations owned by *out and replace its state.
  * On error, leave *out untouched.
@@ -185,18 +200,18 @@ int smac_sav_decode(const uint8_t *data, size_t len, smac_sav_variant variant, s
 int smac_sav_clone(const smac_sav *src, smac_sav *out);
 
 /*
- * Encode strictly validated plaintext v86 state. Reject obfuscated, malformed,
- * or inconsistent state without changing either output. Caller frees *out_buf.
+ * Encode plaintext and obfuscated multiplayer v86 .sav and .SC files.
+ * Reject malformed or inconsistent state without changing either output.
+ * Caller frees *out_buf.
  */
 int smac_sav_encode(const smac_sav *sav, uint8_t **out_buf, size_t *out_len);
 
 /*
  * Perform a zero-allocation, read-only peek at the plaintext v86 header and
  * embedded map prefix for the selected variant. Accept plaintext files and
- * obfuscated SMAX multiplayer saves. Validate the magic, version, save header bounds,
- * and embedded map header and bounds. Do not validate or parse the opaque
- * post-map body of an obfuscated multiplayer save. Leave *out unchanged
- * on error.
+ * obfuscated SMAC and SMAX multiplayer .sav and .SC files. Validate the magic,
+ * version, save header bounds, and embedded map header and bounds. Leave *out
+ * unchanged on error.
  */
 int smac_sav_peek_header(const uint8_t *data, size_t len, smac_sav_variant variant, smac_sav_header *out);
 

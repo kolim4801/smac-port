@@ -65,7 +65,6 @@ int smac_world_export_sav(const smac_world *w, const smac_sav *template_sav,
     size_t live_bases = 0, live_units = 0;
     if (template_sav->version != SMAC_SAV_VERSION ||
         template_sav->is_smax != (w->ruleset_is_expansion ? 1u : 0u) ||
-        (template_sav->scenario_flags & SMAC_SAV_MP_OBFUSCATED_FLAG) != 0u ||
         !template_sav->pre_map || !template_sav->post_map_fixed ||
         !template_sav->proto_tail || !template_sav->tail_raw ||
         !smac_sim_valid_rules_ptrs(w->rules) ||
@@ -360,6 +359,7 @@ int smac_world_export_sav(const smac_world *w, const smac_sav *template_sav,
         tmp.scenario_end_year = w->scenario.end_year;
         tmp.scenario_flags = (w->scenario.flags | SMAC_SAV_SCENARIO_PATH_FLAG) &
             ~(uint32_t)SMAC_SAV_MP_OBFUSCATED_FLAG;
+        tmp.scenario_flags |= (template_sav->scenario_flags & SMAC_SAV_MP_OBFUSCATED_FLAG);
     }
     if (smac_sav_encode(&tmp, &probe, &probe_len) != 0) goto fail;
     free(probe);
