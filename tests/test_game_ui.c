@@ -227,7 +227,13 @@ static void setup_world(smac_world *w, uint8_t mask)
     for (size_t i = 0; i < COUNT(tiles); ++i)
         tiles[i] = (smac_map_tile){{4u << 5, 0, 0, 1, 0, 0, 0x80, 0xff}};
     smac_map map = {.axis_x = 12, .axis_y = 10, .tiles = tiles, .tile_count = COUNT(tiles)};
-    CHECK(smac_world_init_from_map(w, &rules, &map, 123, 0xfe) != 0);
+    static smac_faction factions7[7];
+    smac_rules rules7 = rules;
+    rules7.factions = factions7;
+    rules7.faction_count = 7;
+    CHECK(!smac_world_init_from_map(w, &rules7, &map, 123, 0xfe));
+    CHECK(SMAC_INPUT_MAX_PLAYERS == 7 && smac_ui_count_humans(w) == 7);
+    smac_world_free(w);
     CHECK(!smac_world_init_from_map(w, &rules, &map, 123, mask));
     CHECK(w->unit_count == 12 && w->units[0].proto_id == 0 && w->units[1].proto_id == 1);
     for (size_t i = 2; i < w->unit_count; ++i) place(w, i, 2 * ((i - 2) % 6), i < 8 ? 8 : 6);
@@ -356,7 +362,7 @@ static void test_hotseat_handover_and_authority(void)
 {
     fixture f = {0};
     setup_world(&f.world, 0x7e);
-    CHECK(smac_ui_count_humans(&f.world) == 6 && SMAC_INPUT_MAX_PLAYERS == 6);
+    CHECK(smac_ui_count_humans(&f.world) == 6 && SMAC_INPUT_MAX_PLAYERS == 7);
     smac_seats_init(&f.seats);
     int pad1 = smac_seats_register(&f.seats, SMAC_DEV_CONTROLLER, "Pad 1", 1);
     int pad2 = smac_seats_register(&f.seats, SMAC_DEV_CONTROLLER, "Pad 2", 2);

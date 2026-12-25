@@ -64,7 +64,7 @@ typedef struct {
  * Fixed-slot registry, no allocation (VIM1S budget): indices stay stable
  * between register/unregister. The handover epoch bumps on every active
  * player change so replay verification (L0-5) can bracket turn handovers. */
-enum { SMAC_INPUT_MAX_DEVICES = 12, SMAC_INPUT_MAX_PLAYERS = 6 };
+enum { SMAC_INPUT_MAX_DEVICES = 14, SMAC_INPUT_MAX_PLAYERS = 7 };
 
 typedef enum {
   SMAC_DEV_MOUSE_KB, /* one shared mouse+keyboard seat device              */
@@ -90,7 +90,7 @@ enum { SMAC_SEAT_MOUSE_INSTANCE = -1, SMAC_SEAT_TOUCH_INSTANCE = -2 };
 
 typedef struct {
   smac_device dev[SMAC_INPUT_MAX_DEVICES];
-  unsigned active_player; /* 1..6 during a turn; 0 = neutral (menus)       */
+  unsigned active_player; /* 1..7 during a turn; 0 = neutral (menus)       */
   uint64_t epoch;         /* handover epoch, starts at 1                   */
 } smac_seats;
 

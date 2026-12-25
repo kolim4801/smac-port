@@ -93,6 +93,7 @@ typedef struct smac_ui_prefs {
     uint8_t smart_ai;
     uint8_t bugfix_rules;
     uint8_t pad_glyph_style;
+    uint8_t split_screen;
 } smac_ui_prefs;
 
 typedef enum smac_ui_text_purpose {
@@ -266,6 +267,8 @@ typedef struct smac_ui_state {
     /* Presentation-only audio events, oldest first. */
     smac_ui_audio_evt audio_evts[SMAC_UI_AUDIO_EVT_CAP];
     uint8_t audio_evt_count;
+    int32_t split_cam_x, split_cam_y;
+    uint8_t split_cam_init;
 } smac_ui_state;
 
 typedef struct smac_ui_layout smac_ui_layout;

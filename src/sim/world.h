@@ -12,7 +12,7 @@
 
 enum {
     SMAC_SIM_MAX_FACTIONS = 8, /* Slot 0 is native/neutral, slots 1 through 7 are factions. */
-    SMAC_SIM_MAX_HUMANS = 6, /* D-004 hotseat cap. */
+    SMAC_SIM_MAX_HUMANS = 7, /* Owner-approved v0.4.0 full 7-faction human support. */
     SMAC_SIM_MAX_PROTOS = 512,
     SMAC_SIM_MAX_UNITS = 4096,
     SMAC_SIM_MAX_BASES = 1024,

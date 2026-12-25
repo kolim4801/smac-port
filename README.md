@@ -5,9 +5,9 @@ Crossfire** expansion, targeting **Linux (x86_64/ARM64), Windows x64 (`mingw-w64
 and macOS arm64 (`sdl2-compat`)**. Pure C11 and SDL2, with CMake/Ninja. Minimum
 Linux hardware target: **Khadas VIM1S**, using GLES2 or software rendering.
 
-**Status (v0.3.0).** All 10 core C11 modules (`core`, `platform`,
+**Status (v0.4.0).** All 10 core C11 modules (`core`, `platform`,
 `render`, `input`, `vfs`, `fmt`, `rules`, `sim`, `ui`, `audio`) plus the companion
-`smac_net` static library (`pbem`, `net_mp`, `net_client`, `net_host`) are implemented.
+`smac_net` static library (`pbem`, `net_mp`, `net_client`, `net_host`, `matchmaker`) are implemented.
 Verification for `v0.3.0`:
 
 - Linux `x86_64` Release: `0.3.0`, `58/58` CTest PASS (synthetic + `SMAC_TEST_DATA_DIR` owner corpus), `0` warnings; real owner Chiron `test_perf_l2`: `frame_p50=0.30ms`, `frame_p95=0.74ms`, `frame_p99=3.87ms`, `cmd_p95=0.003ms`, `round_p95=0.12ms`, `rss_mib=61.1`, `voxel_kib=147.7`. ASan/UBSan/LSan: `57/57` synthetic + `3/3` owner (`visual_parity`, `audio`, `immersion`), `0` leaks/errors. `gcc -fanalyzer` clean on new `v0.3.0` units (existing `iso_assets.c` compound-literal / `net_client.c` / `ui_hotseat.c` notes benign); `./tools/check-clean.sh` clean; `--replay 60` digest `bd2acc471cbbc983`.
@@ -16,17 +16,30 @@ Verification for `v0.3.0`:
 - macOS `arm64`: `AppleClang 21.0` Release build (`0` warnings in `src/` and `test_immersion.c`), `51/51` portable CTest PASS, `--replay 60` `bd2acc471cbbc983`; `--version` `0.3.0` and `test_components` `33` checks OK (re-verified on `mac`).
 - MSI Claw `1920x1200@120Hz` Wayland/GLES2 handheld testing (historical).
 
-**Scope qualification:** local hotseat (up to 6 humans mixed with AI), lossless
+**Scope qualification:** local hotseat (up to 7 humans mixed with AI), lossless
 plaintext legacy v86 `.sav`/`.SC` interchange, passworded `.smacpbem` PBEM turns
 (`--pbem-export`/`--pbem-import`/`--pbem-pass`), and peer-hosted LAN TCP `7744` /
 UDP `7745` discovery/relay (`--host`/`--join`) with turn-sync hash verification.
-**No central matchmaker server, no split-screen, no 7th human.** Any parity claim
-must carry this qualification; unqualified “full parity” is not claimed.
-Obfuscated multiplayer legacy `.sav` files fail closed until cipher support is available.
+Optional side-by-side split-screen (`--split-screen` or the Preferences toggle)
+provides strict per-faction fog-of-war isolation. An optional self-hosted TCP
+matchmaker/lobby server uses `--matchmaker [PORT]` and `--lobby HOST[:PORT]`
+(default port `7746`); the project operates no hosted central service. Any parity
+claim must carry this qualification; unqualified “full parity” is not claimed.
+Obfuscated multiplayer legacy `.sav` decoding remains fail-closed pending cipher
+support (`OPEN-006`/`OPEN-017`).
 
 **Hardware acceptance:** The `v0.2.5` physical VIM1S owner `test_perf_l2` run recorded `frame_p50=5.05-5.07ms`, `frame_p95=8.64-8.66ms`, `voxel_kib=147.7`, and `rss_mib=42.3` before review-gate polishes. The `v0.2.2` 10-minute / `607s` sustained run recorded `43.8 -> 44.1 C`, peak `44.4 C`, and `94 -> 123 MB` of `1935 MB` RAM. The `v0.3.1` (`e7e85a5`) 60-minute physical VIM1S thermal/memory soak under `L4-14`/`L5-07` is **Verified**: `3606s`, `291/291` passes, zero failures, peak `44.4 C`, and no thermal throttling or unbounded memory leak. See [VIM1S evidence](docs/VIM1S.md).
 
 - **v0.3.1 Plan-10:** Supply crawler convoy orders (`SMAC_ORDER_CONVOY_NUTRIENTS/MINERALS/ENERGY`), yield preview in Orders, `C` stack glyph, `smart_ai` automation, and native save validation.
+
+## What's New in v0.4.0
+
+- Full 7-faction human play: `SMAC_SIM_MAX_HUMANS = 7`, `SMAC_INPUT_MAX_PLAYERS = 7`, and `SMAC_INPUT_MAX_DEVICES = 14`.
+- Side-by-side split-screen map mode via `--split-screen` or Preferences row 13, "Split Screen", with strict per-faction fog-of-war isolation: zero cross-player leakage and zero simulation RNG mutation. In 1-human play, the second pane provides a wider-zoom overview.
+- Optional self-hosted pure-C11 matchmaker/lobby server (`src/net/matchmaker.{h,c}`): `--matchmaker [PORT]` defaults to `7746`, and `--lobby HOST[:PORT]` connects to it. The room table is bounded to 32 rooms, lines to 256 bytes, and rooms expire after a 90-second TTL.
+- Obfuscated multiplayer legacy `.sav` cipher support (`OPEN-006`/`OPEN-017`) remains fail-closed pending verifiable owner fixtures/spec.
+
+v0.4.0 multi-platform verification will be recorded in release notes; historical verification is listed above and below.
 
 ## What's New in v0.3.0 — Original 1999 Immersion & Parity Pack
 
@@ -74,9 +87,14 @@ define the reference. GOG's Planetary Pack includes both games.
 [survey and evidence limits](docs/formats/research-notes.md).
 
 Owner-approved additions cover full touch play, controller access across every
-screen, hotseat up to 6 humans, opt-in QoL/mod VFS overlays/PlusAI/Scient guards,
-and peer-hosted LAN / passworded PBEM (still up to 6 humans, no central server or
-split-screen). Mouse and keyboard remain the reference.
+screen, hotseat up to 7 humans mixed with AI, opt-in QoL/mod VFS overlays/PlusAI/Scient guards,
+and peer-hosted LAN / passworded PBEM. Optional side-by-side split-screen
+(`--split-screen` or the Preferences toggle) keeps fog of war strictly isolated
+per faction. The optional self-hosted TCP matchmaker/lobby server uses
+`--matchmaker [PORT]` / `--lobby HOST[:PORT]` (default port `7746`); no hosted
+central service is operated by the project. Obfuscated multiplayer legacy `.sav`
+decoding remains fail-closed pending cipher support (`OPEN-006`/`OPEN-017`).
+Mouse and keyboard remain the reference.
 
 ## Documentation
 

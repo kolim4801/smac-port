@@ -88,8 +88,11 @@ static void test_hotseat_and_topology(void)
     smac_map_tile tiles[60];
     smac_map map = synthetic_map(tiles);
     smac_world w = {0};
+    CHECK(!smac_world_init_from_map(&w, &rules, &map, seed, 0xfe));
+    for (unsigned f = 1; f <= 7; ++f)
+        CHECK(w.factions[f].is_human == 1 && w.factions[f].hotseat_seat == f);
+    smac_world_free(&w);
     CHECK(!smac_world_init_from_map(&w, &rules, &map, seed, 0x7e));
-    REJECT(w, smac_world_init_from_map(&w, &rules, &map, seed, 0xfe));
     REJECT(w, smac_world_init_from_map(&w, &rules, &map, seed, 0x01));
     for (unsigned f = 1; f <= 7; ++f)
         CHECK(w.factions[f].active && w.factions[f].is_human == (f <= 6) &&

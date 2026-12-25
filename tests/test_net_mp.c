@@ -1,12 +1,21 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
+#ifndef _WIN32
+#define _POSIX_C_SOURCE 200809L
+#endif
+#include "net/matchmaker.h"
 #include "net/net_internal.h"
 #include "net/net_mp.h"
 #include "sim/world.h"
 #include "sim/internal.h"
 #include <assert.h>
+#include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifndef _WIN32
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
 
 #define CHECK(e) do { if (!(e)) { fprintf(stderr, "%s:%d: %s\n", __func__, __LINE__, #e); exit(EXIT_FAILURE); } } while (0)
 #define COUNT(a) (sizeof(a) / sizeof((a)[0]))
@@ -429,6 +438,197 @@ static void test_chat_length_cap(void) {
     smac_net_host_stop(&host);
 }
 
+static void matchmaker_exchange(smac_matchmaker *mm, smac_sys_sock sock,
+                                const char *request, unsigned lines,
+                                char *reply, size_t reply_size) {
+    size_t pending = strlen(request);
+    for (unsigned attempt = 0; pending && attempt < 400; ++attempt) {
+        int n = (int)send(sock, request, (int)pending, 0);
+        if (n > 0) {
+            request += n;
+            pending -= (size_t)n;
+        } else {
+            CHECK(n < 0 && smac_net_i_wouldblock());
+            CHECK(smac_matchmaker_poll(mm, 5) == 0);
+        }
+    }
+    CHECK(pending == 0);
+
+    size_t len = 0;
+    for (unsigned waits = 0; lines && waits < 400;) {
+        CHECK(len + 1 < reply_size);
+        int n = (int)recv(sock, reply + len, 1, 0);
+        if (n > 0) {
+            if (reply[len++] == '\n') --lines;
+        } else {
+            CHECK(n < 0 && smac_net_i_wouldblock());
+            CHECK(smac_matchmaker_poll(mm, 5) == 0);
+            ++waits;
+        }
+    }
+    CHECK(lines == 0);
+    reply[len] = '\0';
+}
+
+#ifndef _WIN32
+static void test_matchmaker_client_api(void) {
+    smac_matchmaker mm;
+    CHECK(smac_matchmaker_start(&mm, 0) == 0);
+    uint16_t port = smac_matchmaker_port(&mm);
+    CHECK(port > 0);
+
+    int done[2];
+    CHECK(pipe(done) == 0);
+    pid_t child = fork();
+    CHECK(child >= 0);
+    if (child == 0) {
+        close(done[1]);
+        struct pollfd stop = {.fd = done[0], .events = POLLIN};
+        int rc;
+        while ((rc = poll(&stop, 1, 0)) == 0) {
+            if (smac_matchmaker_poll(&mm, 5) != 0) break;
+        }
+        smac_matchmaker_stop(&mm);
+        close(done[0]);
+        _exit(rc == 1 && (stop.revents & POLLHUP) ? EXIT_SUCCESS : EXIT_FAILURE);
+    }
+    CHECK(close(done[0]) == 0);
+    smac_matchmaker_stop(&mm);
+
+    const char *host = "127.0.0.1";
+    smac_mm_room rooms[SMAC_MATCHMAKER_MAX_ROOMS];
+    size_t count;
+    uint32_t id = 0;
+    char token[SMAC_MATCHMAKER_TOKEN_LEN + 1];
+    char wrong_token[SMAC_MATCHMAKER_TOKEN_LEN + 1];
+    CHECK(smac_matchmaker_register(host, port, 7744, 2, 7, "smax", "Chiron Room",
+                                   &id, token, sizeof token) == 0);
+    CHECK(id != 0);
+    memcpy(wrong_token, token, sizeof wrong_token);
+    wrong_token[0] = token[0] == '0' ? '1' : '0';
+    CHECK(smac_matchmaker_list(host, port, rooms, COUNT(rooms), &count) == 0);
+    CHECK(count == 1);
+    CHECK(rooms[0].id == id && strcmp(rooms[0].host, host) == 0);
+    CHECK(rooms[0].port == 7744 && rooms[0].cur_players == 2 && rooms[0].max_players == 7);
+    CHECK(strcmp(rooms[0].ruleset, "smax") == 0 && strcmp(rooms[0].name, "Chiron Room") == 0);
+    CHECK(smac_matchmaker_heartbeat(host, port, id, wrong_token, 3) != 0);
+    CHECK(smac_matchmaker_unregister(host, port, id, wrong_token) != 0);
+    CHECK(smac_matchmaker_heartbeat(host, port, id, token, 3) == 0);
+    CHECK(smac_matchmaker_list(host, port, rooms, COUNT(rooms), &count) == 0);
+    CHECK(count == 1 && rooms[0].id == id && rooms[0].cur_players == 3);
+    CHECK(smac_matchmaker_unregister(host, port, id, token) == 0);
+    CHECK(smac_matchmaker_list(host, port, rooms, COUNT(rooms), &count) == 0);
+    CHECK(count == 0);
+
+    CHECK(close(done[1]) == 0);
+    int status;
+    CHECK(waitpid(child, &status, 0) == child);
+    CHECK(WIFEXITED(status) && WEXITSTATUS(status) == EXIT_SUCCESS);
+}
+#endif
+
+static void test_matchmaker_loopback(void) {
+    smac_matchmaker mm;
+    CHECK(smac_matchmaker_start(&mm, 0) == 0);
+    uint16_t port = smac_matchmaker_port(&mm);
+    CHECK(port > 0);
+
+    smac_sys_sock sock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    intptr_t fd = (intptr_t)sock;
+    CHECK(fd != SMAC_SOCK_BAD);
+    CHECK(smac_net_i_nonblock(sock) == 0);
+    struct sockaddr_in addr = {0};
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(port);
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (connect(sock, (struct sockaddr *)&addr, sizeof addr) != 0) {
+        CHECK(smac_net_i_wouldblock());
+        int writable, error;
+        CHECK(smac_net_i_poll1(fd, 0, 1, 2000, NULL, &writable, &error) == 1);
+        CHECK(writable && !error);
+        socklen_t len = sizeof error;
+        CHECK(getsockopt(sock, SOL_SOCKET, SO_ERROR, (char *)&error, &len) == 0);
+        CHECK(error == 0);
+    }
+
+    const char *registration = "REGISTER 7744 2 7 smax Chiron Room\n";
+    char reply[256], expected[256], command[64];
+    char token[SMAC_MATCHMAKER_TOKEN_LEN + 1];
+    char wrong_token[SMAC_MATCHMAKER_TOKEN_LEN + 1];
+    uint32_t id;
+    matchmaker_exchange(&mm, sock, registration, 1, reply, sizeof reply);
+    CHECK(sscanf(reply, "OK %" SCNu32 " %16s", &id, token) == 2 && id != 0);
+    CHECK(strlen(token) == SMAC_MATCHMAKER_TOKEN_LEN &&
+          strspn(token, "0123456789abcdef") == SMAC_MATCHMAKER_TOKEN_LEN);
+    snprintf(expected, sizeof expected, "OK %" PRIu32 " %s\n", id, token);
+    CHECK(strcmp(reply, expected) == 0);
+    memcpy(wrong_token, token, sizeof wrong_token);
+    wrong_token[0] = token[0] == '0' ? '1' : '0';
+
+    matchmaker_exchange(&mm, sock, "LIST\n", 2, reply, sizeof reply);
+    snprintf(expected, sizeof expected,
+             "ROOMS 1\nROOM %" PRIu32 " 127.0.0.1 7744 2 7 smax Chiron Room\n", id);
+    CHECK(strcmp(reply, expected) == 0);
+    CHECK(strstr(reply, token) == NULL);
+
+    snprintf(command, sizeof command, "HEARTBEAT %" PRIu32 " %s\n", id, wrong_token);
+    matchmaker_exchange(&mm, sock, command, 1, reply, sizeof reply);
+    CHECK(strcmp(reply, "ERR unauthorized\n") == 0);
+    snprintf(command, sizeof command, "UNREGISTER %" PRIu32 " %s\n", id, wrong_token);
+    matchmaker_exchange(&mm, sock, command, 1, reply, sizeof reply);
+    CHECK(strcmp(reply, "ERR unauthorized\n") == 0);
+    snprintf(command, sizeof command, "HEARTBEAT %" PRIu32 " %s\n", id, token);
+    matchmaker_exchange(&mm, sock, command, 1, reply, sizeof reply);
+    CHECK(strcmp(reply, "OK\n") == 0);
+
+    matchmaker_exchange(&mm, sock, "FOOBAR\n", 1, reply, sizeof reply);
+    CHECK(strcmp(reply, "ERR bad_request\n") == 0);
+
+    char oversized[302];
+    memset(oversized, 'A', 300);
+    oversized[300] = '\n';
+    oversized[301] = '\0';
+    matchmaker_exchange(&mm, sock, oversized, 1, reply, sizeof reply);
+    CHECK(strcmp(reply, "ERR line_too_long\n") == 0);
+
+    snprintf(command, sizeof command, "UNREGISTER %" PRIu32 " %s\n", id, token);
+    matchmaker_exchange(&mm, sock, command, 1, reply, sizeof reply);
+    CHECK(strcmp(reply, "OK\n") == 0);
+    matchmaker_exchange(&mm, sock, "LIST\n", 1, reply, sizeof reply);
+    CHECK(strcmp(reply, "ROOMS 0\n") == 0);
+
+    for (size_t i = 0; i < SMAC_MATCHMAKER_MAX_ROOMS; ++i) {
+        if (i == SMAC_MATCHMAKER_MAX_ROOMS_PER_HOST) {
+            matchmaker_exchange(&mm, sock, registration, 1, reply, sizeof reply);
+            CHECK(strcmp(reply, "ERR quota\n") == 0);
+            mm.max_rooms_per_host = SMAC_MATCHMAKER_MAX_ROOMS;
+        }
+        matchmaker_exchange(&mm, sock, registration, 1, reply, sizeof reply);
+        CHECK(sscanf(reply, "OK %" SCNu32 " %16s", &id, token) == 2 && id != 0);
+        CHECK(strlen(token) == SMAC_MATCHMAKER_TOKEN_LEN &&
+              strspn(token, "0123456789abcdef") == SMAC_MATCHMAKER_TOKEN_LEN);
+        snprintf(expected, sizeof expected, "OK %" PRIu32 " %s\n", id, token);
+        CHECK(strcmp(reply, expected) == 0);
+    }
+    matchmaker_exchange(&mm, sock, registration, 1, reply, sizeof reply);
+    CHECK(strcmp(reply, "ERR full\n") == 0);
+
+    /* Refresh the first room so all rooms expire even across a clock tick. */
+    snprintf(command, sizeof command, "HEARTBEAT %" PRIu32 " %s\n",
+             mm.rooms[0].id, mm.rooms[0].token);
+    matchmaker_exchange(&mm, sock, command, 1, reply, sizeof reply);
+    CHECK(strcmp(reply, "OK\n") == 0);
+    smac_matchmaker_expire(&mm, mm.rooms[0].last_seen_sec + mm.ttl_sec + 1);
+    matchmaker_exchange(&mm, sock, "LIST\n", 1, reply, sizeof reply);
+    CHECK(strcmp(reply, "ROOMS 0\n") == 0);
+
+    smac_net_i_close(&fd);
+    smac_matchmaker_stop(&mm);
+#ifndef _WIN32
+    test_matchmaker_client_api();
+#endif
+}
+
 int main(void) {
     CHECK(smac_net_init() == 0);
 
@@ -444,6 +644,7 @@ int main(void) {
     test_unauthenticated_pre_hello_frames_ignored();
     test_bye_followed_by_welcome_in_same_stream();
     test_chat_length_cap();
+    test_matchmaker_loopback();
 
     smac_net_shutdown();
     return 0;

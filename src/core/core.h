@@ -7,7 +7,7 @@
 
 #include <stddef.h>
 
-#define SMAC_VERSION "0.3.1"
+#define SMAC_VERSION "0.4.0"
 
 /* Engine version string ("major.minor.patch"). */
 const char *smac_version(void);

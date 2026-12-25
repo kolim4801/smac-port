@@ -65,13 +65,19 @@ void smac_ui_clear_audio_evts(smac_ui_state *ui)
     if (ui) ui->audio_evt_count = 0;
 }
 
+static int split_active(const smac_ui_state *ui, unsigned vw)
+{
+    return ui && ui->prefs.split_screen && ui->screen == SMAC_UI_SCREEN_MAP &&
+           vw >= 640u && ui->viewer_faction != 0 && ui->viewer_faction < SMAC_SIM_MAX_FACTIONS;
+}
+
 int smac_ui_gpu_zoom_params(const smac_ui_state *ui, const smac_ui_layout *lay,
                             unsigned vw, unsigned vh, float alpha,
                             unsigned *out_map_h, float *out_zscale,
                             int *out_src_x, int *out_src_y,
                             int *out_src_w, int *out_src_h) {
     if (!ui || !vw || !vh || vw > (unsigned)INT_MAX || vh > (unsigned)INT_MAX ||
-        !ui->gpu_zoom_preview || !ui->cam_smooth_enabled || ui->screen != SMAC_UI_SCREEN_MAP ||
+        split_active(ui, vw) || !ui->gpu_zoom_preview || !ui->cam_smooth_enabled || ui->screen != SMAC_UI_SCREEN_MAP ||
         ui->radial_open || ui->cheat_sheet_open || ui->editor_paint_mode ||
         !(ui->cam_zoom_tw > 0.0f) || ui->cam_zoom_base_tw < 40u) return 0;
     smac_ui_layout tmp_lay;
@@ -1133,10 +1139,14 @@ static int handle_active_screen_event(smac_ui_state *ui, smac_world *w, smac_sea
                 smac_ui_unzoom_map_point(ui, &lay, ui->viewport_w, ui->viewport_h, px, py, &bx, &by);
                 if (px >= 0 && px < (int32_t)ui->viewport_w && py >= 0 && py < (int32_t)ui->viewport_h &&
                     bx >= 0 && bx < (int32_t)ui->viewport_w && by >= lay.top_bar.h && by < lay.bottom_bar.y &&
-                    !(ui->show_minimap && smac_ui_rect_contains(&lay.minimap, bx, by))) {
+                    !(!split_active(ui, ui->viewport_w) && ui->show_minimap && smac_ui_rect_contains(&lay.minimap, bx, by))) {
                     smac_iso_camera cam;
+                    unsigned pick_vw = ui->viewport_w;
+                    if (split_active(ui, ui->viewport_w))
+                        pick_vw /= 2u;
                     smac_ui_display_camera(ui, &lay, ui->viewport_w, ui->viewport_h, &cam);
-                    valid = smac_iso_pick_tile(w, &cam, ui->viewer_faction, ui->viewport_w, ui->viewport_h, bx, by, &hx, &hy) == 0;
+                    if (bx < (int32_t)pick_vw)
+                        valid = smac_iso_pick_tile(w, &cam, ui->viewer_faction, pick_vw, ui->viewport_h, bx, by, &hx, &hy) == 0;
                 }
             }
             int changed = valid != ui->hover_valid || (valid && (hx != ui->hover_x || hy != ui->hover_y));
@@ -1400,7 +1410,7 @@ static int handle_active_screen_event(smac_ui_state *ui, smac_world *w, smac_sea
         }
         for (unsigned i = 0; i < SMAC_UI_BAR_COUNT; ++i)
             if (smac_ui_rect_contains(&lay.bar_buttons[i], px, py)) return bar_action(ui, w, seats, i);
-        if (ui->show_minimap && smac_ui_rect_contains(&lay.minimap, bx, by)) {
+        if (!split_active(ui, ui->viewport_w) && ui->show_minimap && smac_ui_rect_contains(&lay.minimap, bx, by)) {
             int32_t width = lay.minimap.w - 2, height = lay.minimap.h - 2;
             uint32_t cols = w->axis_x / 2u, rows = w->axis_y;
             if (width > 0 && height > 0 && cols && rows) {
@@ -1417,10 +1427,15 @@ static int handle_active_screen_event(smac_ui_state *ui, smac_world *w, smac_sea
             return 1;
         }
         smac_iso_camera cam;
+        unsigned pick_vw = ui->viewport_w;
+        if (split_active(ui, ui->viewport_w)) {
+            pick_vw /= 2u;
+            if (bx >= (int32_t)pick_vw) return 0;
+        }
         smac_ui_display_camera(ui, &lay, ui->viewport_w, ui->viewport_h, &cam);
         if (px < 0 || px >= (int32_t)ui->viewport_w || py < 0 || py >= (int32_t)ui->viewport_h ||
             by < lay.top_bar.h || by >= lay.bottom_bar.y ||
-            smac_iso_pick_tile(w, &cam, ui->viewer_faction, ui->viewport_w,
+            smac_iso_pick_tile(w, &cam, ui->viewer_faction, pick_vw,
                                ui->viewport_h, bx, by, &x, &y)) return 0;
         return activate_tile(ui, w, seats, x, y);
     }

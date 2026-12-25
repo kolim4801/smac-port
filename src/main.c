@@ -12,6 +12,7 @@
 #include "core/replay.h"
 #include "core/rng.h"
 #include "input/input.h"
+#include "net/matchmaker.h"
 #include "net/pbem.h"
 #include "net/net_mp.h"
 #include "platform/platform.h"
@@ -24,11 +25,41 @@
 #include <errno.h>
 #include <inttypes.h>
 #include <math.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+static volatile sig_atomic_t g_mm_stop = 0;
+
+static void on_mm_sig(int sig)
+{
+  (void)sig;
+  g_mm_stop = 1;
+}
+
 struct app {
+  char lobby_ip[64];
+  uint16_t lobby_port;
+  uint16_t lobby_game_port;
+  char lobby_ruleset[8];
+  char lobby_room_name[48];
+  uint32_t lobby_room_id;
+  char lobby_token[SMAC_MATCHMAKER_TOKEN_LEN + 1];
+  uint64_t next_lobby_hb_ms;
+  uint8_t hb_cur_players;
+  uint8_t last_hb_players;
+  SDL_Thread *hb_thread;
+  SDL_atomic_t hb_running;
+  uint16_t hb_port;
+  uint16_t hb_game_port;
+  char hb_ruleset[8];
+  char hb_room_name[48];
+  uint32_t hb_room_id;
+  char hb_token[SMAC_MATCHMAKER_TOKEN_LEN + 1];
+  uint32_t hb_new_room_id;
+  char hb_new_token[SMAC_MATCHMAKER_TOKEN_LEN + 1];
+  uint8_t hb_reregistered;
   struct smac_renderer *ren;
   struct smac_scene scene;
   struct smac_input *input;
@@ -268,11 +299,66 @@ static void on_event(void *user, const void *sdl_event)
   }
 }
 
+static int lobby_hb_worker(void *userdata)
+{
+  struct app *a = userdata;
+  a->hb_reregistered = 0;
+  if (smac_matchmaker_heartbeat(a->lobby_ip, a->hb_port,
+                               a->hb_room_id, a->hb_token, a->hb_cur_players) != 0) {
+    smac_log(SMAC_LOG_WARN, "matchmaker", "failed to refresh lobby room %u",
+             (unsigned)a->hb_room_id);
+    if (smac_matchmaker_register(a->lobby_ip, a->hb_port, a->hb_game_port,
+                                a->hb_cur_players, 7, a->hb_ruleset, a->hb_room_name,
+                                &a->hb_new_room_id, a->hb_new_token,
+                                sizeof a->hb_new_token) == 0) {
+      a->hb_reregistered = 1;
+      smac_log(SMAC_LOG_INFO, "matchmaker", "re-registered lobby room %u",
+               (unsigned)a->hb_new_room_id);
+    }
+  }
+  SDL_AtomicSet(&a->hb_running, 0);
+  return 0;
+}
+
+static void reap_lobby_hb(struct app *a)
+{
+  if (a->hb_thread) {
+    SDL_WaitThread(a->hb_thread, NULL);
+    a->hb_thread = NULL;
+    if (a->hb_reregistered) {
+      a->lobby_room_id = a->hb_new_room_id;
+      memcpy(a->lobby_token, a->hb_new_token, sizeof a->lobby_token);
+      a->hb_reregistered = 0;
+    }
+  }
+}
+
 static void on_tick(void *user, uint32_t index)
 {
   struct app *a = user;
   smac_input_event ev;
 
+  if (a->lobby_room_id != 0 && SDL_AtomicGet(&a->hb_running) == 0) {
+    reap_lobby_hb(a);
+    uint64_t now = SDL_GetTicks64();
+    uint8_t cur = (a->has_session && a->session.ui.mp_peer_count > 0)
+                    ? a->session.ui.mp_peer_count : 1u;
+    if (cur > 7u) cur = 7u;
+    if (now >= a->next_lobby_hb_ms || cur != a->last_hb_players) {
+      a->hb_port = a->lobby_port;
+      a->hb_game_port = a->lobby_game_port;
+      memcpy(a->hb_ruleset, a->lobby_ruleset, sizeof a->hb_ruleset);
+      memcpy(a->hb_room_name, a->lobby_room_name, sizeof a->hb_room_name);
+      a->hb_room_id = a->lobby_room_id;
+      a->hb_cur_players = cur;
+      memcpy(a->hb_token, a->lobby_token, sizeof a->hb_token);
+      SDL_AtomicSet(&a->hb_running, 1);
+      a->hb_thread = SDL_CreateThread(lobby_hb_worker, "smac-mm-hb", a);
+      if (!a->hb_thread) SDL_AtomicSet(&a->hb_running, 0);
+      else a->last_hb_players = cur;
+      a->next_lobby_hb_ms = now + 30000u;
+    }
+  }
   apply_pending_resize(a);
   (void)index;
   if (a->has_session) {
@@ -406,7 +492,9 @@ static void on_render(void *user, double alpha)
     }
     const smac_ui_state *ui = &a->session.ui;
     float a_clamped = (float)fmax(0.0, fmin(1.0, alpha));
-    int gpu_zoom_on = !s->movie.active && smac_ui_gpu_zoom_params(ui, NULL, vw, vh, a_clamped,
+    int split_map = ui->prefs.split_screen && ui->screen == SMAC_UI_SCREEN_MAP &&
+                    vw >= 640u && ui->viewer_faction != 0 && ui->viewer_faction < SMAC_SIM_MAX_FACTIONS;
+    int gpu_zoom_on = !split_map && !s->movie.active && smac_ui_gpu_zoom_params(ui, NULL, vw, vh, a_clamped,
                                                                   NULL, NULL, NULL, NULL, NULL, NULL);
     int interp_active = ui->cam_smooth_enabled && ui->screen == SMAC_UI_SCREEN_MAP &&
                         !a->session.movie.active &&
@@ -542,6 +630,8 @@ static void usage(FILE *out)
           "  -h, --help         this help\n"
   "  --host [PORT]      host LAN multiplayer server (default port: 7744)\n"
   "  --join HOST[:PORT] join LAN multiplayer host\n"
+  "  --matchmaker [PORT] run standalone lobby matchmaker server (default port: 7746)\n"
+  "  --lobby HOST[:PORT] query lobby room list (or register room with --host)\n"
   "  --player-name NAME multiplayer commander name\n"
   "  --pbem-export FILE export current turn to .smacpbem file\n"
   "  --pbem-import FILE import .smacpbem turn file\n"
@@ -561,6 +651,7 @@ static void usage(FILE *out)
           "  --scenario PATH    scenario/save path (relative to data-dir or absolute)\n"
           "  --generate         generate a world (requires --data-dir, excludes --map and --scenario)\n"
           "  --reveal           reveal the full map\n"
+          "  --split-screen     show two side-by-side map views\n"
           "  --world-size N     generated world size (0..4, default: 2)\n"
           "  --ocean N          generated ocean level (0..2, default: 1)\n"
           "  --erosion N        generated erosion level (0..2, default: 1)\n"
@@ -752,10 +843,15 @@ int main(int argc, char **argv)
   int have_seed = 0;
   int smart_ai = 0;
   int bugfix_rules = 0;
+  int split_screen = 0;
   int mp_host_mode = 0;
   int mp_join_mode = 0;
   uint16_t mp_port = 0;
   char mp_host_addr[64] = {0};
+  int matchmaker_mode = 0;
+  uint16_t matchmaker_port = SMAC_MATCHMAKER_DEFAULT_PORT;
+  char lobby_host[256] = {0};
+  uint16_t lobby_port = SMAC_MATCHMAKER_DEFAULT_PORT;
   const char *pbem_export_path = NULL;
   const char *pbem_import_path = NULL;
   const char *pbem_pass = NULL;
@@ -810,6 +906,44 @@ int main(int argc, char **argv)
     if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
       usage(stdout);
       return 0;
+    }
+    if (strcmp(argv[i], "--matchmaker") == 0) {
+      matchmaker_mode = 1;
+      matchmaker_port = SMAC_MATCHMAKER_DEFAULT_PORT;
+      if (i + 1 < argc && isdigit((unsigned char)argv[i + 1][0])) {
+        uint32_t p;
+        if (!parse_u32(argv[++i], &p) || p < 1 || p > 65535) {
+          fprintf(stderr, "smacport: invalid matchmaker port: %s\n", argv[i]);
+          return 2;
+        }
+        matchmaker_port = (uint16_t)p;
+      }
+      continue;
+    }
+    if (strcmp(argv[i], "--lobby") == 0) {
+      if (++i >= argc || argv[i][0] == '-') {
+        fprintf(stderr, "smacport: --lobby needs host[:port]\n");
+        return 2;
+      }
+      const char *addr = argv[i];
+      size_t host_len = strcspn(addr, ":");
+      if (host_len == 0 || host_len >= sizeof lobby_host) {
+        fprintf(stderr, "smacport: invalid lobby host: %s\n", addr);
+        return 2;
+      }
+      lobby_port = SMAC_MATCHMAKER_DEFAULT_PORT;
+      if (addr[host_len] == ':') {
+        const char *port = addr + host_len + 1;
+        uint32_t p;
+        if (!isdigit((unsigned char)*port) || !parse_u32(port, &p) || p < 1 || p > 65535) {
+          fprintf(stderr, "smacport: invalid lobby port: %s\n", port);
+          return 2;
+        }
+        lobby_port = (uint16_t)p;
+      }
+      memcpy(lobby_host, addr, host_len);
+      lobby_host[host_len] = '\0';
+      continue;
     }
     if (strcmp(argv[i], "--host") == 0) {
       uint64_t p;
@@ -893,6 +1027,10 @@ int main(int argc, char **argv)
     }
     if (strcmp(argv[i], "--reveal") == 0) {
       scfg.reveal_map = 1;
+      continue;
+    }
+    if (strcmp(argv[i], "--split-screen") == 0) {
+      split_screen = 1;
       continue;
     }
     if (strcmp(argv[i], "--no-landmarks") == 0) {
@@ -1071,6 +1209,10 @@ int main(int argc, char **argv)
     return 2;
   }
 
+  if (matchmaker_mode && (mp_host_mode || mp_join_mode || lobby_host[0])) {
+    fprintf(stderr, "smacport: --matchmaker cannot be combined with --host, --join or --lobby\n");
+    return 2;
+  }
   if (mp_host_mode && mp_join_mode) {
     fprintf(stderr, "smacport: --host and --join are mutually exclusive\n");
     return 2;
@@ -1122,6 +1264,41 @@ int main(int argc, char **argv)
     return 1;
 
   print_banner();
+
+  if (matchmaker_mode) {
+    smac_matchmaker mm;
+    if (smac_matchmaker_start(&mm, matchmaker_port) != 0) {
+      smac_log(SMAC_LOG_ERROR, "matchmaker", "failed to listen on port %u",
+               (unsigned)matchmaker_port);
+      return 1;
+    }
+    printf("matchmaker listening on port %u\n", (unsigned)smac_matchmaker_port(&mm));
+    fflush(stdout);
+    signal(SIGINT, on_mm_sig);
+    signal(SIGTERM, on_mm_sig);
+    while (!g_mm_stop && smac_matchmaker_poll(&mm, 100) == 0) {}
+    smac_matchmaker_stop(&mm);
+    return 0;
+  }
+
+  if (lobby_host[0] && !mp_host_mode && !mp_join_mode && scfg.data_dir == NULL) {
+    smac_mm_room rooms[SMAC_MATCHMAKER_MAX_ROOMS];
+    size_t count;
+    if (smac_matchmaker_list(lobby_host, lobby_port, rooms, SMAC_MATCHMAKER_MAX_ROOMS, &count) != 0) {
+      smac_log(SMAC_LOG_ERROR, "matchmaker", "failed to list rooms at %s:%u",
+               lobby_host, (unsigned)lobby_port);
+      return 1;
+    }
+    printf("rooms=%zu\n", count);
+    for (size_t i = 0; i < count; ++i) {
+      const smac_mm_room *room = &rooms[i];
+      printf("room id=%u host=%s port=%u players=%u/%u ruleset=%s name=%s\n",
+             (unsigned)room->id, room->host, (unsigned)room->port,
+             (unsigned)room->cur_players, (unsigned)room->max_players,
+             room->ruleset, room->name);
+    }
+    return 0;
+  }
 
   /* L0-5: the determinism gate is headless and present-free — it runs (and
    * exits) before any window/video bring-up. */
@@ -1180,6 +1357,29 @@ int main(int argc, char **argv)
       goto cleanup;
     }
     a.has_session = 1;
+    if (split_screen) a.session.ui.prefs.split_screen = 1;
+    if (lobby_host[0] && mp_host_mode) {
+      a.lobby_game_port = mp_port;
+      snprintf(a.lobby_ruleset, sizeof a.lobby_ruleset, "%s",
+               scfg.use_expansion ? "smax" : "smac");
+      snprintf(a.lobby_room_name, sizeof a.lobby_room_name, "%s",
+               mp_player_name[0] ? mp_player_name : "SMAC Host");
+      if (smac_matchmaker_resolve_ipv4(lobby_host, a.lobby_ip) != 0) {
+        smac_log(SMAC_LOG_WARN, "matchmaker", "failed to resolve lobby host %s", lobby_host);
+      } else if (smac_matchmaker_register(a.lobby_ip, lobby_port, mp_port, 1, 7,
+                                   a.lobby_ruleset, a.lobby_room_name,
+                                   &a.lobby_room_id, a.lobby_token,
+                                   sizeof a.lobby_token) == 0) {
+        a.lobby_port = lobby_port;
+        a.last_hb_players = 1u;
+        a.next_lobby_hb_ms = SDL_GetTicks64() + 30000u;
+        smac_log(SMAC_LOG_INFO, "matchmaker", "registered lobby room %u",
+                 (unsigned)a.lobby_room_id);
+      } else {
+        smac_log(SMAC_LOG_WARN, "matchmaker", "failed to register room at %s:%u",
+                 lobby_host, (unsigned)lobby_port);
+      }
+    }
 
     if (pbem_import_path) {
       uint8_t *buf = NULL;
@@ -1300,6 +1500,10 @@ int main(int argc, char **argv)
   smac_log(SMAC_LOG_INFO, "input", "%u commands routed",
            (unsigned)a.input_events);
 cleanup:
+  reap_lobby_hb(&a);
+  if (a.lobby_room_id != 0)
+    (void)smac_matchmaker_unregister(a.lobby_ip, a.lobby_port,
+                                    a.lobby_room_id, a.lobby_token);
   if (a.audio_dev != 0) {
     SDL_PauseAudioDevice(a.audio_dev, 1);
     SDL_CloseAudioDevice(a.audio_dev);

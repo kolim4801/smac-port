@@ -2,7 +2,7 @@
 # smacport build: C11, CMake + Ninja, family warn level (swat3-port L0-1 style).
 # The src/ tree mirrors MASTER-PLAN.md §3 1:1 — one static lib per module.
 cmake_minimum_required(VERSION 3.20)
-project(smacport VERSION 0.3.1 LANGUAGES C)
+project(smacport VERSION 0.4.0 LANGUAGES C)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -425,7 +425,8 @@ target_link_libraries(smac_vfs PUBLIC smac_core)
 target_sources(smac_audio PRIVATE src/audio/amb_sched.c)
 target_link_libraries(smac_audio PUBLIC smac_fmt smac_vfs smac_core ${SMAC_MATH_LIB})
 
-add_library(smac_net STATIC src/net/pbem.c src/net/net_mp.c src/net/net_client.c src/net/net_host.c)
+add_library(smac_net STATIC src/net/pbem.c src/net/net_mp.c src/net/net_client.c src/net/net_host.c
+                           src/net/matchmaker.c)
 target_include_directories(smac_net PUBLIC src)
 target_link_libraries(smac_net PUBLIC smac_sim smac_core)
 if(WIN32)

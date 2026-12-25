@@ -615,7 +615,7 @@ static void draw_bars(canvas c, const smac_ui_layout *lay, const smac_ui_state *
     int32_t status_w = smac_iso_measure_text(c.assets, status);
     if (status_w && status_w + smac_iso_measure_text(c.assets, s) + 24 <= top.w)
         label(c, (smac_ui_rect){top.x + top.w - status_w - 6, top.y + 1,
-                              status_w, top.h - 2}, status, 0);
+                               status_w, top.h - 2}, status, 0);
 
     panel(c, bottom, steel, edge);
     const smac_sim_unit *u = smac_ui_find_unit(w, ui->selected_unit_id);
@@ -2706,6 +2706,117 @@ static void draw_modal(canvas c, smac_ui_state *ui, const smac_world *w)
     }
 }
 
+static int render_split_map(canvas c, const smac_ui_state *ui, const smac_world *w,
+                            const smac_iso_camera *base_cam, uint8_t left_id, uint8_t left_viewer,
+                            int32_t badge_y, int32_t top_bar_h)
+{
+    unsigned left_w = c.vw / 2u;
+    unsigned right_w = c.vw - left_w;
+    uint32_t *tmp_fb = calloc((size_t)right_w * c.vh, sizeof *tmp_fb);
+    if (!tmp_fb) return -1;
+
+    smac_iso_camera left_cam = *base_cam;
+    left_cam.hover_valid = 0;
+    if (smac_iso_render_world(w, c.assets, &left_cam, left_viewer,
+                              ui->cursor_x, ui->cursor_y, tmp_fb, left_w, c.vh)) {
+        free(tmp_fb);
+        return -1;
+    }
+    for (unsigned y = 0; y < c.vh; ++y)
+        memcpy(c.fb + (size_t)y * c.vw, tmp_fb + (size_t)y * left_w,
+               left_w * sizeof *tmp_fb);
+
+    uint8_t right_id = 0;
+    if (!ui->mp_mode) {
+        for (unsigned step = 1; step <= SMAC_SIM_MAX_FACTIONS - 1u; ++step) {
+            uint8_t cand = (uint8_t)(((left_id - 1u + step) % (SMAC_SIM_MAX_FACTIONS - 1u)) + 1u);
+            if (cand != left_id && w->factions[cand].active && w->factions[cand].is_human) {
+                right_id = cand;
+                break;
+            }
+        }
+    }
+    smac_iso_camera right_cam = *base_cam;
+    right_cam.hover_valid = 0;
+    right_cam.hide_unit_id = 0;
+    uint8_t right_viewer = left_viewer;
+    int32_t right_cursor_x = ui->cursor_x, right_cursor_y = ui->cursor_y;
+    if (right_id) {
+        right_viewer = ui->reveal_map ? 0 : right_id;
+        right_cursor_x = right_cursor_y = -1;
+        right_cam.pan_px_x = right_cam.pan_px_y = 0;
+        if (ui->split_cam_init) {
+            right_cam.center_x = ui->split_cam_x;
+            right_cam.center_y = ui->split_cam_y;
+        } else {
+            size_t i;
+            for (i = 0; i < w->base_count; ++i) {
+                const smac_sim_base *b = &w->bases[i];
+                if (b->alive && b->faction_id == right_id) {
+                    right_cam.center_x = b->x;
+                    right_cam.center_y = b->y;
+                    break;
+                }
+            }
+            if (i == w->base_count) {
+                for (i = 0; i < w->unit_count; ++i) {
+                    const smac_sim_unit *u = &w->units[i];
+                    if (u->alive && u->faction_id == right_id) {
+                        right_cam.center_x = u->x;
+                        right_cam.center_y = u->y;
+                        break;
+                    }
+                }
+            }
+        }
+    } else {
+        uint8_t step = base_cam->zoom_step > 0 ? base_cam->zoom_step - 1u : 0u;
+        smac_ui_set_zoom_step(&right_cam, step);
+    }
+
+    /* Each world render resets these flags. Preserve redraw requests from both panes. */
+    uint8_t water_anim = c.assets->last_frame_has_water_anim;
+    uint8_t mono_anim = c.assets->last_frame_has_mono_anim;
+    uint8_t unit_anim = c.assets->last_frame_has_unit_anim;
+    uint8_t cursor_visible = c.assets->last_frame_cursor_visible;
+    uint8_t bake_deferred = c.assets->voxel_bake_deferred;
+    memset(tmp_fb, 0, (size_t)right_w * c.vh * sizeof *tmp_fb);
+    if (smac_iso_render_world(w, c.assets, &right_cam, right_viewer,
+                              right_cursor_x, right_cursor_y, tmp_fb, right_w, c.vh)) {
+        free(tmp_fb);
+        return -1;
+    }
+    c.assets->last_frame_has_water_anim |= water_anim;
+    c.assets->last_frame_has_mono_anim |= mono_anim;
+    c.assets->last_frame_has_unit_anim |= unit_anim;
+    c.assets->last_frame_cursor_visible |= cursor_visible;
+    c.assets->voxel_bake_deferred |= bake_deferred;
+    for (unsigned y = 0; y < c.vh; ++y)
+        memcpy(c.fb + (size_t)y * c.vw + left_w, tmp_fb + (size_t)y * right_w,
+               right_w * sizeof *tmp_fb);
+    free(tmp_fb);
+
+    unsigned pane_h = (base_cam->clip_h > 0 && base_cam->clip_h < c.vh) ? base_cam->clip_h : c.vh;
+    smac_iso_draw_rect(c.fb, c.vw, c.vh, (int32_t)left_w - 1, top_bar_h, 1, (int32_t)pane_h - top_bar_h, edge);
+    smac_iso_draw_rect(c.fb, c.vw, c.vh, (int32_t)left_w, top_bar_h, 1, (int32_t)pane_h - top_bar_h, focus);
+    smac_ui_rect left_badge = {4, badge_y, (int32_t)left_w - 10, 20};
+    smac_ui_rect right_badge = {(int32_t)left_w + 4, badge_y, (int32_t)right_w - 10, 20};
+    char name[SMAC_RULES_MAX_NAME + 24];
+    const char *formal_name = w->factions[left_id].formal_name;
+    snprintf(name, sizeof name, "P%u %s", (unsigned)left_id, *formal_name ? formal_name : "Player");
+    panel(c, left_badge, steel, edge);
+    draw_label_ex(c.assets, SMAC_ISO_FONT_BOLD, c.fb, c.vw, c.vh, left_badge, name, 1, ink);
+    if (right_id) {
+        formal_name = w->factions[right_id].formal_name;
+        snprintf(name, sizeof name, "P%u %s", (unsigned)right_id, *formal_name ? formal_name : "Player");
+    } else {
+        snprintf(name, sizeof name, "P%u OVERVIEW", (unsigned)left_id);
+    }
+    panel(c, right_badge, steel, focus);
+    draw_label_ex(c.assets, SMAC_ISO_FONT_BOLD, c.fb, c.vw, c.vh, right_badge, name, 1, ink);
+    return 0;
+}
+
 int smac_ui_render(smac_ui_state *ui, const smac_world *w, smac_iso_assets *assets,
                    uint32_t *fb, unsigned vw, unsigned vh)
 {
@@ -2747,6 +2858,8 @@ int smac_ui_render(smac_ui_state *ui, const smac_world *w, smac_iso_assets *asse
                   reconnect ? "Reconnect device and press SELECT" : "Confirm to begin turn", 1);
             button(c, lay.handover_ready_btn, reconnect ? "RECONNECT" : "READY", 0);
         } else {
+            int split = ui->prefs.split_screen && ui->screen == SMAC_UI_SCREEN_MAP &&
+                        vw >= 640u && id != 0 && id < SMAC_SIM_MAX_FACTIONS;
             smac_iso_camera cam;
             if (ui->cam_smooth_enabled) {
                 float a = fmaxf(0.0f, fminf(1.0f, ui->render_alpha));
@@ -2768,7 +2881,7 @@ int smac_ui_render(smac_ui_state *ui, const smac_world *w, smac_iso_assets *asse
             cam.anim_tick = ui->anim_tick;
             cam.show_yields = ui->prefs.show_yields;
             cam.colony_preview = ui->prefs.colony_preview;
-            if (ui->anim_unit_id && ui->anim_duration_ms > 0 && ui->anim_progress_ms < ui->anim_duration_ms &&
+            if (!split && ui->anim_unit_id && ui->anim_duration_ms > 0 && ui->anim_progress_ms < ui->anim_duration_ms &&
                 smac_ui_find_unit(w, ui->anim_unit_id))
                 cam.hide_unit_id = ui->anim_unit_id;
             if (lay.has_console && assets->console_bezel.rgba && lay.console_panel.h > 0) {
@@ -2781,15 +2894,18 @@ int smac_ui_render(smac_ui_state *ui, const smac_world *w, smac_iso_assets *asse
                        (unsigned)lay.bottom_bar.y < vh) {
                 cam.clip_h = (uint16_t)lay.bottom_bar.y;
             }
-            if (smac_iso_render_world(w, assets, &cam, map_viewer, ui->cursor_x, ui->cursor_y, fb, vw, vh))
+            if (split)
+                ret = render_split_map(c, ui, w, &cam, id, map_viewer,
+                                       lay.top_bar.h > 0 ? lay.top_bar.h + 4 : 4, lay.top_bar.h);
+            else if (smac_iso_render_world(w, assets, &cam, map_viewer, ui->cursor_x, ui->cursor_y, fb, vw, vh))
                 ret = -1;
             if (ret == 0) {
-                draw_unit_fx(c, &lay, ui, w, &cam, map_viewer);
+                if (!split) draw_unit_fx(c, &lay, ui, w, &cam, map_viewer);
                 if (lay.has_console && assets->console_bezel.rgba) {
                     draw_console(c, &lay, ui, w, f, id, map_viewer);
                 } else {
                     draw_bars(c, &lay, ui, w, f);
-                    if (ui->show_minimap) draw_minimap(c, lay.minimap, w, map_viewer, &cam, vh, edge);
+                    if (ui->show_minimap && !split) draw_minimap(c, lay.minimap, w, map_viewer, &cam, vh, edge);
                 }
                 if (ui->screen == SMAC_UI_SCREEN_BASE) {
                     const smac_sim_base *b = smac_ui_find_base(w, ui->open_base_id);

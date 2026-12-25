@@ -140,6 +140,66 @@ static uint64_t pixel_hash(const uint32_t *p, size_t count)
     return h;
 }
 
+static uint64_t region_hash(const uint32_t *fb, unsigned vw, unsigned x0,
+                            unsigned x1, unsigned vh)
+{
+    uint64_t h = UINT64_C(14695981039346656037);
+    for (unsigned y = 0; y < vh; ++y)
+        for (unsigned x = x0; x < x1; ++x)
+            for (unsigned j = 0; j < 4; ++j) {
+                h ^= (fb[(size_t)y * vw + x] >> (j * 8)) & 255u;
+                h *= UINT64_C(1099511628211);
+            }
+    return h;
+}
+
+static int test_split_screen_fow_isolation(void)
+{
+    smac_sim_tile tiles[288] = {0};
+    smac_sim_unit units[2] = {
+        {.alive = 1, .faction_id = 1, .proto_id = 0, .hp = 10, .max_hp = 10, .x = 2, .y = 2},
+        {.alive = 1, .faction_id = 2, .proto_id = 0, .hp = 10, .max_hp = 10, .x = 20, .y = 20}
+    };
+    smac_sim_proto proto = {.active = 1, .speed = 1};
+    smac_world world = {.axis_x = 24, .axis_y = 24, .tiles = tiles, .tile_count = 288,
+                        .units = units, .unit_count = 2, .protos = &proto, .proto_count = 1,
+                        .active_faction = 1};
+    smac_ui_state ui;
+    smac_iso_assets assets;
+    uint32_t *fb = calloc(640u * 480u, sizeof *fb);
+    CHECK(fb != NULL);
+    world.factions[1] = (smac_sim_faction){.active = 1, .is_human = 1, .formal_name = "First"};
+    world.factions[2] = (smac_sim_faction){.active = 1, .is_human = 1, .formal_name = "Second"};
+    for (size_t i = 0; i < world.tile_count; ++i) {
+        int ty = (int)(i / 12u), tx = (int)(i % 12u) * 2 + (ty & 1);
+        tiles[i].altitude_level = 4;
+        if (abs(tx - 2) <= 3 && abs(ty - 2) <= 3) tiles[i].visibility_mask |= 1u << 1;
+        if (abs(tx - 20) <= 3 && abs(ty - 20) <= 3) tiles[i].visibility_mask |= 1u << 2;
+    }
+    smac_sim_tile *tile1 = smac_world_tile_at(&world, 2, 2);
+    smac_sim_tile *tile2 = smac_world_tile_at(&world, 20, 20);
+    CHECK(tile1 && tile2);
+    tile1->items |= SMAC_ITEM_UNIT; tile2->items |= SMAC_ITEM_UNIT;
+    smac_iso_assets_init(&assets);
+    smac_ui_init(&ui, &world, NULL, 640, 480);
+    ui.prefs.split_screen = 1; ui.viewer_faction = 1;
+    ui.cursor_x = 2; ui.cursor_y = 2;
+    ui.cam.center_x = 2; ui.cam.center_y = 2; ui.split_cam_init = 0;
+    CHECK(smac_ui_render(&ui, &world, &assets, fb, 640, 480) == 0);
+    uint64_t left0 = region_hash(fb, 640, 0, 320, 480);
+    uint64_t right0 = region_hash(fb, 640, 320, 640, 480);
+    CHECK(left0 != 0 && right0 != 0 && left0 != right0);
+    units[1].alive = 0; tile2->items &= ~SMAC_ITEM_UNIT;
+    CHECK(smac_ui_render(&ui, &world, &assets, fb, 640, 480) == 0);
+    CHECK(region_hash(fb, 640, 0, 320, 480) == left0);
+    units[1].alive = 1; tile2->items |= SMAC_ITEM_UNIT;
+    units[0].alive = 0; tile1->items &= ~SMAC_ITEM_UNIT;
+    CHECK(smac_ui_render(&ui, &world, &assets, fb, 640, 480) == 0);
+    CHECK(region_hash(fb, 640, 320, 640, 480) == right0);
+    smac_ui_free(&ui); smac_iso_assets_free(&assets); free(fb);
+    return 0;
+}
+
 static int test_base_aerial_modes(void)
 {
     smac_facility facilities[2] = {{.name = "Facility A"}, {.name = "Facility B"}};
@@ -286,6 +346,7 @@ int main(void)
     const char *dir = getenv("SMAC_TEST_DATA_DIR");
     if (test_audio_ring_and_mix() || test_dialog_cap_and_directives() || test_modal_popup() ||
         test_composite_cvr_budget() || test_portrait_flc_inactive() || test_base_aerial_modes() ||
-        test_supply_crawler_convoy() || (dir && *dir && test_owner_corpus(dir))) return 1;
+        test_supply_crawler_convoy() || test_split_screen_fow_isolation() ||
+        (dir && *dir && test_owner_corpus(dir))) return 1;
     return 0;
 }

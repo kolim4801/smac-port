@@ -6,8 +6,7 @@ Status as of 2026-12-09. `ROADMAP.md` is the canonical tracked slice tracker.
 CTest targets in each of Release and ASan, ARM64 cross-build + `qemu-aarch64`,
 MSI Claw `1920x1200@120Hz` Wayland/GLES2, and `check-clean`.
 
-**Scope qualification:** local hotseat for up to 6 humans mixed with AI, lossless plaintext legacy v86 `.sav`/`.SC` interchange, passworded PBEM and peer-hosted LAN. Obfuscated multiplayer legacy `.sav` decoding fails closed until cipher support is available. No central matchmaker
-server, no split-screen, no 7th human; never claim unqualified
+**Scope qualification:** local hotseat for up to 7 humans mixed with AI, lossless plaintext legacy v86 `.sav`/`.SC` interchange, passworded PBEM and peer-hosted LAN, optional side-by-side split-screen, and an optional self-hosted TCP matchmaker (`--matchmaker`/`--lobby`, default port 7746); no hosted central service is operated by the project. Obfuscated multiplayer legacy `.sav` decoding fails closed pending cipher support (`OPEN-006`/`OPEN-017`); never claim unqualified
 “full parity”. `L4-14`/`L5-07` physical Khadas VIM1S (`Linux vim1s-console 7.0.0+ #3 aarch64`, `[ONLINE]`) v0.2.2 physical Khadas VIM1S real owner-corpus checks (`test_perf_l2` `frame_p50=19.92ms`, `frame_p95=21.28ms`, `frame_p99=169.17ms` cold-frame spike / `perf_rc=1` on strict `p99 <= 50ms` desktop gate, `rss_mib=34.9`; live Panfrost Wayland GLES2 `smac`/`smax`; 10-minute / `607s`, `60/60` iteration sustained Wayland GLES2 + `--replay 300` `bd2acc471cbbc983` run at `43.8 -> 44.1 C`, peak `44.4 C`, `94 -> 123 MB` / `1935 MB` RAM) are **Verified**, and the `v0.3.1` (`e7e85a5`) 60-minute sustained thermal/memory soak is **Verified** (`3606s`, `291/291` passes, zero failures, peak `44.4 C`); earlier `L0-6` board bring-up, ARM64/QEMU and MSI Claw verification are complete ([VIM1S evidence](docs/VIM1S.md)).
 
 ## Dispatch contract
@@ -188,6 +187,10 @@ through all endings, all original authoring/data workflows supported, every scre
 usable with each input method, device authority proven, budgets passed on VIM1S,
 and no proprietary material distributed. A release is never called “full parity”
 without the explicitly stated multiplayer scope qualification.
+
+## v0.4.0 — 7th Human, Split-Screen & Self-Hosted Matchmaker
+
+Seven human factions can play alongside AI, with optional side-by-side split-screen and strict per-faction fog-of-war isolation. The optional self-hosted TCP matchmaker/lobby uses `--matchmaker [PORT]` and `--lobby HOST[:PORT]` (default port `7746`); no hosted central service is operated by the project. Obfuscated multiplayer legacy `.sav` decoding remains fail-closed pending verifiable owner fixtures/spec (`OPEN-006`/`OPEN-017`). Multi-platform verification will be recorded in release notes.
 
 ## v0.3.0 — Original 1999 Immersion & Parity Pack
 
