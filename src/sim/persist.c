@@ -605,8 +605,10 @@ static int valid_records(const smac_world *w)
                 u->air_turns_out >= (uint8_t)max_range) goto invalid;
         }
         if (u->order < SMAC_ORDER_TERRAFORM_BASE) {
-            if ((u->order != SMAC_ORDER_NONE && u->order != SMAC_ORDER_HOLD &&
-                 u->order != SMAC_ORDER_SENTRY) || u->terraform_turns != 0) goto invalid;
+            if (u->terraform_turns != 0 ||
+                (u->order != SMAC_ORDER_NONE && u->order != SMAC_ORDER_HOLD &&
+                 u->order != SMAC_ORDER_SENTRY && !smac_sim_is_convoy_order(u->order)))
+                goto invalid;
         } else if (u->order > SMAC_ORDER_TERRAFORM_BASE + 18 || !u->terraform_turns ||
                    !smac_sim_terraform_tile_legal(w, u,
                        (uint8_t)(u->order - SMAC_ORDER_TERRAFORM_BASE))) goto invalid;
@@ -682,6 +684,11 @@ static int valid_records(const smac_world *w)
         int has_unit = (unit_occ[i / 8] & (1u << (i % 8))) != 0;
         if (((w->tiles[i].items & SMAC_ITEM_BASE) != 0) != has_base ||
             ((w->tiles[i].items & SMAC_ITEM_UNIT) != 0) != has_unit) goto invalid;
+    }
+    for (size_t i = 0; i < w->unit_count; ++i) {
+        const smac_sim_unit *u = &w->units[i];
+        if (u->alive && smac_sim_is_convoy_order(u->order) &&
+            !smac_sim_convoy_tile_legal(w, u, u->order, NULL)) goto invalid;
     }
     free(worked_by);
     free(seen);

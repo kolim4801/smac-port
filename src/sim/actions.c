@@ -131,10 +131,23 @@ static const smac_sim_tile *worked_tile(const smac_world *w, const smac_sim_base
                                         uint8_t slot);
 static int32_t sat_add_i32(int32_t a, int32_t b);
 
-static void clear_unit_order(smac_sim_unit *u)
+static void clear_unit_order(smac_world *w, smac_sim_unit *u)
 {
+    int was_convoying = smac_sim_is_convoy_order(u->order);
     u->order = SMAC_ORDER_NONE;
     u->terraform_turns = 0;
+    int16_t home = u->home_base_id;
+    if (was_convoying && home >= 0 && (size_t)home < w->base_count && w->bases[home].alive)
+        smac_sim_recalc_base(w, (size_t)home);
+}
+
+static void cancel_illegal_convoys(smac_world *w)
+{
+    for (size_t i = 0; i < w->unit_count; ++i) {
+        smac_sim_unit *u = &w->units[i];
+        if (u->alive && smac_sim_is_convoy_order(u->order) &&
+            !smac_sim_convoy_tile_legal(w, u, u->order, NULL)) clear_unit_order(w, u);
+    }
 }
 
 static void wake_sentries_around(smac_world *w, int32_t x, int32_t y, uint8_t moving_fac)
@@ -144,7 +157,7 @@ static void wake_sentries_around(smac_world *w, int32_t x, int32_t y, uint8_t mo
         if (u->alive && u->order == SMAC_ORDER_SENTRY && u->faction_id != moving_fac &&
             smac_sim_distance(w, u->x, u->y, x, y) <= 1 &&
             !smac_sim_is_pact(w, u->faction_id, moving_fac))
-            clear_unit_order(u);
+            clear_unit_order(w, u);
     }
 }
 
@@ -222,12 +235,16 @@ void smac_sim_transfer_base(smac_world *w, size_t bi, uint8_t new_fac)
         }
     }
     for (size_t j = 0; j < w->unit_count; ++j) {
-        if (w->units[j].home_base_id == (int16_t)bi && w->units[j].faction_id != new_fac)
-            w->units[j].home_base_id = -1;
+        smac_sim_unit *u = &w->units[j];
+        if (u->home_base_id == (int16_t)bi && u->faction_id != new_fac) {
+            u->home_base_id = -1;
+            if (smac_sim_is_convoy_order(u->order)) clear_unit_order(w, u);
+        }
     }
     if (!smac_sim_base_can_build(w, base, base->prod_is_facility, base->prod_id))
         smac_sim_set_default_production(w, base);
     smac_sim_auto_assign_workers(w, bi);
+    cancel_illegal_convoys(w);
     sync_datalinks_for_faction(w, new_fac);
     smac_sim_recalc_commerce_group(w, new_fac);
     smac_sim_recalc_commerce_group(w, old_fac);
@@ -326,7 +343,7 @@ int smac_world_attack_unit(smac_world *w, uint32_t unit_id, smac_dir dir,
     smac_combat_result local_combat;
     smac_combat_result *cr = combat_out ? combat_out : &local_combat;
     *cr = (smac_combat_result){0};
-    clear_unit_order(u);
+    clear_unit_order(w, u);
     u->state_flags |= SMAC_UNIT_FLAG_MOVED;
     if (attack) {
         smac_sim_resolve_combat(w, i, defender, nx, ny, use_nerve_gas, cr);
@@ -536,6 +553,7 @@ int smac_world_found_base(smac_world *w, uint32_t unit_id, const char *name_opt,
     uint32_t id;
     if (smac_sim_add_base(w, fac, u->x, u->y, name_opt, 1, &id)) return -1;
     smac_sim_cancel_illegal_terraforms(w, u->x, u->y);
+    cancel_illegal_convoys(w);
     smac_sim_kill_unit(w, &w->units[i]);
     ++f->bases_founded;
     smac_sim_base *b = &w->bases[w->base_count - 1];
@@ -935,6 +953,7 @@ int smac_world_toggle_worked(smac_world *w, uint32_t base_id, uint8_t radius_slo
     if (!adding && b->specialist_count < SMAC_SIM_MAX_BASE_SPECS) {
         b->specialist_types[b->specialist_count++] = smac_sim_default_specialist(w, b->faction_id);
     }
+    if (adding) cancel_illegal_convoys(w);
     smac_sim_recalc_base(w, i);
     return 0;
 }
@@ -981,7 +1000,7 @@ int smac_world_board_transport(smac_world *w, uint32_t unit_id, uint32_t transpo
     u->transport_id = transport_id;
     u->air_turns_out = 0;
     u->state_flags |= SMAC_UNIT_FLAG_MOVED;
-    clear_unit_order(u);
+    clear_unit_order(w, u);
     recalc_base_at(w, u->x, u->y);
     return 0;
 }
@@ -1004,7 +1023,7 @@ int smac_world_unload_transport(smac_world *w, uint32_t transport_id)
         p->transport_id = 0;
         if (landing) p->air_turns_out = 0;
         p->state_flags |= SMAC_UNIT_FLAG_MOVED;
-        clear_unit_order(p);
+        clear_unit_order(w, p);
         unloaded = 1;
     }
     if (!unloaded) return -1;
@@ -1021,6 +1040,10 @@ int smac_world_set_home_base(smac_world *w, uint32_t unit_id)
     if (bi >= w->base_count || bi > INT16_MAX || w->bases[bi].faction_id != u->faction_id)
         return -1;
     int16_t old_home = u->home_base_id;
+    if (smac_sim_is_convoy_order(u->order)) {
+        u->order = SMAC_ORDER_NONE;
+        u->terraform_turns = 0;
+    }
     u->home_base_id = (int16_t)bi;
     if (old_home >= 0 && (size_t)old_home < w->base_count && (size_t)old_home != bi &&
         w->bases[old_home].alive) smac_sim_recalc_base(w, (size_t)old_home);
@@ -1088,7 +1111,7 @@ int smac_world_airdrop_unit(smac_world *w, uint32_t unit_id, int32_t dst_x, int3
     u->x = (int16_t)dst_x;
     u->y = (int16_t)dst_y;
     u->state_flags |= SMAC_UNIT_FLAG_MOVED | SMAC_UNIT_FLAG_DROPPED;
-    clear_unit_order(u);
+    clear_unit_order(w, u);
     if (!friendly_landing_site(w, dst_x, dst_y, u->faction_id)) {
         uint8_t reactor = w->protos[u->proto_id].reactor_id;
         int high_power = w->rules && w->rules->reactors && reactor < w->rules->reactor_count &&
@@ -1422,7 +1445,7 @@ static void wake_faction_sentries(smac_world *w, uint8_t fac)
             if (other->alive && other->faction_id != fac &&
                 !smac_sim_is_pact(w, fac, other->faction_id) &&
                 smac_sim_distance(w, u->x, u->y, other->x, other->y) <= 1) {
-                clear_unit_order(u);
+                clear_unit_order(w, u);
                 break;
             }
         }
@@ -1768,6 +1791,7 @@ int smac_world_end_turn(smac_world *w)
             u->state_flags &= (uint8_t)~(SMAC_UNIT_FLAG_MOVED | SMAC_UNIT_FLAG_DROPPED);
         }
     }
+    cancel_illegal_convoys(w);
     wake_faction_sentries(w, w->active_faction);
     smac_sim_sync_active_seat(w);
     return 0;

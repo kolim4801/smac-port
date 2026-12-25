@@ -7,7 +7,8 @@
 enum order_kind {
     ORDER_CLEAR, ORDER_HOLD, ORDER_SENTRY, ORDER_AUTOMATE, ORDER_FOUND,
     ORDER_HOME, ORDER_BOARD, ORDER_UNLOAD, ORDER_AIRDROP, ORDER_BOMBARD,
-    ORDER_PLANET_BUSTER, ORDER_PAYLOAD, ORDER_PROBE, ORDER_TERRAFORM, ORDER_DISBAND
+    ORDER_PLANET_BUSTER, ORDER_PAYLOAD, ORDER_PROBE, ORDER_TERRAFORM, ORDER_CONVOY,
+    ORDER_DISBAND
 };
 
 enum { MAX_ORDERS = 32, TERRAFORM_SLOTS = 19 };
@@ -150,6 +151,24 @@ static int build_orders(const smac_ui_state *ui, const smac_world *w,
                      name, turns, ec);
         }
     }
+    if (p && p->plan == 10) {
+        static const struct {
+            smac_unit_order order;
+            const char *resource;
+        } convoy[] = {
+            {SMAC_ORDER_CONVOY_NUTRIENTS, "Nutrients"},
+            {SMAC_ORDER_CONVOY_MINERALS, "Minerals"},
+            {SMAC_ORDER_CONVOY_ENERGY, "Energy"}
+        };
+        for (size_t i = 0; i < sizeof convoy / sizeof convoy[0] && count < MAX_ORDERS - 1; ++i) {
+            int32_t amt = 0;
+            if (!smac_world_can_convoy(w, uid, convoy[i].order, &amt)) continue;
+            order_item *item = &items[count++];
+            *item = (order_item){.kind = ORDER_CONVOY, .arg_u8 = (uint8_t)convoy[i].order};
+            snprintf(item->label, sizeof item->label, "Convoy %s (+%" PRId32 ")",
+                     convoy[i].resource, amt);
+        }
+    }
     items[count++] = (order_item){.kind = ORDER_DISBAND, .label = "Disband Unit"};
     return count;
 }
@@ -251,6 +270,11 @@ static int execute_order(smac_ui_state *ui, smac_world *w, smac_seats *seats_opt
         result = smac_world_start_terraform(w, uid, item->arg_u8);
         success = "Terraform started";
         failure = "Cannot terraform";
+        break;
+    case ORDER_CONVOY:
+        result = smac_world_set_unit_order(w, uid, (smac_unit_order)item->arg_u8);
+        success = "Convoy started";
+        failure = "Cannot convoy here";
         break;
     case ORDER_DISBAND:
         if (ui->prefs.confirm_actions && !ui->orders_confirm_disband) {

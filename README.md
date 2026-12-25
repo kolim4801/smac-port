@@ -26,6 +26,8 @@ Obfuscated multiplayer legacy `.sav` files fail closed until cipher support is a
 
 **Hardware acceptance:** The `v0.2.5` physical VIM1S owner `test_perf_l2` run recorded `frame_p50=5.05-5.07ms`, `frame_p95=8.64-8.66ms`, `voxel_kib=147.7`, and `rss_mib=42.3` before review-gate polishes. The `v0.2.2` 10-minute / `607s` sustained run recorded `43.8 -> 44.1 C`, peak `44.4 C`, and `94 -> 123 MB` of `1935 MB` RAM. The separate 60-minute sustained thermal/memory soak under `L4-14`/`L5-07` remains **Open**. See [VIM1S evidence](docs/VIM1S.md).
 
+- **v0.3.1 Plan-10:** Supply crawler convoy orders (`SMAC_ORDER_CONVOY_NUTRIENTS/MINERALS/ENERGY`), yield preview in Orders, `C` stack glyph, `smart_ai` automation, and native save validation.
+
 ## What's New in v0.3.0 — Original 1999 Immersion & Parity Pack
 
 - Presentation-only audio wires all 19 WAV SFX cues, `voices/*.mp3` tech, facility and faction voiceovers with music ducking, and dynamic faction/screen `.amb` themes (`SMAC_AUDIO_THEME_{START,SET_G..A}`).

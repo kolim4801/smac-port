@@ -2,6 +2,7 @@
 #include "audio/audio.h"
 #include "fmt/scenario_txt.h"
 #include "render/voxel.h"
+#include "sim/internal.h"
 #include "ui/internal.h"
 #include "ui/session.h"
 #include <stdio.h>
@@ -172,6 +173,58 @@ static int test_base_aerial_modes(void)
     return 0;
 }
 
+static int test_supply_crawler_convoy(void)
+{
+    const smac_rules rules = {0};
+    smac_sim_tile tiles[8] = {0};
+    smac_sim_base base = {.id = 1, .alive = 1, .faction_id = 1, .pop_size = 1,
+                          .worked_mask = 1};
+    smac_sim_proto proto = {.active = 1, .plan = 10, .speed = 1};
+    smac_sim_unit unit = {.id = 1, .alive = 1, .faction_id = 1, .x = 2,
+                          .hp = 10, .max_hp = 10, .moves_thirds = 3,
+                          .max_moves_thirds = 3, .home_base_id = 0};
+    smac_world w = {.rules = &rules, .rules_fingerprint = smac_rules_fingerprint(&rules),
+                    .axis_x = 4, .axis_y = 4, .tiles = tiles, .tile_count = 8,
+                    .bases = &base, .base_count = 1, .next_base_id = 2,
+                    .units = &unit, .unit_count = 1, .next_unit_id = 2,
+                    .protos = &proto, .proto_count = 1, .active_faction = 1,
+                    .rng = {.s = {1}}};
+    w.factions[1] = (smac_sim_faction){.active = 1, .alloc_econ = 50, .alloc_labs = 50};
+    for (size_t i = 0; i < w.tile_count; ++i) tiles[i].altitude_level = 4;
+    smac_world_tile_at(&w, 0, 0)->items = SMAC_ITEM_BASE;
+    smac_world_tile_at(&w, 2, 0)->items = SMAC_ITEM_UNIT | SMAC_ITEM_MINERAL_RES;
+    smac_sim_recalc_base(&w, 0);
+    const int32_t minerals = base.minerals_net;
+    const int32_t nutrients = base.nutrients_net;
+    const int32_t energy = base.energy_net;
+
+    int32_t amt = 0;
+    CHECK(smac_world_can_convoy(&w, unit.id, SMAC_ORDER_CONVOY_MINERALS, &amt) && amt > 0);
+    CHECK(smac_world_set_unit_order(&w, unit.id, SMAC_ORDER_CONVOY_MINERALS) == 0);
+    CHECK(unit.order == SMAC_ORDER_CONVOY_MINERALS && unit.moves_thirds == 0);
+    CHECK(base.minerals_net == minerals + amt);
+    CHECK(base.nutrients_net == nutrients && base.energy_net == energy);
+
+    uint8_t *data = NULL;
+    size_t len = 0;
+    smac_world copy = {0};
+    CHECK(smac_world_save_native(&w, &data, &len) == 0);
+    int loaded = smac_world_load_native(data, len, &rules, &copy);
+    free(data);
+    CHECK(loaded == 0);
+    CHECK(copy.unit_count == 1 && copy.units[0].order == SMAC_ORDER_CONVOY_MINERALS);
+    CHECK(copy.base_count == 1 && copy.bases[0].minerals_net == minerals + amt);
+    smac_world_free(&copy);
+
+    CHECK(smac_world_set_unit_order(&w, unit.id, SMAC_ORDER_NONE) == 0);
+    CHECK(unit.order == SMAC_ORDER_NONE && base.minerals_net == minerals);
+
+    proto.plan = 0;
+    CHECK(!smac_world_can_convoy(&w, unit.id, SMAC_ORDER_CONVOY_MINERALS, NULL));
+    CHECK(smac_world_set_unit_order(&w, unit.id, SMAC_ORDER_CONVOY_MINERALS) != 0);
+    return 0;
+}
+
 static int test_owner_corpus(const char *dir)
 {
     static const char *names[] = {"Blurbs.txt", "blurbsx.txt", "Interlude.txt", "interludex.txt", "Script.txt", "xscript.txt", "GAIANS.TXT"};
@@ -233,6 +286,6 @@ int main(void)
     const char *dir = getenv("SMAC_TEST_DATA_DIR");
     if (test_audio_ring_and_mix() || test_dialog_cap_and_directives() || test_modal_popup() ||
         test_composite_cvr_budget() || test_portrait_flc_inactive() || test_base_aerial_modes() ||
-        (dir && *dir && test_owner_corpus(dir))) return 1;
+        test_supply_crawler_convoy() || (dir && *dir && test_owner_corpus(dir))) return 1;
     return 0;
 }

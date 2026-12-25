@@ -513,6 +513,17 @@ void smac_sim_recalc_base(smac_world *w, size_t base_idx)
         total_e += (fac_n + 1) / 2 + (proj_n / 2) * 5;
     }
 
+    for (size_t i = 0; i < w->unit_count; ++i) {
+        const smac_sim_unit *u = &w->units[i];
+        if (!u->alive || u->home_base_id != (int16_t)base_idx || u->faction_id != b->faction_id ||
+            !smac_sim_is_convoy_order(u->order)) continue;
+        int32_t amt = 0;
+        if (!smac_sim_convoy_tile_legal(w, u, u->order, &amt)) continue;
+        if (u->order == SMAC_ORDER_CONVOY_NUTRIENTS) total_n += amt;
+        else if (u->order == SMAC_ORDER_CONVOY_MINERALS) total_m += amt;
+        else total_e += amt;
+    }
+
     int64_t raw_e = total_e;
     int is_hq = facility_count > 0 && smac_sim_base_has_facility(b, 0);
     int32_t faction_econ = smac_world_faction_social(w, b->faction_id, SMAC_SOCIO_ECONOMY);

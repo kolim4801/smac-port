@@ -724,6 +724,92 @@ static void automate_combat(smac_world *w, uint32_t unit_id, smac_ai_turn_stats 
     }
 }
 
+static int64_t crawler_tile_score(const smac_world *w, const smac_sim_unit *u,
+                                  const smac_sim_tile *tile, const int weights[3],
+                                  smac_unit_order *best_order)
+{
+    uint32_t improvements = SMAC_ITEM_FARM | SMAC_ITEM_ENRICHER | SMAC_ITEM_MINE |
+                            SMAC_ITEM_SOLAR | SMAC_ITEM_FOREST | SMAC_ITEM_BOREHOLE |
+                            SMAC_ITEM_MIRROR | SMAC_ITEM_CONDENSER | SMAC_ITEM_MONOLITH;
+    int32_t minimum = (tile->items & (SMAC_ITEM_BONUS_RES | improvements)) ? 1 : 2;
+    int64_t best = 0;
+    for (smac_unit_order order = SMAC_ORDER_CONVOY_NUTRIENTS;
+         order <= SMAC_ORDER_CONVOY_ENERGY; ++order) {
+        int32_t amount;
+        if (!smac_sim_convoy_tile_legal(w, u, (uint8_t)order, &amount) || amount < minimum)
+            continue;
+        int64_t score = (int64_t)amount * weights[order - SMAC_ORDER_CONVOY_NUTRIENTS];
+        if (score > best) {
+            best = score;
+            *best_order = order;
+        }
+    }
+    return best;
+}
+
+static int crawler_tile_occupied(const smac_world *w, int32_t x, int32_t y)
+{
+    for (size_t i = 0; i < w->unit_count; ++i) {
+        const smac_sim_unit *u = &w->units[i];
+        if (u->alive && !u->transport_id && u->y == y && smac_world_wrap_x(w, u->x) == x &&
+            u->proto_id < w->proto_count && w->protos[u->proto_id].plan == 10) return 1;
+    }
+    return 0;
+}
+
+static void automate_crawler(smac_world *w, uint32_t unit_id, smac_ai_turn_stats *stats)
+{
+    size_t i;
+    if (smac_sim_find_unit_index(w, unit_id, &i)) return;
+    const smac_sim_unit *u = &w->units[i];
+    if (smac_sim_is_convoy_order(u->order)) {
+        if (smac_sim_convoy_tile_legal(w, u, u->order, NULL)) return;
+        smac_world_set_unit_order(w, unit_id, SMAC_ORDER_NONE);
+    }
+    if (u->transport_id || u->moves_thirds <= 0 || u->home_base_id < 0 ||
+        (size_t)u->home_base_id >= w->base_count) return;
+    const smac_sim_base *home = &w->bases[u->home_base_id];
+    if (!home->alive || home->faction_id != u->faction_id) return;
+    const int weights[] = {home->nutrients_net <= 1 ? 4 : 1,
+                           home->minerals_net <= 4 ? 3 : 2, 2};
+    const smac_sim_tile *tile = smac_world_tile_at_const(w, u->x, u->y);
+    smac_unit_order order = SMAC_ORDER_NONE;
+    if (tile && crawler_tile_score(w, u, tile, weights, &order) > 0) {
+        smac_world_set_unit_order(w, unit_id, order);
+        return;
+    }
+
+    enum { radius = 6 };
+    int64_t best = 0;
+    int32_t tx = u->x, ty = u->y, best_distance = INT32_MAX;
+    uint8_t triad = w->protos[u->proto_id].triad;
+    smac_sim_unit candidate = *u;
+    for (int32_t dy = -2 * radius; dy <= 2 * radius; ++dy) {
+        for (int32_t dx = -2 * radius; dx <= 2 * radius; ++dx) {
+            int32_t x = smac_world_wrap_x(w, u->x + dx), y = u->y + dy;
+            int32_t distance = smac_sim_distance(w, u->x, u->y, x, y);
+            if (!distance || distance > radius) continue;
+            tile = smac_world_tile_at_const(w, x, y);
+            if (!tile || (tile->items & SMAC_ITEM_BASE) ||
+                !smac_sim_tile_passable_for_triad(w, x, y, tile, triad)) continue;
+            candidate.x = (int16_t)x;
+            candidate.y = (int16_t)y;
+            smac_unit_order candidate_order = SMAC_ORDER_NONE;
+            int64_t score = crawler_tile_score(w, &candidate, tile, weights, &candidate_order);
+            if (!score || score < best || (score == best && distance >= best_distance) ||
+                ((tile->items & SMAC_ITEM_UNIT) && crawler_tile_occupied(w, x, y))) continue;
+            best = score;
+            best_distance = distance;
+            tx = x;
+            ty = y;
+            order = candidate_order;
+        }
+    }
+    if (best && step_toward(w, unit_id, tx, ty, -1, -1, stats) &&
+        !smac_sim_find_unit_index(w, unit_id, &i) && w->units[i].x == tx && w->units[i].y == ty)
+        smac_world_set_unit_order(w, unit_id, order);
+}
+
 int smac_sim_ai_automate_unit_stats(smac_world *w, uint32_t unit_id, smac_ai_turn_stats *stats)
 {
     smac_ai_turn_stats local = {0};
@@ -735,9 +821,13 @@ int smac_sim_ai_automate_unit_stats(smac_world *w, uint32_t unit_id, smac_ai_tur
         u->faction_id != w->active_faction || u->proto_id >= w->proto_count ||
         !w->factions[u->faction_id].active || w->factions[u->faction_id].eliminated)
         return -1;
-    if (u->transport_id || u->moves_thirds <= 0) return 0;
-
     const smac_sim_proto *p = &w->protos[u->proto_id];
+    if (w->smart_ai && p->plan == 10) {
+        automate_crawler(w, unit_id, stats);
+        return 0;
+    }
+    if (u->transport_id || u->moves_thirds <= 0 || smac_sim_is_convoy_order(u->order)) return 0;
+
     if (p->plan == 8) automate_colony(w, unit_id, stats);
     else if (p->plan == 9) automate_former(w, unit_id, stats);
     else if (smac_sim_is_probe(w, p)) automate_probe(w, unit_id, stats);
@@ -782,8 +872,15 @@ static void native_raid_base(smac_world *w, smac_sim_unit *u, size_t bi)
         b->alive = 0;
         smac_sim_tile *bt = smac_world_tile_at(w, b->x, b->y);
         if (bt) bt->items &= ~SMAC_ITEM_BASE;
-        for (size_t i = 0; i < w->unit_count; ++i)
-            if (w->units[i].home_base_id == (int16_t)bi) w->units[i].home_base_id = -1;
+        for (size_t i = 0; i < w->unit_count; ++i) {
+            smac_sim_unit *supported = &w->units[i];
+            if (supported->home_base_id != (int16_t)bi) continue;
+            supported->home_base_id = -1;
+            if (smac_sim_is_convoy_order(supported->order)) {
+                supported->order = SMAC_ORDER_NONE;
+                supported->terraform_turns = 0;
+            }
+        }
         uint8_t destroyed[(SMAC_SIM_MAX_BASES + 7) / 8] = {0};
         uint8_t fac_lost[SMAC_SIM_MAX_FACTIONS] = {0};
         destroyed[bi / 8] |= (uint8_t)(1u << (bi % 8));

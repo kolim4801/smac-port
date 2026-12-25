@@ -125,6 +125,9 @@ typedef enum smac_unit_order {
     SMAC_ORDER_NONE = 0,
     SMAC_ORDER_HOLD = 1,
     SMAC_ORDER_SENTRY = 2,
+    SMAC_ORDER_CONVOY_NUTRIENTS = 3,
+    SMAC_ORDER_CONVOY_MINERALS = 4,
+    SMAC_ORDER_CONVOY_ENERGY = 5,
     SMAC_ORDER_TERRAFORM_BASE = 16
 } smac_unit_order;
 
@@ -707,6 +710,8 @@ int smac_world_can_terraform(const smac_world *w, uint32_t unit_id, uint8_t terr
 int32_t smac_world_terraform_turns(const smac_world *w, uint32_t unit_id, uint8_t terrain_idx);
 int32_t smac_world_terraform_cost(const smac_world *w, uint32_t unit_id, uint8_t terrain_idx);
 int smac_world_start_terraform(smac_world *w, uint32_t unit_id, uint8_t terrain_idx);
+int smac_world_can_convoy(const smac_world *w, uint32_t unit_id, smac_unit_order order,
+                          int32_t *out_amount);
 int smac_world_set_unit_order(smac_world *w, uint32_t unit_id, smac_unit_order order);
 int smac_world_found_base(smac_world *w, uint32_t unit_id, const char *name_opt,
                           uint32_t *out_base_id);

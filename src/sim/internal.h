@@ -87,6 +87,9 @@ int smac_sim_base_has_facility_named(const smac_world *w, const smac_sim_base *b
 int smac_sim_populate_protos_from_rules(smac_world *w, const smac_rules *rules);
 void smac_sim_sync_active_seat(smac_world *w);
 int smac_sim_terraform_tile_legal(const smac_world *w, const smac_sim_unit *u, uint8_t terrain_idx);
+int smac_sim_is_convoy_order(uint8_t order);
+int smac_sim_convoy_tile_legal(const smac_world *w, const smac_sim_unit *u, uint8_t order,
+                               int32_t *out_amount);
 void smac_sim_cancel_illegal_terraforms(smac_world *w, int32_t x, int32_t y);
 void smac_sim_advance_terraforming(smac_world *w, uint8_t faction_id);
 void smac_sim_check_base_ecology(smac_world *w, size_t base_idx);

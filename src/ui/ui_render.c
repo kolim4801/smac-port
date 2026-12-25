@@ -798,6 +798,9 @@ static const char *unit_order_desc(const smac_sim_unit *u)
     switch (u->order) {
     case SMAC_ORDER_HOLD: return "Hold";
     case SMAC_ORDER_SENTRY: return "Sentry";
+    case SMAC_ORDER_CONVOY_NUTRIENTS: return "Convoy N";
+    case SMAC_ORDER_CONVOY_MINERALS: return "Convoy M";
+    case SMAC_ORDER_CONVOY_ENERGY: return "Convoy E";
     case SMAC_ORDER_NONE: return "No Orders";
     default: return "Ready";
     }
@@ -869,7 +872,9 @@ static void draw_console_left(canvas c, console_scale scale, const smac_ui_layou
         }
         const char *order = u->order >= SMAC_ORDER_TERRAFORM_BASE ? "f" :
                             u->order == SMAC_ORDER_HOLD ? "H" :
-                            u->order == SMAC_ORDER_SENTRY ? "L" : "-";
+                            u->order == SMAC_ORDER_SENTRY ? "L" :
+                            (u->order >= SMAC_ORDER_CONVOY_NUTRIENTS &&
+                             u->order <= SMAC_ORDER_CONVOY_ENERGY) ? "C" : "-";
         smac_ui_rect ob = console_rect(scale, 20, 68, 33, 82);
         smac_iso_draw_rect(c.fb, c.vw, c.vh, ob.x, ob.y, ob.w, ob.h, 0x080C10FFu);
         if (ob.w > 2 && ob.h > 2)

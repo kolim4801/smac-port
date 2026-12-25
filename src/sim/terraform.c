@@ -311,16 +311,87 @@ int smac_world_start_terraform(smac_world *w, uint32_t unit_id, uint8_t terrain_
     return 0;
 }
 
+int smac_sim_is_convoy_order(uint8_t order)
+{
+    return order >= SMAC_ORDER_CONVOY_NUTRIENTS && order <= SMAC_ORDER_CONVOY_ENERGY;
+}
+
+static int base_tile_worked(const smac_world *w, const smac_sim_tile *tile)
+{
+    for (size_t i = 0; i < w->base_count; ++i) {
+        const smac_sim_base *b = &w->bases[i];
+        if (!b->alive) continue;
+        for (uint8_t slot = 0; slot < SMAC_SIM_BASE_RADIUS_TILES; ++slot) {
+            if (!(b->worked_mask & (1u << slot))) continue;
+            int32_t dx, dy;
+            smac_sim_base_radius_offset(slot, &dx, &dy);
+            if (tile == smac_world_tile_at_const(w, b->x + dx, b->y + dy)) return 1;
+        }
+    }
+    return 0;
+}
+
+int smac_sim_convoy_tile_legal(const smac_world *w, const smac_sim_unit *u, uint8_t order,
+                               int32_t *out_amount)
+{
+    if (!w || !u || !smac_sim_is_convoy_order(order) || !u->alive || u->transport_id ||
+        u->faction_id == 0 || u->faction_id >= SMAC_SIM_MAX_FACTIONS ||
+        !w->protos || u->proto_id >= w->proto_count || w->protos[u->proto_id].plan != 10 ||
+        u->home_base_id < 0 || (size_t)u->home_base_id >= w->base_count)
+        return 0;
+    const smac_sim_base *home = &w->bases[u->home_base_id];
+    if (!home->alive || home->faction_id != u->faction_id) return 0;
+
+    const smac_sim_tile *t = smac_world_tile_at_const(w, u->x, u->y);
+    if (!t || (t->items & SMAC_ITEM_BASE) || base_tile_worked(w, t)) return 0;
+
+    int32_t x = smac_world_wrap_x(w, u->x);
+    for (size_t i = 0; i < w->unit_count; ++i) {
+        const smac_sim_unit *v = &w->units[i];
+        if (v == u || !unit_on_tile(w, v, x, u->y)) continue;
+        if (smac_sim_is_convoy_order(v->order) ||
+            (v->faction_id != u->faction_id && !smac_sim_is_pact(w, u->faction_id, v->faction_id)))
+            return 0;
+    }
+
+    smac_tile_yield y;
+    if (smac_world_tile_yield(w, u->x, u->y, u->faction_id, &y) != 0) return 0;
+    int32_t amt = y.energy;
+    if (order == SMAC_ORDER_CONVOY_NUTRIENTS) amt = y.nutrients;
+    if (order == SMAC_ORDER_CONVOY_MINERALS) amt = y.minerals;
+    if (amt <= 0) return 0;
+    if (out_amount) *out_amount = amt;
+    return 1;
+}
+
+int smac_world_can_convoy(const smac_world *w, uint32_t unit_id, smac_unit_order order,
+                          int32_t *out_amount)
+{
+    size_t i;
+    if (!w || order < SMAC_ORDER_CONVOY_NUTRIENTS || order > SMAC_ORDER_CONVOY_ENERGY ||
+        smac_sim_find_unit_index(w, unit_id, &i)) return 0;
+    const smac_sim_unit *u = &w->units[i];
+    return u->faction_id == w->active_faction &&
+           smac_sim_convoy_tile_legal(w, u, (uint8_t)order, out_amount);
+}
+
 int smac_world_set_unit_order(smac_world *w, uint32_t unit_id, smac_unit_order order)
 {
     size_t i;
+    int convoy = order >= SMAC_ORDER_CONVOY_NUTRIENTS && order <= SMAC_ORDER_CONVOY_ENERGY;
     if (!w || smac_sim_find_unit_index(w, unit_id, &i) ||
-        (order != SMAC_ORDER_NONE && order != SMAC_ORDER_HOLD && order != SMAC_ORDER_SENTRY))
+        (!convoy && order != SMAC_ORDER_NONE && order != SMAC_ORDER_HOLD && order != SMAC_ORDER_SENTRY))
         return -1;
     smac_sim_unit *u = &w->units[i];
     if (u->faction_id != w->active_faction) return -1;
+    if (convoy && !smac_sim_convoy_tile_legal(w, u, (uint8_t)order, NULL)) return -1;
+    int was_convoying = smac_sim_is_convoy_order(u->order);
     u->order = (uint8_t)order;
     u->terraform_turns = 0;
+    if (convoy) u->moves_thirds = 0;
+    if ((convoy || was_convoying) && u->home_base_id >= 0 &&
+        (size_t)u->home_base_id < w->base_count && w->bases[u->home_base_id].alive)
+        smac_sim_recalc_base(w, (size_t)u->home_base_id);
     return 0;
 }
 
