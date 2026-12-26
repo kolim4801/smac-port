@@ -564,6 +564,66 @@ static int imported_base_is_coastal(const smac_world *w, int32_t x, int32_t y)
     return 0;
 }
 
+static void grant_imported_tech(const smac_rules *r, smac_sim_faction *f,
+                                uint64_t visited[2], int32_t tech)
+{
+    if (!r || !r->techs || tech < 0 || tech >= 128 || (size_t)tech >= r->tech_count) return;
+    size_t word = (size_t)tech / 64;
+    uint64_t bit = UINT64_C(1) << (tech % 64);
+    if (visited[word] & bit) return;
+    visited[word] |= bit;
+    if (!(f->tech_mask[word] & bit)) {
+        f->tech_mask[word] |= bit;
+        ++f->tech_count;
+    }
+    grant_imported_tech(r, f, visited, r->techs[tech].preq1_idx);
+    grant_imported_tech(r, f, visited, r->techs[tech].preq2_idx);
+}
+
+static void grant_imported_proto_techs(const smac_rules *r, smac_sim_faction *f,
+                                       uint64_t visited[2], const smac_sim_proto *p)
+{
+    if (!r || !f || !p || !p->active) return;
+    grant_imported_tech(r, f, visited, p->preq_tech);
+    if (r->chassis && p->chassis_id < r->chassis_count)
+        grant_imported_tech(r, f, visited, r->chassis[p->chassis_id].preq_idx);
+    if (r->weapons && p->weapon_id < r->weapon_count)
+        grant_imported_tech(r, f, visited, r->weapons[p->weapon_id].preq_idx);
+    if (r->defenses && p->armor_id < r->defense_count)
+        grant_imported_tech(r, f, visited, r->defenses[p->armor_id].preq_idx);
+    if (r->reactors && p->reactor_id < r->reactor_count)
+        grant_imported_tech(r, f, visited, r->reactors[p->reactor_id].preq_idx);
+    if (r->abilities)
+        for (size_t i = 0; i < r->ability_count && i < 32; ++i)
+            if (p->ability_flags & (UINT32_C(1) << i))
+                grant_imported_tech(r, f, visited, r->abilities[i].preq_idx);
+}
+
+static void init_imported_techs(smac_world *w)
+{
+    uint8_t owners = 0;
+    uint64_t visited[SMAC_SIM_MAX_FACTIONS][2] = {{0}};
+    for (size_t i = 0; i < w->base_count; ++i) {
+        const smac_sim_base *b = &w->bases[i];
+        if (!b->alive || b->faction_id < 1 || b->faction_id >= SMAC_SIM_MAX_FACTIONS) continue;
+        owners |= (uint8_t)(1u << b->faction_id);
+    }
+    for (size_t i = 0; i < w->unit_count; ++i) {
+        const smac_sim_unit *u = &w->units[i];
+        if (!u->alive || !u->faction_id || u->faction_id >= SMAC_SIM_MAX_FACTIONS) continue;
+        uint8_t f = u->faction_id;
+        owners |= (uint8_t)(1u << f);
+        if (w->protos && u->proto_id < w->proto_count)
+            grant_imported_proto_techs(w->rules, &w->factions[f], visited[f], &w->protos[u->proto_id]);
+    }
+    /* Slots 0..63 are shared. Each subsequent block belongs to one faction. */
+    for (size_t i = 64; w->protos && i < w->proto_count && i / 64 < SMAC_SIM_MAX_FACTIONS; ++i) {
+        size_t f = i / 64;
+        if (owners & (1u << f))
+            grant_imported_proto_techs(w->rules, &w->factions[f], visited[f], &w->protos[i]);
+    }
+}
+
 int smac_world_init_from_sav(smac_world *w, const smac_rules *r, const smac_sav *sav,
                              uint64_t seed, uint8_t mask)
 {
@@ -789,6 +849,7 @@ int smac_world_init_from_sav(smac_world *w, const smac_rules *r, const smac_sav 
                                tmp.units[i].faction_id);
     }
     smac_sim_reveal_owned_sensors(&tmp);
+    init_imported_techs(&tmp);
     smac_sim_update_contacts(&tmp);
     for (size_t i = 0; i < tmp.base_count; ++i) tmp.bases[i].worked_mask = 1u;
     for (size_t i = 0; i < tmp.base_count; ++i) {

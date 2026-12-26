@@ -1,6 +1,6 @@
 # Roadmap — bounded implementation slices
 
-Status as of 2026-12-26 (v1.0.1 Stable). `ROADMAP.md` is the canonical tracked slice tracker.
+Status as of 2026-12-26 (v1.0.2 Stable). `ROADMAP.md` is the canonical tracked slice tracker.
 [MASTER-PLAN §8](docs/plan/MASTER-PLAN.md#8-roadmap-l0l5) owns milestone gates,
 §1 owns feature scope, and §7 owns budgets. Verification covers 60 host x86_64
 CTest targets in each of Release and ASan, ARM64 cross-build + `qemu-aarch64`,
@@ -187,6 +187,13 @@ through all endings, all original authoring/data workflows supported, every scre
 usable with each input method, device authority proven, budgets passed on VIM1S,
 and no proprietary material distributed. A release is never called “full parity”
 without the explicitly stated multiplayer scope qualification.
+
+## v1.0.2 — Stable QA Polish
+
+- Updated the installer marker and formatted unit movement as whole numbers or fractions.
+- Corrected Workshop DATA to show component stats and ability abbreviations.
+- Legacy imports infer commlinks from sight and recover prototype prerequisite techs.
+- Enhanced and Ultra use deep-space shading at off-map edges.
 
 ## v1.0.1 — Stable Release (20-Round Smoothness Overhaul)
 

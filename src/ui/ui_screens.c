@@ -98,8 +98,16 @@ int smac_ui_select_next_unit(smac_ui_state *ui, const smac_world *w)
     const char *name = next->proto_id < w->proto_count
                            ? w->protos[next->proto_id].name : "Unit";
     smac_ui_center_on(ui, w, next->x, next->y);
-    snprintf(ui->status_msg, sizeof ui->status_msg, "%.*s  Moves %d/3  HP %d/%d",
-             (int)sizeof w->protos[0].name, name, (int)next->moves_thirds,
+    char moves[24];
+    int thirds = next->moves_thirds;
+    if (thirds % 3 == 0)
+        snprintf(moves, sizeof moves, "%d", thirds / 3);
+    else if (thirds < 3)
+        snprintf(moves, sizeof moves, "%d/3", thirds);
+    else
+        snprintf(moves, sizeof moves, "%d %d/3", thirds / 3, thirds % 3);
+    snprintf(ui->status_msg, sizeof ui->status_msg, "%.*s  Moves %s  HP %d/%d",
+             (int)sizeof w->protos[0].name, name, moves,
              (int)next->hp, (int)next->max_hp);
     return 1;
 }

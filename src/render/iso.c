@@ -800,7 +800,7 @@ static void draw_tri(const canvas *c, point a, point b, point d,
                             if (ew < 255) {
                                 uint32_t h = (uint32_t)(c->sx + x) * 374761393u + (uint32_t)(c->sy + y) * 668265263u;
                                 h ^= h >> 13; h *= 1274126177u; h ^= h >> 16;
-                                uint32_t shroud = (h & 1023u) == 0u ? 0x7987B5FFu : 0x040712FFu;
+                                uint32_t shroud = (h & 1023u) == 0u ? 0x7987B5FFu : HD_SHROUD;
                                 color = mix_rgba(shroud, color, ew + (ew >> 7));
                             }
                         }
@@ -1629,10 +1629,11 @@ static void render_terrain_rect(const smac_world *w, smac_iso_assets *assets,
     c->clip_x0 = rx0; c->clip_x1 = rx1; c->clip_y0 = ry0; c->clip_y1 = ry1; c->pass = TERRAIN;
     c->anim_only = 0; c->skip_east_px = 0; c->write_zrow = write_zrow;
     if (write_zrow) {
+        uint32_t backdrop = c->graphics_mode >= 1u ? HD_SHROUD : SHROUD;
         for (int64_t y = ry0; y < ry1; ++y)
             for (int64_t x = rx0; x < rx1; ++x) {
                 size_t i = (size_t)y * c->vw + (size_t)x;
-                c->fb[i] = SHROUD; c->zrow[i] = INT32_MIN;
+                c->fb[i] = backdrop; c->zrow[i] = INT32_MIN;
             }
     }
     int32_t ty_min, ty_max; int64_t gx_min, gx_max;

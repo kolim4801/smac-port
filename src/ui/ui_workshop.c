@@ -445,19 +445,36 @@ static void draw_workshop_radar(const smac_ui_state *ui, const smac_world *w,
         ? &r->weapons[ui->ws_weapon] : NULL;
     const smac_defense *ar = r && r->defenses && ui->ws_armor < r->defense_count
         ? &r->defenses[ui->ws_armor] : NULL;
-    const uint8_t values[] = {ui->ws_weapon, ui->ws_armor, ui->ws_chassis,
-                              ui->ws_reactor, ui->ws_abil1, ui->ws_abil2};
+    const uint8_t abilities[] = {ui->ws_abil1, ui->ws_abil2};
+    int32_t reactor_power = r && r->reactors && ui->ws_reactor < r->reactor_count
+        ? r->reactors[ui->ws_reactor].power : (int)ui->ws_reactor + 1;
+    const int32_t stats[] = {wp ? wp->offense : 0, ar ? ar->defense : 0,
+                             ch ? ch->speed : 0, reactor_power};
+    const char *const stat_labels[] = {!wp ? "-" : wp->offense < 0 ? "Psi" : NULL,
+                                      !ar ? "-" : ar->defense < 0 ? "Psi" : NULL,
+                                      NULL, NULL};
     static const char *const keys[] = {"W", "A", "C", "R", "SP1", "SP2"};
     int32_t pitch = (radar.h - data_y - line_h - 1) / 7;
     if (pitch > cost_h) pitch = cost_h;
-    int32_t data_w = smac_ui_scale_px(54, vw, vh);
+    int32_t data_w = radar.w - 16;
     if (pitch > 0) {
         smac_ui_draw_label_color(assets, fb, vw, vh,
             (smac_ui_rect){radar.x + 8, radar.y + data_y, data_w, pitch}, "DATA", 0, 0x9ABFD6FFu);
         for (unsigned i = 0; i < 6; ++i) {
-            if (i >= 4 && !values[i]) snprintf(text, sizeof text, "%s: -", keys[i]);
-            else snprintf(text, sizeof text, "%s: %u", keys[i],
-                          (unsigned)values[i] + (i < 4 ? 1u : 0u));
+            if (i < 4) {
+                if (stat_labels[i])
+                    snprintf(text, sizeof text, "%s: %s", keys[i], stat_labels[i]);
+                else
+                    snprintf(text, sizeof text, "%s: %" PRId32, keys[i], stats[i]);
+            } else {
+                unsigned value = abilities[i - 4];
+                const char *label = "-";
+                if (value && r && r->abilities && value <= r->ability_count) {
+                    const smac_ability *ability = &r->abilities[value - 1];
+                    label = ability->abbrev[0] ? ability->abbrev : ability->name;
+                }
+                snprintf(text, sizeof text, "%s: %.5s", keys[i], label);
+            }
             smac_ui_draw_label_color(assets, fb, vw, vh,
                 (smac_ui_rect){radar.x + 8, radar.y + data_y + (int32_t)(i + 1) * pitch, data_w, pitch},
                 text, 0, 0x9ABFD6FFu);
@@ -486,7 +503,6 @@ static void draw_workshop_radar(const smac_ui_state *ui, const smac_world *w,
                     draft.plan = (uint8_t)wp->mode;
             }
         }
-        const uint8_t abilities[] = {ui->ws_abil1, ui->ws_abil2};
         if (r && r->abilities) {
             for (size_t i = 0; i < sizeof abilities / sizeof abilities[0]; ++i) {
                 uint8_t ability = abilities[i];

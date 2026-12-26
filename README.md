@@ -5,7 +5,7 @@ Crossfire** expansion, targeting **Linux (x86_64/ARM64), Windows x64 (`mingw-w64
 and macOS arm64 (`sdl2-compat`)**. Pure C11 and SDL2, with CMake/Ninja. Minimum
 Linux hardware target: **Khadas VIM1S**, using GLES2 or software rendering.
 
-**Status (v1.0.1 — Stable).** All 10 core C11 modules (`core`, `platform`,
+**Status (v1.0.2 — Stable).** All 10 core C11 modules (`core`, `platform`,
 `render`, `input`, `vfs`, `fmt`, `rules`, `sim`, `ui`, `audio`) plus the companion
 `smac_net` static library (`pbem`, `net_mp`, `net_client`, `net_host`, `matchmaker`) are implemented.
 Verification for `v1.0.1`:
@@ -31,6 +31,14 @@ Both formats support verified decoding and bit-exact lossless export.
 **Hardware acceptance:** The `v0.2.5` physical VIM1S owner `test_perf_l2` run recorded `frame_p50=5.05-5.07ms`, `frame_p95=8.64-8.66ms`, `voxel_kib=147.7`, and `rss_mib=42.3` before review-gate polishes. The `v0.2.2` 10-minute / `607s` sustained run recorded `43.8 -> 44.1 C`, peak `44.4 C`, and `94 -> 123 MB` of `1935 MB` RAM. The `v0.3.1` (`e7e85a5`) 60-minute physical VIM1S thermal/memory soak under `L4-14`/`L5-07` is **Verified**: `3606s`, `291/291` passes, zero failures, peak `44.4 C`, and no thermal throttling or unbounded memory leak. See [VIM1S evidence](docs/VIM1S.md).
 
 - **v0.3.1 Plan-10:** Supply crawler convoy orders (`SMAC_ORDER_CONVOY_NUTRIENTS/MINERALS/ENERGY`), yield preview in Orders, `C` stack glyph, `smart_ai` automation, and native save validation.
+
+## What's New in v1.0.2 (Stable)
+
+- New installs record `smacport-1.0.2` in the installation marker.
+- Unit selection displays moves as whole numbers, fractions, or mixed numbers.
+- Workshop DATA shows weapon and armor strength, chassis speed, reactor power, and ability abbreviations.
+- Imported scenarios and saves establish commlinks from current sight and infer prototype prerequisite techs, including indirect prerequisites.
+- Enhanced and Ultra use deep-space shading at off-map edges. Classic retains its black backdrop.
 
 ## What's New in v1.0.1 (Stable) — Complete 20-Round Smoothness Overhaul
 

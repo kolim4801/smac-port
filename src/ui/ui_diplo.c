@@ -400,6 +400,85 @@ static void format_incoming_offer_row(const smac_world *w, const smac_diplo_offe
     }
 }
 
+static void draw_commlink_showcase(const smac_ui_state *ui, const smac_sim_faction *f,
+                                  uint8_t target, smac_iso_assets *assets,
+                                  uint32_t *fb, unsigned vw, unsigned vh, smac_ui_rect showcase)
+{
+    const smac_iso_faction_art *art = &assets->faction_art[target];
+    const smac_iso_sprite *portrait =
+        assets->active_portrait_flc.rgba && assets->active_portrait_faction == target
+            ? &assets->active_portrait_flc : &art->portrait_diplo;
+    int32_t px = showcase.x + 6, py = showcase.y + 6, ph = showcase.h - 12;
+    int32_t pw = ph < showcase.w / 4 ? ph : showcase.w / 4;
+    int32_t right = showcase.x + showcase.w - 6;
+    smac_ui_draw_panel(fb, vw, vh, showcase, 0x09131EFFu, 0x314E2CFFu);
+    smac_ui_draw_sprite_fit(fb, vw, vh, portrait, (smac_ui_rect){px, py, pw, ph});
+    if (showcase.w >= 400) {
+        int32_t ew = ph / 2 < 56 ? ph / 2 : 56;
+        int32_t lw = showcase.w / 5 < ph * 3 / 2 ? showcase.w / 5 : ph * 3 / 2;
+        int32_t lh = ph * 3 / 5;
+        smac_ui_draw_sprite_fit(fb, vw, vh, &art->council_logo,
+                                (smac_ui_rect){right - ew, py + (ph - ew) / 2, ew, ew});
+        right -= ew + 6 + lw;
+        smac_ui_draw_sprite_fit(fb, vw, vh, &art->diplo_landscape,
+                                (smac_ui_rect){right, py + (ph - lh) / 2, lw, lh});
+    }
+
+    int32_t line_h = smac_iso_font_line_height(assets, SMAC_ISO_FONT_UI) + 3;
+    smac_ui_rect line = {px + pw + 8, py, right - 8 - (px + pw + 8), line_h};
+    int32_t bottom = showcase.y + showcase.h - 6;
+    if (line.w <= 0 || line.y + line.h > bottom) return;
+    char name[2 * SMAC_RULES_MAX_NAME + 3];
+    const char *faction = f->formal_name[0] ? f->formal_name : f->file_stem;
+    snprintf(name, sizeof name, "%s%s%s", f->leader_name, f->leader_name[0] ? " - " : "", faction);
+    smac_ui_draw_label_color(assets, fb, vw, vh, line, name, 0, 0xEACB78FFu);
+    line.y += line_h;
+
+    char flavour[sizeof ui->diplo_flavour];
+    snprintf(flavour, sizeof flavour, "%s", ui->diplo_flavour);
+    for (char *p = flavour; *p; ++p) {
+        if (*p == '\n' || *p == '\r' || *p == '\t') *p = ' ';
+    }
+    for (char *p = flavour; line.y + line.h <= bottom;) {
+        p += strspn(p, " ");
+        if (!*p) break;
+        char *end = p;
+        for (char *word = p; *word;) {
+            char *next = word + strcspn(word, " ");
+            char saved = *next;
+            *next = '\0';
+            int32_t width = smac_iso_measure_text_ex(assets, SMAC_ISO_FONT_UI, p);
+            *next = saved;
+            if (width > line.w) break;
+            end = next;
+            word = next + strspn(next, " ");
+        }
+        /* Split an overlong word at UTF-8 character boundaries. */
+        if (end == p) {
+            while (*end && *end != ' ') {
+                char *next = end + 1;
+                while (((unsigned char)*next & 0xC0u) == 0x80u) ++next;
+                char saved = *next;
+                *next = '\0';
+                int32_t width = smac_iso_measure_text_ex(assets, SMAC_ISO_FONT_UI, p);
+                *next = saved;
+                if (width > line.w) {
+                    if (end == p) p = next;
+                    break;
+                }
+                end = next;
+            }
+            if (end < p) continue;
+        }
+        char saved = *end;
+        *end = '\0';
+        smac_ui_draw_label_color(assets, fb, vw, vh, line, p, 0, 0xECD49AFFu);
+        *end = saved;
+        p = end;
+        line.y += line_h;
+    }
+}
+
 void smac_ui_render_diplo(const smac_ui_state *ui, const smac_world *w,
                           const smac_ui_layout *lay, smac_iso_assets *assets,
                           uint32_t *fb, unsigned vw, unsigned vh)
@@ -415,6 +494,15 @@ void smac_ui_render_diplo(const smac_ui_state *ui, const smac_world *w,
     uint8_t count = collect_contacts(w, fac, contacts);
     uint8_t cursor = clamped_cursor(ui->diplo_fac_cursor, count);
     uint8_t target = count ? contacts[cursor] : 0;
+    smac_ui_rect last_param = lay->diplo_param_prev[SMAC_UI_DIPLO_PARAM_COUNT - 1];
+    int32_t rows_bottom = last_param.y + last_param.h;
+    if (count) {
+        unsigned visible = count < SMAC_UI_DIPLO_VISIBLE_FACS ? count : SMAC_UI_DIPLO_VISIBLE_FACS;
+        smac_ui_rect row = lay->diplo_fac_rows[visible - 1];
+        if (row.y + row.h > rows_bottom) rows_bottom = row.y + row.h;
+    }
+    smac_ui_rect showcase = {panel.x + 20, rows_bottom + 8, panel.w - 40,
+                             lay->diplo_btns[0].y - rows_bottom - 14};
     const smac_diplo_offer *incoming = target ? find_offer(w, target, fac) : NULL;
     int32_t credits = w->factions[fac].energy_credits;
     char label[128];
@@ -425,7 +513,7 @@ void smac_ui_render_diplo(const smac_ui_state *ui, const smac_world *w,
         banner_bottom = lay->diplo_param_prev[0].y;
     smac_ui_rect header = {panel.x + 20, panel.y + 6, panel.w - 40,
                            banner_bottom - panel.y - 10};
-    if (target && assets && header.h > 0) {
+    if (target && assets && showcase.h < 64 && header.h > 0) {
         const smac_iso_faction_art *art = &assets->faction_art[target];
         int32_t art_w = header.w / 3;
         smac_ui_rect banner = {header.x + header.w - art_w, header.y, art_w, header.h};
@@ -464,15 +552,9 @@ void smac_ui_render_diplo(const smac_ui_state *ui, const smac_world *w,
     else
         snprintf(label, sizeof label, "Credits %" PRId32 "  %s  Attitude %" PRId32,
                  credits, stance(w, fac, target), smac_world_faction_attitude(w, target, fac));
-    if (target && ui->diplo_flavour[0]) {
-        int32_t rows_bottom = lay->diplo_param_prev[SMAC_UI_DIPLO_PARAM_COUNT - 1].y +
-                              lay->diplo_param_prev[SMAC_UI_DIPLO_PARAM_COUNT - 1].h;
-        if (count) {
-            unsigned last = count < SMAC_UI_DIPLO_VISIBLE_FACS
-                ? (unsigned)count - 1u : SMAC_UI_DIPLO_VISIBLE_FACS - 1u;
-            smac_ui_rect row = lay->diplo_fac_rows[last];
-            if (row.y + row.h > rows_bottom) rows_bottom = row.y + row.h;
-        }
+    if (target && assets && showcase.h >= 64) {
+        draw_commlink_showcase(ui, &w->factions[target], target, assets, fb, vw, vh, showcase);
+    } else if (target && ui->diplo_flavour[0]) {
         int32_t strip_h = smac_iso_font_line_height(assets, SMAC_ISO_FONT_UI) + 2;
         int32_t gap = lay->diplo_btns[0].y - rows_bottom;
         smac_ui_rect quote = {panel.x + 20, lay->diplo_btns[0].y - strip_h - 2,
