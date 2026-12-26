@@ -2,9 +2,10 @@
 #define _POSIX_C_SOURCE 200809L
 #include "fmt/av_dl.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
-#if !defined(SMAC_HAVE_LIBAV_HEADERS) || defined(_WIN32)
+#ifndef SMAC_HAVE_LIBAV_HEADERS
 
 void smac_av_unload(smac_av_api *api)
 {
@@ -26,14 +27,57 @@ int smac_av_load_all(smac_av_api *api)
 
 #else
 
+#define STR_INNER(x) #x
+#define STR(x) STR_INNER(x)
+
+#ifdef _WIN32
+#include <windows.h>
+
+#ifndef LOAD_LIBRARY_SEARCH_APPLICATION_DIR
+#define LOAD_LIBRARY_SEARCH_APPLICATION_DIR 0x00000200
+#endif
+#ifndef LOAD_LIBRARY_SEARCH_SYSTEM32
+#define LOAD_LIBRARY_SEARCH_SYSTEM32 0x00000800
+#endif
+
+#define SONAME(lib, major) lib "-" STR(major) ".dll"
+typedef FARPROC av_symbol;
+
+static void *load_av_lib(const char *soname)
+{
+    return LoadLibraryExA(soname, NULL, LOAD_LIBRARY_SEARCH_APPLICATION_DIR |
+                         LOAD_LIBRARY_SEARCH_SYSTEM32);
+}
+
+static void close_av_lib(void *handle)
+{
+    FreeLibrary((HMODULE)handle);
+}
+
+static av_symbol find_av_symbol(void *handle, const char *name)
+{
+    return GetProcAddress((HMODULE)handle, name);
+}
+
+static int pin_av_lib(const char *soname, void **handle)
+{
+    HMODULE pinned = NULL;
+    (void)soname;
+    if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                            GET_MODULE_HANDLE_EX_FLAG_PIN,
+                            (LPCSTR)*handle, &pinned) || pinned == NULL)
+        return 0;
+    close_av_lib(*handle);
+    *handle = pinned;
+    return 1;
+}
+#else
 #include <dlfcn.h>
 
 #ifndef RTLD_NODELETE
 #define RTLD_NODELETE 0
 #endif
 
-#define STR_INNER(x) #x
-#define STR(x) STR_INNER(x)
 #ifdef __APPLE__
 #define SONAME(lib, major) "lib" lib "." STR(major) ".dylib"
 #else
@@ -53,11 +97,41 @@ static void *open_av_lib(const char *soname, int flags)
     return h;
 }
 
+typedef void *av_symbol;
+
+static void *load_av_lib(const char *soname)
+{
+    return open_av_lib(soname, RTLD_NOW | RTLD_LOCAL);
+}
+
+static void close_av_lib(void *handle)
+{
+    dlclose(handle);
+}
+
+static av_symbol find_av_symbol(void *handle, const char *name)
+{
+    return dlsym(handle, name);
+}
+
+static int pin_av_lib(const char *soname, void **handle)
+{
+    if (RTLD_NODELETE == 0)
+        return 1;
+    void *pinned = open_av_lib(soname, RTLD_NOW | RTLD_LOCAL | RTLD_NODELETE);
+    if (pinned == NULL)
+        return 0;
+    close_av_lib(*handle);
+    *handle = pinned;
+    return 1;
+}
+#endif
+
 #define RESOLVE_SYM(handle, name)                                          \
     do {                                                                   \
-        void *sym = dlsym((handle), #name);                                 \
+        av_symbol sym = find_av_symbol((handle), #name);                   \
         _Static_assert(sizeof sym == sizeof api->name,                     \
-                       "POSIX function pointer size");                     \
+                       "Runtime function pointer size");                  \
         if (sym == NULL)                                                    \
             goto fail;                                                      \
         memcpy(&api->name, &sym, sizeof sym);                               \
@@ -69,12 +143,12 @@ void smac_av_unload(smac_av_api *api)
         return;
 #ifdef SMAC_HAVE_LIBAV_FORMAT_HEADERS
     if (api->format_handle != NULL)
-        dlclose(api->format_handle);
+        close_av_lib(api->format_handle);
 #endif
     if (api->codec_handle != NULL)
-        dlclose(api->codec_handle);
+        close_av_lib(api->codec_handle);
     if (api->util_handle != NULL)
-        dlclose(api->util_handle);
+        close_av_lib(api->util_handle);
     memset(api, 0, sizeof *api);
 }
 
@@ -83,10 +157,11 @@ static int load_base(smac_av_api *api)
     if (api == NULL)
         return 0;
     smac_av_unload(api);
-    api->util_handle = open_av_lib(SONAME("avutil", LIBAVUTIL_VERSION_MAJOR),
-                                  RTLD_NOW | RTLD_LOCAL);
-    api->codec_handle = open_av_lib(SONAME("avcodec", LIBAVCODEC_VERSION_MAJOR),
-                                   RTLD_NOW | RTLD_LOCAL);
+    const char *disabled = getenv("SMAC_DISABLE_LIBAV");
+    if (disabled != NULL && strcmp(disabled, "1") == 0)
+        return 0;
+    api->util_handle = load_av_lib(SONAME("avutil", LIBAVUTIL_VERSION_MAJOR));
+    api->codec_handle = load_av_lib(SONAME("avcodec", LIBAVCODEC_VERSION_MAJOR));
     if (api->util_handle == NULL || api->codec_handle == NULL)
         goto fail;
 
@@ -122,18 +197,6 @@ fail:
     return 0;
 }
 
-static int pin_nodelete(const char *soname, void **handle)
-{
-    if (RTLD_NODELETE == 0)
-        return 1;
-    void *pinned = open_av_lib(soname, RTLD_NOW | RTLD_LOCAL | RTLD_NODELETE);
-    if (pinned == NULL)
-        return 0;
-    dlclose(*handle);
-    *handle = pinned;
-    return 1;
-}
-
 int smac_av_load_codec(smac_av_api *api)
 {
     if (!load_base(api))
@@ -146,8 +209,8 @@ int smac_av_load_codec(smac_av_api *api)
         smac_av_unload(api);
         return 0;
     }
-    if (!pin_nodelete(SONAME("avutil", LIBAVUTIL_VERSION_MAJOR), &api->util_handle) ||
-        !pin_nodelete(SONAME("avcodec", LIBAVCODEC_VERSION_MAJOR), &api->codec_handle)) {
+    if (!pin_av_lib(SONAME("avutil", LIBAVUTIL_VERSION_MAJOR), &api->util_handle) ||
+        !pin_av_lib(SONAME("avcodec", LIBAVCODEC_VERSION_MAJOR), &api->codec_handle)) {
         smac_av_unload(api);
         return 0;
     }
@@ -170,8 +233,7 @@ int smac_av_load_all(smac_av_api *api)
     RESOLVE_SYM(api->util_handle, av_freep);
     RESOLVE_SYM(api->codec_handle, avcodec_parameters_to_context);
 
-    api->format_handle = open_av_lib(SONAME("avformat", LIBAVFORMAT_VERSION_MAJOR),
-                                    RTLD_NOW | RTLD_LOCAL);
+    api->format_handle = load_av_lib(SONAME("avformat", LIBAVFORMAT_VERSION_MAJOR));
     if (api->format_handle == NULL)
         goto fail;
 
@@ -215,9 +277,9 @@ int smac_av_load_all(smac_av_api *api)
         ea_aud == NULL || ea_aud->id != AV_CODEC_ID_ADPCM_EA)
         goto fail;
 
-    if (!pin_nodelete(SONAME("avutil", LIBAVUTIL_VERSION_MAJOR), &api->util_handle) ||
-        !pin_nodelete(SONAME("avcodec", LIBAVCODEC_VERSION_MAJOR), &api->codec_handle) ||
-        !pin_nodelete(SONAME("avformat", LIBAVFORMAT_VERSION_MAJOR), &api->format_handle))
+    if (!pin_av_lib(SONAME("avutil", LIBAVUTIL_VERSION_MAJOR), &api->util_handle) ||
+        !pin_av_lib(SONAME("avcodec", LIBAVCODEC_VERSION_MAJOR), &api->codec_handle) ||
+        !pin_av_lib(SONAME("avformat", LIBAVFORMAT_VERSION_MAJOR), &api->format_handle))
         goto fail;
 
     return 1;

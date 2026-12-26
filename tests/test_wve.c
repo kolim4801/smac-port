@@ -22,8 +22,15 @@
 static int check_availability(int available, int is_owner)
 {
     const char *req = getenv("SMAC_REQUIRE_LIBAV");
-    if (req != NULL && strcmp(req, "1") == 0)
+    const char *disable_libav = getenv("SMAC_DISABLE_LIBAV");
+    int require_libav = req != NULL && strcmp(req, "1") == 0;
+    int disabled = disable_libav != NULL && strcmp(disable_libav, "1") == 0;
+    if (require_libav && disabled)
+        return 0;
+    if (require_libav)
         return available == 1;
+    if (disabled)
+        return available == 0;
     if (is_owner) {
         const char *allow = getenv("SMAC_ALLOW_UNAVAILABLE_OWNER");
         if (allow == NULL || strcmp(allow, "1") != 0)

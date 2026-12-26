@@ -64,8 +64,10 @@ set(_smac_libav_codec_extra_inc "")
 set(_smac_libav_format_inc "")
 set(_smac_libav_format_extra_inc "")
 
-if(NOT WIN32)
 if(SMAC_WITH_LIBAV)
+  if(NOT SMAC_LIBAV_INCLUDE_DIR AND NOT CMAKE_CROSSCOMPILING AND NOT PKG_CONFIG_FOUND)
+    find_package(PkgConfig QUIET)
+  endif()
   if(SMAC_LIBAV_INCLUDE_DIR)
     if(EXISTS "${SMAC_LIBAV_INCLUDE_DIR}/libavcodec/avcodec.h" AND
        EXISTS "${SMAC_LIBAV_INCLUDE_DIR}/libavutil/frame.h" AND
@@ -73,7 +75,9 @@ if(SMAC_WITH_LIBAV)
       set(_smac_libav_codec_inc "${SMAC_LIBAV_INCLUDE_DIR}")
     endif()
   elseif(NOT CMAKE_CROSSCOMPILING)
-    pkg_check_modules(SMAC_LIBAV_CODEC_HDR QUIET libavcodec libavutil)
+    if(PKG_CONFIG_FOUND)
+      pkg_check_modules(SMAC_LIBAV_CODEC_HDR QUIET libavcodec libavutil)
+    endif()
     find_path(_smac_libav_codec_host_inc libavcodec/avcodec.h HINTS ${SMAC_LIBAV_CODEC_HDR_INCLUDE_DIRS})
     if(_smac_libav_codec_host_inc)
       set(_smac_libav_codec_inc "${_smac_libav_codec_host_inc}")
@@ -85,15 +89,18 @@ if(_smac_libav_codec_inc)
   include(CheckCSourceCompiles)
   set(CMAKE_REQUIRED_INCLUDES ${_smac_libav_codec_inc} ${_smac_libav_codec_extra_inc})
   check_c_source_compiles("
+    #ifdef _WIN32
+    #include <windows.h>
+    #else
     #define _POSIX_C_SOURCE 200809L
     #include <dlfcn.h>
+    #endif
     #include <libavcodec/avcodec.h>
     #include <libavutil/frame.h>
     #include <libavutil/version.h>
     int main(void) {
       AVChannelLayout l = {0};
-      int flags = RTLD_NOW | RTLD_LOCAL;
-      return l.nb_channels + (flags == 0);
+      return l.nb_channels;
     }"
     SMAC_LIBAV_CODEC_HEADERS_WORK)
   unset(CMAKE_REQUIRED_INCLUDES)
@@ -109,7 +116,9 @@ if(SMAC_WITH_LIBAV AND SMAC_USE_LIBAV_CODEC)
       set(_smac_libav_format_inc "${SMAC_LIBAV_INCLUDE_DIR}")
     endif()
   elseif(NOT CMAKE_CROSSCOMPILING)
-    pkg_check_modules(SMAC_LIBAV_FORMAT_HDR QUIET libavformat)
+    if(PKG_CONFIG_FOUND)
+      pkg_check_modules(SMAC_LIBAV_FORMAT_HDR QUIET libavformat)
+    endif()
     find_path(_smac_libav_format_host_inc libavformat/avformat.h HINTS ${SMAC_LIBAV_FORMAT_HDR_INCLUDE_DIRS})
     if(_smac_libav_format_host_inc)
       set(_smac_libav_format_inc "${_smac_libav_format_host_inc}")
@@ -273,8 +282,6 @@ if(SMAC_USE_LIBAV_FORMAT AND SMAC_TEST_REQUIRE_LIBAV AND NOT CMAKE_CROSSCOMPILIN
     set(SMAC_CTEST_REQUIRE_LIBAV_FORMAT TRUE)
   endif()
 endif()
-endif() # NOT WIN32
-
 message(STATUS "Runtime dlopen libav codec: ${SMAC_USE_LIBAV_CODEC} (ctest require: ${SMAC_CTEST_REQUIRE_LIBAV_CODEC}); format: ${SMAC_USE_LIBAV_FORMAT} (ctest require: ${SMAC_CTEST_REQUIRE_LIBAV_FORMAT}), no libav link dependency")
 
 option(SMAC_WITH_FREETYPE "Enable optional runtime dlopen FreeType loader when headers exist" ON)
