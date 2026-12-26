@@ -67,14 +67,18 @@ static void postfx_rows(unsigned first, unsigned end, const postfx_job *job)
         unsigned vy = y < 4096u ? vig_y[y] : 0u;
         const uint8_t *crow = cloud_mul_u8 + (((y + job->coff) & 63u) << 6);
         const uint32_t *a_row = job->bloom ? job->bloom + (size_t)(y >> 2) * job->bw : NULL;
+        const int row_has_vig = (vy != 0u);
+        const int row_has_bloom = (a_row != NULL);
         uint32_t *row = job->fb + (size_t)y * job->vw;
         unsigned x = 0;
         for (; job->vw - x >= 4u; x += 4u) {
             uint8_t scale[4];
             unsigned all_255 = 1u;
-            uint32_t bpx = a_row ? a_row[x >> 2] : 0u;
+            uint32_t bpx = row_has_bloom ? a_row[x >> 2] : 0u;
             for (unsigned j = 0; j < 4u; ++j) {
-                scale[j] = (uint8_t)postfx_scale(row[x + j], x + j, vy, crow, job->coff);
+                uint32_t pixel = row[x + j];
+                scale[j] = (uint8_t)(row_has_vig ? postfx_scale(pixel, x + j, vy, crow, job->coff) :
+                    ((pixel & 0xE0E0E000u) ? crow[(x + j + job->coff) & 63u] : 255u));
                 all_255 &= scale[j] == 255u;
             }
             if (all_255 && !bpx) {
@@ -120,8 +124,10 @@ static void postfx_rows(unsigned first, unsigned end, const postfx_job *job)
 #endif
         }
         for (; x < job->vw; ++x) {
-            unsigned scale = postfx_scale(row[x], x, vy, crow, job->coff);
-            uint32_t bpx = a_row ? a_row[x >> 2] : 0u;
+            uint32_t pixel = row[x];
+            unsigned scale = row_has_vig ? postfx_scale(pixel, x, vy, crow, job->coff) :
+                ((pixel & 0xE0E0E000u) ? crow[(x + job->coff) & 63u] : 255u);
+            uint32_t bpx = row_has_bloom ? a_row[x >> 2] : 0u;
             row[x] = postfx_scalar(row[x], scale, bpx);
         }
     }
@@ -309,6 +315,7 @@ void smac_postfx_apply_map(uint32_t *fb, unsigned vw, unsigned vh, unsigned map_
             assets->bloom_w = bw; assets->bloom_h = bh;
         }
     }
+    int any_bloom = 0;
     if (a) {
         for (unsigned y = 0; y < bh; ++y) for (unsigned x = 0; x < bw; ++x) {
             uint32_t p = fb[(size_t)(y * 4u) * vw + x * 4u];
@@ -317,8 +324,11 @@ void smac_postfx_apply_map(uint32_t *fb, unsigned vw, unsigned vh, unsigned map_
                 (r >= 130u && bl >= 110u && r > g + 35u) || (g >= 150u && bl >= 175u)) {
                 r = r > 100u ? r - 100u : 0u; g = g > 100u ? g - 100u : 0u; bl = bl > 100u ? bl - 100u : 0u;
                 a[(size_t)y * bw + x] = (r << 24) | (g << 16) | (bl << 8);
+                if (a[(size_t)y * bw + x]) any_bloom = 1;
             } else a[(size_t)y * bw + x] = 0;
         }
+    }
+    if (any_bloom) {
         for (unsigned y = 0; y < bh; ++y) for (unsigned x = 0; x < bw; ++x) {
             size_t i = (size_t)y * bw + x;
             b[i] = blur3(a[i - (x > 0u)], a[i], a[i + (x + 1u < bw)]);
@@ -345,6 +355,6 @@ void smac_postfx_apply_map(uint32_t *fb, unsigned vw, unsigned vh, unsigned map_
         vig_vw = vw;
         vig_mh = map_h;
     }
-    postfx_job job = {fb, a, vw, bw, anim_tick / 5u};
+    postfx_job job = {fb, any_bloom ? a : NULL, vw, bw, anim_tick / 5u};
     postfx_dispatch(&job, map_h);
 }
