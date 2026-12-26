@@ -118,6 +118,7 @@ typedef struct smac_audio_speech_item {
     uint64_t tag_hash;
     uint8_t is_mp3;
     uint8_t is_pcm;
+    uint8_t awaiting_decode;
     uint32_t sample_rate;
     uint16_t channels;
     size_t frame_count;
@@ -177,6 +178,10 @@ typedef struct smac_audio_engine {
     uint64_t cache_tick;
     smac_audio_pending_note pending_notes[SMAC_AUDIO_RELOAD_QUEUE_CAP];
     size_t pending_note_count;
+    uint64_t preload_queue[SMAC_AUDIO_CACHE_SLOTS];
+    size_t preload_head;
+    size_t preload_count;
+    uint32_t preload_theme_gen;
     smac_audio_voice voices[SMAC_AUDIO_MAX_VOICES];
     uint64_t voice_tick;
     smac_audio_speech_item speech_queue[SMAC_AUDIO_SPEECH_QUEUE_CAP];
@@ -189,6 +194,13 @@ typedef struct smac_audio_engine {
     uint64_t active_speech_fp;
     uint64_t active_speech_hash;
     uint8_t speech_playing;
+    int16_t last_speech_l;
+    int16_t last_speech_r;
+    int16_t speech_declick_l;
+    int16_t speech_declick_r;
+    uint8_t speech_declick_rem;
+    uint32_t speech_request_gen;
+    uint8_t speech_decode_pending; /* The reserved head is ready to be claimed by the decoder. */
     uint16_t music_duck_q8;
     smac_audio_amb_state music;
     uint32_t amb_gen_seq;
@@ -197,6 +209,7 @@ typedef struct smac_audio_engine {
     uint16_t sfx_vol;
     uint16_t speech_vol;
     uint8_t muted;
+    uint16_t mute_gain_q8;
     uint64_t cue_last_frame[SMAC_AUDIO_CUE_COUNT];
     uint8_t cue_has_played[SMAC_AUDIO_CUE_COUNT];
     smac_audio_event events[SMAC_AUDIO_EVENT_LOG_CAP];
