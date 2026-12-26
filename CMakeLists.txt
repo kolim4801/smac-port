@@ -403,6 +403,10 @@ target_sources(smac_ui PRIVATE src/ui/layout.c src/ui/ui_screens.c
 target_link_libraries(smac_platform PUBLIC PkgConfig::SDL2 smac_core)
 target_link_libraries(smac_render PUBLIC smac_sim smac_fmt smac_vfs ${SMAC_MATH_LIB}
   PRIVATE PkgConfig::SDL2 smac_core)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  find_package(Threads REQUIRED)
+  target_link_libraries(smac_render PRIVATE Threads::Threads)
+endif()
 target_link_libraries(smac_fmt PUBLIC ${SMAC_MATH_LIB})
 if(SMAC_USE_FREETYPE)
   target_compile_definitions(smac_fmt PRIVATE SMAC_HAVE_FREETYPE_HEADERS=1)

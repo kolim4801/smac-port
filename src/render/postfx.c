@@ -5,7 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#if defined(__linux__) && (defined(__aarch64__) || defined(__arm__))
+#if defined(__linux__)
 #include <pthread.h>
 #endif
 
@@ -46,7 +46,8 @@ static unsigned postfx_scale(uint32_t pixel, unsigned x, unsigned vy,
     unsigned vx = vy && x < 4096u ? vig_x[x] : 0u;
     unsigned vig = vx ? 255u - ((vx * vy * 31u) >> 16) : 255u;
     unsigned cloud = (pixel & 0xE0E0E000u) ? crow[(x + coff) & 63u] : 255u;
-    return (cloud * vig + 127u) / 255u;
+    unsigned prod = cloud * vig + 128u;
+    return (prod + (prod >> 8)) >> 8;
 }
 
 static uint32_t postfx_scalar(uint32_t pixel, unsigned scale, uint32_t bloom)
@@ -126,7 +127,7 @@ static void postfx_rows(unsigned first, unsigned end, const postfx_job *job)
     }
 }
 
-#if defined(__linux__) && (defined(__aarch64__) || defined(__arm__))
+#if defined(__linux__)
 typedef struct {
     pthread_mutex_t mutex, dispatch_mutex;
     pthread_cond_t start, done;
@@ -192,7 +193,7 @@ static void postfx_pool_init(void)
 
 static void postfx_dispatch(const postfx_job *job, unsigned height)
 {
-#if defined(__linux__) && (defined(__aarch64__) || defined(__arm__))
+#if defined(__linux__)
     if ((uint64_t)job->vw * height >= 200000u && height >= 16u) {
         pthread_once(&pool_once, postfx_pool_init);
         if (pool.available) {
@@ -224,10 +225,14 @@ static uint32_t blur3(uint32_t a, uint32_t b, uint32_t c)
     return (r << 24) | (g << 16) | (bl << 8);
 }
 
-static int in_sight(const smac_world *w, int32_t x, int32_t y, uint8_t viewer)
+static int in_sight(const smac_world *w, const uint8_t *sight_map,
+                    int32_t x, int32_t y, uint8_t viewer)
 {
-    return !viewer || (smac_world_tile_visible(w, x, y, viewer) &&
-                       smac_world_tile_in_sight(w, x, y, viewer));
+    if (!viewer) return 1;
+    if (!smac_world_tile_visible(w, x, y, viewer)) return 0;
+    if (!sight_map) return smac_world_tile_in_sight(w, x, y, viewer);
+    size_t tile;
+    return !smac_world_tile_index(w, x, y, &tile) && sight_map[tile];
 }
 
 static void speck(uint32_t *fb, unsigned vw, unsigned h, int64_t x, int64_t y, uint32_t color)
@@ -237,16 +242,17 @@ static void speck(uint32_t *fb, unsigned vw, unsigned h, int64_t x, int64_t y, u
 }
 
 static void particles(uint32_t *fb, unsigned vw, unsigned vh, unsigned h,
-                      const smac_world *w, const smac_iso_camera *cam,
+                      const smac_world *w, smac_iso_assets *assets, const smac_iso_camera *cam,
                       uint8_t viewer, uint32_t tick)
 {
+    const uint8_t *sight_map = assets ? smac_iso_get_sight_map(w, assets, viewer) : NULL;
     size_t count = w->units ? w->unit_count : 0;
     if (count > 256u) count = 256u;
     for (size_t i = 0; i < count; ++i) {
         const smac_sim_unit *u = &w->units[i];
         int32_t sx, sy;
         if (!u->alive || u->hp <= 0 || (int)u->hp * 2 >= u->max_hp ||
-            !in_sight(w, u->x, u->y, viewer) ||
+            !in_sight(w, sight_map, u->x, u->y, viewer) ||
             smac_iso_tile_to_screen(w, cam, viewer, u->x, u->y, vw, vh, &sx, &sy)) continue;
         unsigned phase = (tick + u->id * 13u) & 15u;
         speck(fb, vw, h, (int64_t)sx - 2 + (phase & 1u), (int64_t)sy - 5 - phase / 2u, 0xaaa19affu);
@@ -258,7 +264,7 @@ static void particles(uint32_t *fb, unsigned vw, unsigned vh, unsigned h,
             if (tx < INT32_MIN || tx > INT32_MAX || ty < INT32_MIN || ty > INT32_MAX) continue;
             const smac_sim_tile *t = smac_world_tile_at_const(w, (int32_t)tx, (int32_t)ty);
             if (!t || !(t->items & (SMAC_ITEM_BOREHOLE | SMAC_ITEM_MONOLITH)) ||
-                !in_sight(w, (int32_t)tx, (int32_t)ty, viewer)) continue;
+                !in_sight(w, sight_map, (int32_t)tx, (int32_t)ty, viewer)) continue;
             int32_t sx, sy;
             if (smac_iso_tile_to_screen(w, cam, viewer, (int32_t)tx, (int32_t)ty, vw, vh, &sx, &sy)) continue;
             unsigned phase = (tick + (uint32_t)tx * 7u + (uint32_t)ty * 11u) & 15u;
@@ -285,7 +291,7 @@ void smac_postfx_apply_map(uint32_t *fb, unsigned vw, unsigned vh, unsigned map_
     if (graphics_mode < 2u || !fb || !vw || !vh || !map_h) return;
     if (map_h > vh) map_h = vh;
     init_luts();
-    if (w && cam && map_h > 8u) particles(fb, vw, vh, map_h, w, cam, viewer_faction, anim_tick);
+    if (w && cam && map_h > 8u) particles(fb, vw, vh, map_h, w, assets, cam, viewer_faction, anim_tick);
 
     unsigned bw = vw / 4u + (vw % 4u != 0u), bh = map_h / 4u + (map_h % 4u != 0u);
     uint32_t *a = NULL, *b = NULL;
