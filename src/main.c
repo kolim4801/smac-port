@@ -382,6 +382,8 @@ static void on_tick(void *user, uint32_t index)
     if (a->session.ui.screen == SMAC_UI_SCREEN_MAP &&
         !a->session.movie.active &&
         (as->voxel_bake_deferred ||
+         (a->session.ui.cam.graphics_mode >= 2u &&
+          (a->session.ui.anim_tick % 2u) == 0u) ||
          ((a->session.ui.anim_tick % 6u) == 0u &&
           (as->last_frame_has_water_anim || as->last_frame_has_unit_anim ||
            as->last_frame_has_ui_anim)) ||
@@ -509,7 +511,8 @@ static void on_render(void *user, double alpha)
                                                                   NULL, NULL, NULL, NULL, NULL, NULL);
     int interp_active = ui->cam_smooth_enabled && ui->screen == SMAC_UI_SCREEN_MAP &&
                         !a->session.movie.active &&
-                        (ui->anim_unit_id != 0 || ui->cam_glide_x != 0.0f ||
+                        ((ui->fx_active && ui->fx_ticks_left > 0) ||
+                         ui->anim_unit_id != 0 || ui->cam_glide_x != 0.0f ||
                          ui->cam_glide_y != 0.0f || ui->cam_glide_prev_x != 0.0f ||
                          ui->cam_glide_prev_y != 0.0f ||
                          ui->cam_vel_x != 0.0f || ui->cam_vel_y != 0.0f ||

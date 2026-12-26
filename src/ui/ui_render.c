@@ -2561,7 +2561,7 @@ static void draw_unit_fx(canvas c, const smac_ui_layout *lay, const smac_ui_stat
             float t = prog / (float)ui->anim_duration_ms;
             if (t < 0.0f) t = 0.0f;
             if (t > 1.0f) t = 1.0f;
-            float s = t * t * (3.0f - 2.0f * t);
+            float s = t * t * t * (t * (t * 6.0f - 15.0f) + 10.0f);
 
             int64_t dx = (int64_t)x1 - x0;
             int64_t wrap_px = (int64_t)(w->axis_x / 2u) *
@@ -2596,7 +2596,10 @@ static void draw_unit_fx(canvas c, const smac_ui_layout *lay, const smac_ui_stat
                  }
             } else if (cam->graphics_mode >= 1u) {
                 float duration = ui->fx_weapon_kind == 4u ? 22.0f : 16.0f;
-                float t = 1.0f - fminf((float)ui->fx_ticks_left / duration, 1.0f);
+                float a = fmaxf(0.0f, fminf(1.0f, ui->render_alpha));
+                float rem_f = (float)ui->fx_ticks_left + (1.0f - a);
+                float t = 1.0f - fminf(rem_f / duration, 1.0f);
+                if (t < 0.0f) t = 0.0f;
                 float dx = (float)x1 - (float)x0, dy = (float)y1 - (float)y0;
                 int steps = (int)fminf(fmaxf(fabsf(dx), fabsf(dy)), 2048.0f) + 1;
                 unsigned kind = ui->fx_weapon_kind;
@@ -2917,6 +2920,14 @@ static int render_split_map(canvas c, const smac_ui_state *ui, const smac_world 
     } else {
         uint8_t step = base_cam->zoom_step > 0 ? base_cam->zoom_step - 1u : 0u;
         smac_ui_set_zoom_step(&right_cam, step);
+        if (base_cam->tile_w > 0 && right_cam.tile_w > 0) {
+            unsigned base_tile_h = base_cam->tile_h ? base_cam->tile_h : base_cam->tile_w / 2u;
+            right_cam.pan_px_x = (int32_t)lroundf((float)base_cam->pan_px_x *
+                                                  (float)right_cam.tile_w / (float)base_cam->tile_w);
+            if (base_tile_h > 0)
+                right_cam.pan_px_y = (int32_t)lroundf((float)base_cam->pan_px_y *
+                                                      (float)right_cam.tile_h / (float)base_tile_h);
+        }
     }
 
     /* Each world render resets these flags. Preserve redraw requests from both panes. */
@@ -3033,10 +3044,13 @@ int smac_ui_render(smac_ui_state *ui, const smac_world *w, smac_iso_assets *asse
             if (ui->fx_active && ui->fx_shake_ticks > 0 && cam.graphics_mode >= 1u && !split) {
                 int magnitude = ui->fx_weapon_kind == 4u ? 4 : 2;
                 int duration = ui->fx_weapon_kind == 4u ? 14 : (ui->fx_weapon_kind >= 2u ? 6 : 3);
-                int amplitude = (magnitude * ui->fx_shake_ticks + duration - 1) / duration;
-                if (amplitude > magnitude) amplitude = magnitude;
-                cam.pan_px_x += (ui->fx_shake_ticks & 1u) ? amplitude : -amplitude;
-                cam.pan_px_y += (ui->fx_shake_ticks & 2u) ? amplitude : -amplitude;
+                float a = fmaxf(0.0f, fminf(1.0f, ui->render_alpha));
+                float shake_f = (float)ui->fx_shake_ticks + (1.0f - a);
+                float env = fminf(1.0f, shake_f / (float)duration);
+                float amp = (float)magnitude * env * env;
+                float phase = shake_f * 2.3561945f;
+                cam.pan_px_x += (int32_t)lroundf(sinf(phase) * amp);
+                cam.pan_px_y += (int32_t)lroundf(cosf(phase * 1.37f) * amp);
             }
             cam.hide_grid = !ui->prefs.show_grid;
             if (ui->hover_valid && ui->screen == SMAC_UI_SCREEN_MAP && !ui->radial_open &&
