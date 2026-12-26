@@ -48,6 +48,9 @@ int smac_world_tile_yield(const smac_world *w, int32_t x, int32_t y,
             nutrients += sea ? 2 : INT64_C(1) + !!(items & SMAC_ITEM_ENRICHER);
         if (items & SMAC_ITEM_MINE) {
             minerals += !sea && t->rockiness >= 2u ? 2 : 1;
+            if (!sea && t->rockiness >= 2u && (items & SMAC_ITEM_ROAD)) ++minerals;
+            if ((items & SMAC_ITEM_BONUS_RES) && (items & SMAC_ITEM_MINERAL_RES))
+                ++minerals;
             if (!sea) nutrients += smac_sim_rule_i32(w->rules, 9, 0, -1);
             if (sea && faction_id > 0 && w->rules && w->rules->techs) {
                 int32_t eco2 = smac_sim_rule_tech_idx(w->rules, 57);
@@ -82,6 +85,22 @@ int smac_world_tile_yield(const smac_world *w, int32_t x, int32_t y,
                 }
             }
         }
+    }
+    if (faction_id > 0 && w->rules && w->rules->rules &&
+        w->rules->rule_count > 55 && w->rules->techs &&
+        !(items & (SMAC_ITEM_BASE | SMAC_ITEM_MONOLITH))) {
+        int32_t t_nut = smac_sim_rule_tech_idx(w->rules, 53);
+        int32_t t_min = smac_sim_rule_tech_idx(w->rules, 54);
+        int32_t t_eng = smac_sim_rule_tech_idx(w->rules, 55);
+        if (t_nut >= 0 && !smac_sim_faction_has_tech(w, faction_id, (int16_t)t_nut) &&
+            !((items & SMAC_ITEM_BONUS_RES) && (items & SMAC_ITEM_NUTRIENT_RES)) &&
+            v.nutrients + nutrients > 2) nutrients = 2 - (int64_t)v.nutrients;
+        if (t_min >= 0 && !smac_sim_faction_has_tech(w, faction_id, (int16_t)t_min) &&
+            !((items & SMAC_ITEM_BONUS_RES) && (items & SMAC_ITEM_MINERAL_RES)) &&
+            v.minerals + minerals > 2) minerals = 2 - (int64_t)v.minerals;
+        if (t_eng >= 0 && !smac_sim_faction_has_tech(w, faction_id, (int16_t)t_eng) &&
+            !((items & SMAC_ITEM_BONUS_RES) && (items & SMAC_ITEM_ENERGY_RES)) &&
+            v.energy + energy > 2) energy = 2 - (int64_t)v.energy;
     }
     if ((items & SMAC_ITEM_BONUS_RES) &&
         !(items & (SMAC_ITEM_BASE | SMAC_ITEM_MONOLITH | SMAC_ITEM_BOREHOLE)) &&

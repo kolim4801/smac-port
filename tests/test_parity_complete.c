@@ -487,6 +487,48 @@ static void test_phase_a_parity(void)
     fr[42] = (smac_facility){"Space Elevator",.is_project=1,.preq_idx=NONE};
     fr[43] = (smac_facility){"Clinical Immortality",.is_project=1,.preq_idx=NONE};
     init_mixed_world(&w, &r, 1u << 1);
+    {
+        smac_sim_tile *tile = smac_world_tile_at(&w, 10, 16);
+        CHECK(tile != NULL);
+        smac_sim_tile saved_tile = *tile;
+        smac_tile_yield yield;
+        tile->altitude_level = SMAC_MAP_SEA_LEVEL_MAX + 1;
+        tile->rockiness = 2;
+        tile->items = SMAC_ITEM_MINE;
+        CHECK(!smac_world_tile_yield(&w, 10, 16, 0, &yield) && yield.minerals == 4);
+        tile->items |= SMAC_ITEM_ROAD;
+        CHECK(!smac_world_tile_yield(&w, 10, 16, 0, &yield) && yield.minerals == 5);
+        tile->items |= SMAC_ITEM_BONUS_RES | SMAC_ITEM_MINERAL_RES;
+        CHECK(!smac_world_tile_yield(&w, 10, 16, 0, &yield) &&
+              yield.minerals == 5 + resources[2].minerals + 1);
+
+        smac_rules cap_rules = r;
+        smac_rule_row cap_rows[58];
+        smac_tech cap_techs[COUNT(techs)];
+        memcpy(cap_rows, rr, sizeof cap_rows);
+        memcpy(cap_techs, techs, sizeof cap_techs);
+        strcpy(cap_techs[0].id, "Tech0");
+        for (size_t i = 53; i <= 55; ++i) strcpy(cap_rows[i].raw[0], "Tech0");
+        cap_rules.rules = cap_rows;
+        cap_rules.rule_count = COUNT(cap_rows);
+        cap_rules.techs = cap_techs;
+        w.rules = &cap_rules;
+        uint64_t saved_tech_mask = w.factions[1].tech_mask[0];
+        w.factions[1].tech_mask[0] &= ~UINT64_C(1);
+        tile->items = SMAC_ITEM_MINE | SMAC_ITEM_ROAD;
+        CHECK(!smac_world_tile_yield(&w, 10, 16, 1, &yield) && yield.minerals == 2);
+        tile->items = SMAC_ITEM_BOREHOLE;
+        CHECK(!smac_world_tile_yield(&w, 10, 16, 1, &yield) &&
+              yield.minerals == 2 && yield.energy == 2);
+        w.factions[1].tech_mask[0] |= UINT64_C(1);
+        CHECK(!smac_world_tile_yield(&w, 10, 16, 1, &yield) &&
+              yield.minerals == 6 && yield.energy == 6);
+        tile->items = SMAC_ITEM_MINE | SMAC_ITEM_ROAD;
+        CHECK(!smac_world_tile_yield(&w, 10, 16, 1, &yield) && yield.minerals == 5);
+        w.factions[1].tech_mask[0] = saved_tech_mask;
+        w.rules = &r;
+        *tile = saved_tile;
+    }
     for (size_t i = 0; i < w.unit_count; ++i) smac_sim_kill_unit(&w, &w.units[i]);
     CHECK(smac_sim_add_base(&w, 1, 10, 16, "Phase A", 4, &id1) == 0);
     CHECK(smac_sim_add_base(&w, 1, 20, 16, "Neighbor", 4, &id2) == 0);

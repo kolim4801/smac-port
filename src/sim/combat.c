@@ -342,8 +342,13 @@ void smac_sim_compute_combat_strengths(const smac_world *w, const smac_sim_unit 
             if (dp->triad == 1) atk = apply_bonus(atk, rule_percent(w, 38, 100));
         } else {
             if (dst->rockiness >= 2 || (dst->items & SMAC_ITEM_FUNGUS) ||
-                (land && (dst->items & SMAC_ITEM_FOREST))) dfs = apply_bonus(dfs, 50);
-            else if (land && ap->triad == 0 && ap->speed > 1 && !(dst->items & SMAC_ITEM_BUNKER))
+                (land && (dst->items & SMAC_ITEM_FOREST))) {
+                dfs = apply_bonus(dfs, 50);
+                if (land && ap->triad == 0 && ap->speed > 1 && dp->triad == 0) {
+                    int32_t rough_vs_mobile = rule_percent(w, 26, 0);
+                    if (rough_vs_mobile > 0) dfs = apply_bonus(dfs, rough_vs_mobile);
+                }
+            } else if (land && ap->triad == 0 && ap->speed > 1 && !(dst->items & SMAC_ITEM_BUNKER))
                 atk = apply_bonus(atk, rule_percent(w, 25, 25));
             if (land && dp->triad == 0 && (dst->items & SMAC_ITEM_BUNKER))
                 dfs = apply_bonus(dfs, 50);
