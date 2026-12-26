@@ -133,6 +133,8 @@ int smac_sim_can_attack_unit(const smac_world *w, const smac_sim_unit *att,
         smac_sim_is_pact(w, att->faction_id, def->faction_id) ||
         att->proto_id >= w->proto_count ||
         def->proto_id >= w->proto_count) return 0;
+    if (smac_sim_unit_is_submarine(w, def) &&
+        !smac_world_unit_visible_to(w, def->id, att->faction_id)) return 0;
 
     const smac_sim_proto *ap = &w->protos[att->proto_id];
     if (smac_sim_proto_is_fungal_tower(w, att->proto_id)) return 0;
@@ -720,6 +722,8 @@ static int artillery_target(const smac_world *w, const smac_sim_unit *u, uint8_t
                             const smac_sim_tile *dst, int32_t x, int32_t y)
 {
     if (u->proto_id >= w->proto_count || is_airborne_unit(w, u, dst)) return 0;
+    if (smac_sim_unit_is_submarine(w, u) &&
+        !smac_world_unit_visible_to(w, u->id, faction)) return 0;
     return u->alive && !u->transport_id && u->faction_id != faction &&
            u->x == x && u->y == y && !smac_sim_is_pact(w, faction, u->faction_id);
 }
@@ -1011,6 +1015,29 @@ int smac_world_can_launch_planet_buster(const smac_world *w, uint32_t unit_id,
            smac_sim_distance(w, u->x, u->y, dst_x, dst_y) <= u->moves_thirds / rate;
 }
 
+static int intercept_planet_buster_from_orbit(smac_world *w, smac_sim_unit *missile,
+                                               int32_t x, int32_t y)
+{
+    const smac_sim_tile *dst = smac_world_tile_at_const(w, x, y);
+    uint8_t owner = dst && dst->owner > 0 && dst->owner < SMAC_SIM_MAX_FACTIONS &&
+                    dst->owner != missile->faction_id ? (uint8_t)dst->owner : 0;
+    uint8_t def_fac = owner;
+    uint8_t pods = owner ? w->factions[owner].sat_defense : 0;
+    for (size_t i = 0; pods < 2 && i < w->base_count; ++i) {
+        const smac_sim_base *b = &w->bases[i];
+        uint8_t fac = b->faction_id;
+        if (!b->alive || !fac || fac >= SMAC_SIM_MAX_FACTIONS || fac == missile->faction_id ||
+            w->factions[fac].sat_defense <= pods ||
+            smac_sim_distance(w, x, y, b->x, b->y) > 2) continue;
+        def_fac = fac;
+        pods = w->factions[fac].sat_defense;
+    }
+    if (!pods || (pods == 1 && smac_rng_below(&w->rng, 2) != 0)) return 0;
+    --w->factions[def_fac].sat_defense;
+    smac_sim_kill_unit(w, missile);
+    return 1;
+}
+
 static int intercept_special_missile(smac_world *w, smac_sim_unit *missile,
                                      int32_t x, int32_t y, int32_t blast,
                                      int include_tile_owner)
@@ -1050,6 +1077,7 @@ static int intercept_special_missile(smac_world *w, smac_sim_unit *missile,
             if (!smac_sim_base_has_facility(b, f) ||
                 !contains_name(w->rules->facilities[f].name, pod)) continue;
             b->facilities_mask[f / 64] &= ~(UINT64_C(1) << (f % 64));
+            smac_sim_recalc_network_backbone(w);
             smac_sim_kill_unit(w, missile);
             smac_sim_recalc_base(w, i);
             return 1;
@@ -1191,6 +1219,7 @@ void smac_sim_destroy_base_cleanup(smac_world *w, int32_t dst_x, int32_t dst_y,
     if (fac_lost && destroyed)
         refresh_blast_territory(w, dst_x, dst_y, blast, fac_lost, destroyed);
     repair_blast_workers(w);
+    smac_sim_recalc_network_backbone(w);
     smac_sim_prune_stale_offers(w);
     smac_sim_check_corner_foil(w);
     smac_sim_check_eliminations(w);
@@ -1213,7 +1242,8 @@ int smac_world_launch_planet_buster(smac_world *w, uint32_t unit_id,
 
     smac_combat_result result = {.happened = 1, .attacker_id = u->id};
     dst_x = smac_world_wrap_x(w, dst_x);
-    if (intercept_special_missile(w, u, dst_x, dst_y, blast, 0)) {
+    if (intercept_planet_buster_from_orbit(w, u, dst_x, dst_y) ||
+        intercept_special_missile(w, u, dst_x, dst_y, blast, 0)) {
         if (combat_out) *combat_out = result;
         return 0;
     }

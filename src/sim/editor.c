@@ -552,6 +552,7 @@ int smac_editor_set_base_facility(smac_world *w, uint32_t base_id,
     if (b->prod_is_facility && b->prod_id == facility_id)
         smac_sim_set_default_production(w, b);
     smac_sim_recalc_faction_bases(w, b->faction_id);
+    smac_sim_recalc_network_backbone(w);
     return 0;
 }
 

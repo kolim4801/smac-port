@@ -2,6 +2,7 @@
 #include "sim/world.h"
 #include "sim/internal.h"
 #include "core/replay.h"
+#include "native_save_fixture.h"
 #include "vfs/vfs.h"
 #include <inttypes.h>
 #include <stdio.h>
@@ -169,7 +170,7 @@ static inline void set_active_faction(smac_world *w, uint8_t fac)
 
 static inline void check_round_trip(const smac_world *w)
 {
-    _Static_assert(SMAC_SIM_NATIVE_VERSION == 11, "expected native save version 11");
+    _Static_assert(SMAC_SIM_NATIVE_VERSION == 12, "expected native save version 12");
     smac_world copy = {0};
     uint8_t *buf = NULL;
     size_t len = 0;
@@ -528,15 +529,14 @@ static void test_v8_persistence_and_v7_compat(void)
           smac_world_leader_captor(&w, 2) == 0);
     check_round_trip(&w);
 
-    enum { HEADER_BYTES = 105, CHECKSUM_BYTES = 8,
-           FACTION_BYTES = 144 + SMAC_RULES_MAX_ID + 2 * SMAC_RULES_MAX_NAME };
+    enum { HEADER_BYTES = 105, CHECKSUM_BYTES = 8 };
     uint8_t *buf = NULL;
     size_t len = 0;
     CHECK(smac_world_save_native(&w, &buf, &len) == 0);
     const size_t faction_start = HEADER_BYTES + 13 * w.tile_count;
-    const size_t cap1 = faction_start + 2 * FACTION_BYTES - 1;
-    const size_t cap3 = faction_start + 4 * FACTION_BYTES - 1;
-    CHECK(len >= faction_start + SMAC_SIM_MAX_FACTIONS * FACTION_BYTES + CHECKSUM_BYTES);
+    const size_t cap1 = faction_start + NATIVE_FACTION_BYTES_V12 + NATIVE_FACTION_BYTES_V11 - 1;
+    const size_t cap3 = cap1 + 2 * NATIVE_FACTION_BYTES_V12;
+    CHECK(len >= faction_start + SMAC_SIM_MAX_FACTIONS * NATIVE_FACTION_BYTES_V12 + CHECKSUM_BYTES);
     CHECK(buf[cap1] == 3 && buf[cap3] == 0);
     buf[cap3] = 1;
     rewrite_native_checksum(buf, len);
@@ -554,13 +554,14 @@ static void test_v8_persistence_and_v7_compat(void)
     uint8_t *v7 = malloc(len);
     CHECK(v7 != NULL);
     memcpy(v7, buf, len);
+    const size_t legacy_len = strip_v12_native_fields(v7, len, &w);
     size_t src = faction_start, dst = faction_start;
     for (size_t i = 0; i < SMAC_SIM_MAX_FACTIONS; ++i) {
-        memmove(v7 + dst, v7 + src, FACTION_BYTES - 1);
-        src += FACTION_BYTES;
-        dst += FACTION_BYTES - 1;
+        memmove(v7 + dst, v7 + src, NATIVE_FACTION_BYTES_V11 - 1);
+        src += NATIVE_FACTION_BYTES_V11;
+        dst += NATIVE_FACTION_BYTES_V11 - 1;
     }
-    const size_t post = len - CHECKSUM_BYTES - 4 - src;
+    const size_t post = legacy_len - CHECKSUM_BYTES - 4 - src;
     memmove(v7 + dst, v7 + src, post);
     const size_t v7_len = dst + post + CHECKSUM_BYTES;
     v7[8] = 7;

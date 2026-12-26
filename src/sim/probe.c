@@ -381,6 +381,9 @@ static int validate_and_cost(const smac_world *w, uint32_t unit_id, const smac_p
     *out_is_base = is_base;
     *out_cost = order->mission == SMAC_PROBE_MIND_CONTROL || order->mission == SMAC_PROBE_SUBVERT_UNIT
                 ? scale_probe_cost(w, raw, fac, def, b) : 0;
+    if (*out_cost > 0 && order->mission == SMAC_PROBE_MIND_CONTROL &&
+        smac_sim_faction_has_project(w, def, "Self-Aware Colony"))
+        *out_cost = clamp_i32((int64_t)*out_cost * 2, 1, INT32_MAX);
     return 0;
 }
 
@@ -443,6 +446,7 @@ static void apply_probe_effect(smac_world *w, smac_sim_unit *u, const smac_probe
         }
         if (facility >= 0) {
             b->facilities_mask[facility / 64] &= ~(UINT64_C(1) << (facility % 64));
+            smac_sim_recalc_network_backbone(w);
             res->destroyed_facility = facility;
         }
         if (!smac_sim_base_can_build(w, b, b->prod_is_facility, b->prod_id))

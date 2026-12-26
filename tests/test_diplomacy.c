@@ -2,6 +2,7 @@
 #include "sim/world.h"
 #include "sim/internal.h"
 #include "core/replay.h"
+#include "native_save_fixture.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -554,7 +555,7 @@ static void test_diplomacy_trades_atrocities_and_v6(void)
     check_round_trip(&w);
 
     setup(&w);
-    CHECK(SMAC_SIM_NATIVE_VERSION == 11);
+    CHECK(SMAC_SIM_NATIVE_VERSION == 12);
     stance(&w, 1, 2, SMAC_DIPLO_TRUCE);
     id = submit(&w, offer(SMAC_OFFER_TRADE, 2));
     w.council = (smac_council_state){
@@ -566,7 +567,6 @@ static void test_diplomacy_trades_atrocities_and_v6(void)
 
     enum {
         HEADER_BYTES = 105, CHECKSUM_BYTES = 8, DIPLO_TAIL_BYTES = 1368,
-        FACTION_BYTES = 144 + SMAC_RULES_MAX_ID + 2 * SMAC_RULES_MAX_NAME,
         TRUCE_OFFSET = 16, INTEGRITY_OFFSET = 72,
         OFFER_ID_BYTES = 4, OFFER_KIND_OFFSET = 5, COUNCIL_BYTES = 29,
         COUNCIL_VOTES_OFFSET = 17
@@ -575,12 +575,12 @@ static void test_diplomacy_trades_atrocities_and_v6(void)
     size_t len;
     CHECK(!smac_world_save_native(&w, &buf, &len));
     CHECK(w.landmark_count == 0);
-    size_t fac_tail = HEADER_BYTES + 13 * w.tile_count + 2 * FACTION_BYTES - 81;
+    size_t fac_tail = HEADER_BYTES + 13 * w.tile_count + 2 * NATIVE_FACTION_BYTES_V12 - 85;
     size_t diplo_tail = len - CHECKSUM_BYTES - DIPLO_TAIL_BYTES;
     size_t flags_12 = fac_tail + 2 * 2;
-    size_t flags_21 = fac_tail + FACTION_BYTES + 2;
+    size_t flags_21 = fac_tail + NATIVE_FACTION_BYTES_V12 + 2;
     size_t truce_12 = fac_tail + TRUCE_OFFSET + 2;
-    size_t truce_21 = fac_tail + FACTION_BYTES + TRUCE_OFFSET + 1;
+    size_t truce_21 = fac_tail + NATIVE_FACTION_BYTES_V12 + TRUCE_OFFSET + 1;
     size_t first_offer = diplo_tail + OFFER_ID_BYTES;
     size_t vote_1 = len - CHECKSUM_BYTES - 23 - COUNCIL_BYTES + COUNCIL_VOTES_OFFSET + 1;
     const struct {
@@ -705,6 +705,7 @@ static void test_diplomacy_trades_atrocities_and_v6(void)
     found(&w, 4, 4);
     CHECK(!smac_world_save_native(&w, &buf, &len));
     CHECK(w.landmark_count == 0 && w.base_count == 1);
+    len = strip_v12_native_fields(buf, len, &w);
     enum { FACTION_POST_V4_BYTES = 81 };
     size_t v4_len = len - SMAC_SIM_MAX_FACTIONS * FACTION_POST_V4_BYTES -
                    w.base_count - DIPLO_TAIL_BYTES;
@@ -714,9 +715,9 @@ static void test_diplomacy_trades_atrocities_and_v6(void)
     memcpy(v4, buf, faction_start);
     size_t src = faction_start, dst = faction_start;
     for (size_t i = 0; i < SMAC_SIM_MAX_FACTIONS; ++i) {
-        memcpy(v4 + dst, buf + src, FACTION_BYTES - FACTION_POST_V4_BYTES);
-        src += FACTION_BYTES;
-        dst += FACTION_BYTES - FACTION_POST_V4_BYTES;
+        memcpy(v4 + dst, buf + src, NATIVE_FACTION_BYTES_V11 - FACTION_POST_V4_BYTES);
+        src += NATIVE_FACTION_BYTES_V11;
+        dst += NATIVE_FACTION_BYTES_V11 - FACTION_POST_V4_BYTES;
     }
     /* The only base's riot byte immediately precedes the diplomacy tail. */
     memcpy(v4 + dst, buf + src, v4_len - CHECKSUM_BYTES - dst);

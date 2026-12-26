@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "sim/internal.h"
 #include "core/replay.h"
+#include "native_save_fixture.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -370,7 +371,7 @@ static void test_planet_events_and_v7_persist(void)
     size_t len = 0;
     CHECK(smac_world_save_native(&w, &buf, &len) == 0);
     CHECK(len > SMAC_SIM_NATIVE_MAGIC_LEN + NATIVE_CHECKSUM_BYTES + 6);
-    CHECK(buf[SMAC_SIM_NATIVE_MAGIC_LEN] == 11);
+    CHECK(buf[SMAC_SIM_NATIVE_MAGIC_LEN] == 12);
     CHECK(smac_world_load_native(buf, len, &event_rules, &loaded) == 0);
     CHECK(loaded.sunspot_turns == 12 && loaded.native_life_bias == -1);
     CHECK(smac_world_hash(&w) == smac_world_hash(&loaded));
@@ -384,9 +385,10 @@ static void test_planet_events_and_v7_persist(void)
     smac_sim_recalc_base(&w, 0);
     CHECK(smac_world_save_native(&w, &buf, &len) == 0);
 
-    /* Drop v8 captured_by, the two v7 tail fields, and the v9 custom mask for v6 load. */
+    len = strip_v12_native_fields(buf, len, &w);
+    /* Drop v8 captured_by and the six tail bytes introduced in v7–v11. */
     size_t fac_off = 105u + 40u * w.landmark_count + 13u * w.tile_count;
-    size_t fac_bytes = 144u + SMAC_RULES_MAX_ID + 2u * SMAC_RULES_MAX_NAME;
+    size_t fac_bytes = NATIVE_FACTION_BYTES_V11;
     size_t src = fac_off, dst = fac_off;
     for (size_t i = 0; i < SMAC_SIM_MAX_FACTIONS; ++i) {
         memmove(buf + dst, buf + src, fac_bytes - 1u);
@@ -503,7 +505,7 @@ static void test_owner_planet_landmarks_and_worldgen(void)
     CHECK(w.turn == start + 4);
     buf = NULL;
     CHECK(smac_world_save_native(&w, &buf, &len) == 0);
-    CHECK(buf[SMAC_SIM_NATIVE_MAGIC_LEN] == 11);
+    CHECK(buf[SMAC_SIM_NATIVE_MAGIC_LEN] == 12);
     CHECK(smac_world_load_native(buf, len, &owner_rules, &other) == 0);
     CHECK(smac_world_hash(&w) == smac_world_hash(&other));
     free(buf);

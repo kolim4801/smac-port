@@ -11,8 +11,9 @@ enum {
     FACTION_BYTES_V4 = 63 + SMAC_RULES_MAX_ID + 2 * SMAC_RULES_MAX_NAME,
     FACTION_BYTES_V5 = 140 + SMAC_RULES_MAX_ID + 2 * SMAC_RULES_MAX_NAME,
     FACTION_BYTES_V6 = 143 + SMAC_RULES_MAX_ID + 2 * SMAC_RULES_MAX_NAME,
-    FACTION_BYTES = 144 + SMAC_RULES_MAX_ID + 2 * SMAC_RULES_MAX_NAME,
-    BASE_BYTES_V4 = 78, BASE_BYTES_V5 = 79,
+    FACTION_BYTES_V8 = 144 + SMAC_RULES_MAX_ID + 2 * SMAC_RULES_MAX_NAME,
+    FACTION_BYTES_V12 = FACTION_BYTES_V8 + 4,
+    BASE_BYTES_V4 = 78, BASE_BYTES_V5 = 79, BASE_BYTES_V12 = BASE_BYTES_V5 + 1,
     PROTO_BYTES = 56, UNIT_BYTES = 32, DIPLO_TAIL_BYTES_V5 = 1345,
     DIPLO_TAIL_BYTES_V6 = 1362, DIPLO_TAIL_BYTES_V7 = 1364,
     DIPLO_TAIL_BYTES_V9 = 1365, DIPLO_TAIL_BYTES_V10 = 1366, DIPLO_TAIL_BYTES = 1368, SCENARIO_PAYLOAD_BYTES = 28,
@@ -115,6 +116,9 @@ static void records(codec *c, smac_world *w, uint32_t version)
             if (version >= 6) { U(2, f->transcendent_thoughts); U(1, f->eliminated); }
             if (version >= 8) U(1, f->captured_by);
         }
+        if (version >= 12) {
+            U(1, f->sat_hydro); U(1, f->sat_nessus); U(1, f->sat_power); U(1, f->sat_defense);
+        }
     }
     for (size_t i = 0; i < w->proto_count; ++i) {
         smac_sim_proto *p = &w->protos[i];
@@ -145,9 +149,18 @@ static void records(codec *c, smac_world *w, uint32_t version)
         S(4, b->economy_out); S(4, b->labs_out); S(4, b->psych_out); STR(b->name);
         U(1, b->specialist_count);
         for (size_t j = 0; j < SMAC_SIM_MAX_BASE_SPECS; ++j) U(1, b->specialist_types[j]);
-        U(1, b->drones); U(1, b->talents); U(1, b->state_flags);
+        U(1, b->drones); U(1, b->talents);
+        uint8_t state_flags = b->state_flags;
+        if (!c->in && version < 12) state_flags &= (uint8_t)~SMAC_BASE_FLAG_NODE_LINKED;
+        U(1, state_flags);
+        if (c->in) b->state_flags = state_flags;
         S(4, b->energy_ineff); S(4, b->eco_damage);
         if (version >= 5) U(1, b->probe_riot_turns);
+        if (version >= 12) U(1, b->nerve_staple_turns);
+        else if (c->in && (b->state_flags & SMAC_BASE_FLAG_OBJECTIVE_LEGACY)) {
+            b->state_flags &= (uint8_t)~SMAC_BASE_FLAG_OBJECTIVE_LEGACY;
+            b->state_flags |= SMAC_BASE_FLAG_OBJECTIVE;
+        }
     }
     if (version >= 5) {
         U(4, w->next_offer_id);
@@ -191,8 +204,10 @@ static size_t native_size_for(const smac_world *w, uint32_t version)
         w->base_count > SMAC_SIM_MAX_BASES) return 0;
     const unsigned faction_bytes = version == 4 ? FACTION_BYTES_V4 :
                                    version == 5 ? FACTION_BYTES_V5 :
-                                   version <= 7 ? FACTION_BYTES_V6 : FACTION_BYTES;
-    const unsigned base_bytes = version == 4 ? BASE_BYTES_V4 : BASE_BYTES_V5;
+                                   version <= 7 ? FACTION_BYTES_V6 :
+                                   version <= 11 ? FACTION_BYTES_V8 : FACTION_BYTES_V12;
+    const unsigned base_bytes = version == 4 ? BASE_BYTES_V4 :
+                                version <= 11 ? BASE_BYTES_V5 : BASE_BYTES_V12;
     const unsigned tail_bytes = version == 4 ? 0 :
                                 version == 5 ? DIPLO_TAIL_BYTES_V5 :
                                 version == 6 ? DIPLO_TAIL_BYTES_V6 :
@@ -509,7 +524,8 @@ static int valid_records(const smac_world *w)
     for (size_t i = 0; i < SMAC_SIM_MAX_FACTIONS; ++i) {
         const smac_sim_faction *f = &w->factions[i];
         unsigned bit = 1u << i;
-        if (f->eliminated > 1 || (!f->active && (f->eliminated || f->transcendent_thoughts)) ||
+        if (f->sat_hydro > 64 || f->sat_nessus > 64 || f->sat_power > 64 || f->sat_defense > 64 ||
+            f->eliminated > 1 || (!f->active && (f->eliminated || f->transcendent_thoughts)) ||
             (f->captured_by && (!i || !f->active || !f->eliminated ||
                                 f->captured_by == i || !active_faction(w, f->captured_by) ||
                                 w->factions[f->captured_by].eliminated)) ||
@@ -627,9 +643,11 @@ static int valid_records(const smac_world *w)
         if (!valid_tile(w, b->x, b->y, &idx) || !b->faction_id ||
             b->faction_id >= SMAC_SIM_MAX_FACTIONS || !b->pop_size ||
             !w->factions[b->faction_id].active || !b->id || b->id >= w->next_base_id ||
-            b->specialist_count > b->pop_size ||
+            b->specialist_count > b->pop_size || b->nerve_staple_turns > 10 ||
             (b->state_flags & ~(SMAC_BASE_FLAG_RIOT | SMAC_BASE_FLAG_GOLDEN_AGE |
-                                SMAC_BASE_FLAG_HURRIED | SMAC_BASE_FLAG_OBJECTIVE)) != 0u ||
+                                SMAC_BASE_FLAG_HURRIED | SMAC_BASE_FLAG_OBJECTIVE |
+                                SMAC_BASE_FLAG_SOLD_FAC | SMAC_BASE_FLAG_NODE_LINKED |
+                                SMAC_BASE_FLAG_GATED)) != 0u ||
             (b->worked_mask & 1u) == 0u ||
             (b->worked_mask & ~((UINT32_C(1) << SMAC_SIM_BASE_RADIUS_TILES) - 1u)) != 0u)
             goto invalid;
@@ -708,8 +726,7 @@ int smac_world_load_native(const uint8_t *buf, size_t len, const smac_rules *rul
     const size_t end = len - CHECKSUM_BYTES;
     codec trailer = {.in = buf, .pos = end}, stream = {.in = buf, .pos = sizeof(magic)};
     uint64_t version = scalar(&stream, 4, 0);
-    if ((version != SMAC_SIM_NATIVE_VERSION && version != 10 && version != 9 && version != 8 &&
-         version != 7 && version != 6 && version != 5 && version != 4) ||
+    if (version < 4 || version > SMAC_SIM_NATIVE_VERSION ||
         scalar(&trailer, CHECKSUM_BYTES, 0) != checksum(buf, end)) return -1;
     header(&stream, &tmp);
     size_t fixed_len = native_size_for(&tmp, (uint32_t)version);
@@ -802,7 +819,31 @@ int smac_world_load_native(const uint8_t *buf, size_t len, const smac_rules *rul
     if (tmp.smart_ai > 1u || tmp.bugfix_rules > 1u) goto fail;
     if (!valid_records(&tmp)) goto fail;
     if (version == 4) smac_sim_update_contacts(&tmp);
-    if (!live_base_yields_match(&tmp)) goto fail;
+    if (version < 12) {
+        if (tmp.rules && tmp.rules->facilities) {
+            for (size_t i = 0; i < tmp.base_count; ++i) {
+                smac_sim_base *b = &tmp.bases[i];
+                if (!b->alive || !b->faction_id || b->faction_id >= SMAC_SIM_MAX_FACTIONS) continue;
+                smac_sim_faction *f = &tmp.factions[b->faction_id];
+                for (uint16_t fid = 0; fid < 128 && fid < tmp.rules->facility_count; ++fid) {
+                    if (!smac_sim_base_has_facility(b, fid)) continue;
+                    const char *name = tmp.rules->facilities[fid].name;
+                    uint8_t *counter = NULL;
+                    if (!strcmp(name, "Sky Hydroponics Lab")) counter = &f->sat_hydro;
+                    else if (!strcmp(name, "Nessus Mining Station")) counter = &f->sat_nessus;
+                    else if (!strcmp(name, "Orbital Power Transmitter")) counter = &f->sat_power;
+                    else if (!strcmp(name, "Orbital Defense Pod")) counter = &f->sat_defense;
+                    if (counter) {
+                        if (*counter < 64) ++*counter;
+                        b->facilities_mask[fid / 64] &= ~(UINT64_C(1) << (fid % 64));
+                    }
+                }
+            }
+        }
+        /* Legacy caches predate the new facility and project yield effects. */
+        for (size_t i = 0; i < tmp.base_count; ++i)
+            if (tmp.bases[i].alive) smac_sim_recalc_base(&tmp, i);
+    } else if (!live_base_yields_match(&tmp)) goto fail;
     uint32_t seat = tmp.active_seat_player;
     smac_sim_sync_active_seat(&tmp);
     if (tmp.active_seat_player != seat) goto fail;

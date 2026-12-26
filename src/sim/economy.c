@@ -466,6 +466,8 @@ void smac_sim_recalc_base(smac_world *w, size_t base_idx)
 {
     if (!w || base_idx >= w->base_count) return;
     smac_sim_base *b = &w->bases[base_idx];
+    const smac_sim_faction *f = b->faction_id < SMAC_SIM_MAX_FACTIONS
+                                ? &w->factions[b->faction_id] : NULL;
     int64_t commerce = smac_sim_base_commerce(w, base_idx);
     int64_t total_n = 0, total_m = 0, total_e = 0;
     int32_t eco_tiles = 0;
@@ -494,6 +496,8 @@ void smac_sim_recalc_base(smac_world *w, size_t base_idx)
         total_e += v.energy;
         apply_sea_facility_yield(has_aqua, has_trunk, has_thermo, tile, &total_n, &total_m, &total_e);
     }
+    if (smac_sim_base_has_facility_named(w, b, "Merchant Exchange"))
+        total_e += (int64_t)seen_count;
 
     size_t facility_count = w->rules ? w->rules->facility_count : 0;
     if (2 < facility_count && smac_sim_base_has_facility(b, 2)) {
@@ -501,6 +505,19 @@ void smac_sim_recalc_base(smac_world *w, size_t base_idx)
         total_n += v.nutrients;
         total_m += v.minerals;
         total_e += v.energy;
+    }
+    if (smac_sim_faction_has_project(w, b->faction_id, "Bulk Matter Transmitter"))
+        total_m += 2;
+    if (f && (f->sat_hydro || f->sat_nessus || f->sat_power)) {
+        int32_t sat_cap = b->pop_size;
+        int has_aero = smac_sim_base_has_facility_named(w, b, "Aerospace Complex") ||
+                       smac_sim_faction_has_project(w, b->faction_id, "Space Elevator");
+        int32_t n = has_aero ? f->sat_hydro : (f->sat_hydro + 1) / 2;
+        int32_t m = has_aero ? f->sat_nessus : (f->sat_nessus + 1) / 2;
+        int32_t e = has_aero ? f->sat_power : (f->sat_power + 1) / 2;
+        total_n += n < sat_cap ? n : sat_cap;
+        total_m += m < sat_cap ? m : sat_cap;
+        total_e += e < sat_cap ? e : sat_cap;
     }
 
     if (smac_sim_faction_is_alien(w, b->faction_id) && w->rules && w->rules->facilities) {
@@ -529,8 +546,7 @@ void smac_sim_recalc_base(smac_world *w, size_t base_idx)
     int32_t faction_econ = smac_world_faction_social(w, b->faction_id, SMAC_SOCIO_ECONOMY);
     int32_t ae = 50, ap = 0, al = 50;
     int32_t diff = 2;
-    if (b->faction_id < SMAC_SIM_MAX_FACTIONS) {
-        const smac_sim_faction *f = &w->factions[b->faction_id];
+    if (f) {
         if (f->alloc_econ + f->alloc_psych + f->alloc_labs == 100) {
             ae = f->alloc_econ;
             ap = f->alloc_psych;
@@ -554,19 +570,33 @@ void smac_sim_recalc_base(smac_world *w, size_t base_idx)
 
     int64_t bio_labs = 0;
     int64_t min_pct = 100, econ_pct = 100, labs_pct = 100, psych_pct = 100;
+    int has_converter = smac_sim_base_has_facility_named(w, b, "Quantum Converter");
+    int converter_effect = has_converter ||
+                           smac_sim_faction_has_project(w, b->faction_id, "Singularity Inductor");
+    if (converter_effect) min_pct += 50;
     for (uint16_t slot = 0; slot <= 32 && slot < facility_count; ++slot) {
         if (!smac_sim_base_has_facility(b, slot)) continue;
-        if (slot >= 18 && slot <= 21) min_pct += 50;
+        if (slot >= 18 && slot <= 21 &&
+            !(has_converter && contains_ci(w->rules->facilities[slot].name, "Quantum Converter")))
+            min_pct += 50;
         if (slot == 6 || (slot >= 12 && slot <= 15)) econ_pct += 50;
         if (slot == 7 || (slot >= 14 && slot <= 17)) labs_pct += 50;
         if (slot == 10 || slot == 12 || slot == 13 || slot == 16 || slot == 17) psych_pct += 50;
         if (slot == 8) bio_labs = 2;
         if (slot == 22) labs_pct -= 50;
     }
+    int has_holo = (10 < facility_count && smac_sim_base_has_facility(b, 10)) ||
+                   smac_sim_base_has_facility_named(w, b, "Hologram Theatre");
+    int virtual_holo = !has_holo &&
+                       smac_sim_base_has_facility_named(w, b, "Network Node") &&
+                       smac_sim_faction_has_project(w, b->faction_id, "Virtual World");
+    if (virtual_holo) psych_pct += 50;
     if (!((6 < facility_count && smac_sim_base_has_facility(b, 6)) ||
           smac_sim_base_has_facility_named(w, b, "Energy Bank")) &&
         smac_sim_faction_has_project(w, b->faction_id, "Planetary Energy Grid"))
         econ_pct += 50;
+    if (smac_sim_base_has_facility_named(w, b, "Supercollider")) labs_pct += 100;
+    if (smac_sim_base_has_facility_named(w, b, "Theory of Everything")) labs_pct += 100;
     if (labs_pct < 0) labs_pct = 0;
     total_m = total_m * min_pct / 100;
 
@@ -586,12 +616,25 @@ void smac_sim_recalc_base(smac_world *w, size_t base_idx)
     else if (talent_r < 0) base_drones -= talent_r;
     if (11 < facility_count && smac_sim_base_has_facility(b, 11)) base_talents += 2;
     if (5 < facility_count && smac_sim_base_has_facility(b, 5)) base_drones -= 2;
-    if (10 < facility_count && smac_sim_base_has_facility(b, 10)) base_drones -= 2;
+    if (has_holo || virtual_holo) base_drones -= 2;
+    if (smac_sim_faction_has_project(w, b->faction_id, "Human Genome Project")) ++base_talents;
+    if (b->pop_size <= 3 &&
+        smac_sim_faction_has_project(w, b->faction_id, "Planetary Transit System"))
+        --base_drones;
+    if (f && smac_sim_faction_has_project(w, b->faction_id, "Longevity Vaccine")) {
+        if (f->socio[1] == 2) base_drones -= 2;
+        else if (f->socio[1] == 0 || f->socio[1] == 3) --base_drones;
+        else if (f->socio[1] == 1) econ_pct += 50;
+    }
 
     int32_t police = smac_world_faction_social(w, b->faction_id, SMAC_SOCIO_POLICE) +
                      (smac_sim_base_has_facility_named(w, b, "Brood Pit") ? 2 : 0);
     int32_t police_cap = police <= -2 ? 0 : police <= 0 ? 1 : police == 1 ? 2 : 3;
     int32_t normal_police = 0, nonlethal_police = 0;
+    if (smac_sim_faction_has_project(w, b->faction_id, "Self-Aware Colony")) {
+        ++police_cap;
+        ++normal_police;
+    }
     int32_t supported = 0;
     int worm_police = smac_sim_faction_has_mod(w, b->faction_id, "WORMPOLICE");
     for (size_t i = 0; i < w->unit_count; ++i) {
@@ -621,6 +664,15 @@ void smac_sim_recalc_base(smac_world *w, size_t base_idx)
     uint8_t flags = 0;
     int no_riots = smac_sim_faction_has_project(w, b->faction_id, "Telepathic Matrix");
     int64_t fac_labs = smac_sim_faction_mod_sum_i32(w, b->faction_id, "RESEARCH");
+    int64_t backbone_labs = 0;
+    if (smac_sim_base_has_facility_named(w, b, "Network Backbone")) {
+        for (size_t i = 0; i < w->base_count; ++i) {
+            const smac_sim_base *other = &w->bases[i];
+            if (other->alive &&
+                smac_sim_base_has_facility_named(w, other, "Network Node"))
+                ++backbone_labs;
+        }
+    }
     for (int pass = 0; pass < 2; ++pass) {
         int32_t econ_rating = faction_econ + pass;
         total_e = raw_e;
@@ -675,7 +727,7 @@ void smac_sim_recalc_base(smac_world *w, size_t base_idx)
 
         econ += spec_econ;
         psych += spec_psych;
-        labs += spec_labs + bio_labs + fac_labs;
+        labs += spec_labs + bio_labs + fac_labs + backbone_labs;
         if (labs < 0) labs = 0;
         econ = econ * econ_pct / 100;
         labs = labs * labs_pct / 100;
@@ -691,12 +743,15 @@ void smac_sim_recalc_base(smac_world *w, size_t base_idx)
             drones = 0;
             talents = 0;
         }
+        if (b->nerve_staple_turns > 0) drones = 0;
         if (drones > workers_pop) drones = workers_pop;
         if (talents > workers_pop - drones) talents = workers_pop - drones;
-        flags = b->state_flags & (SMAC_BASE_FLAG_HURRIED | SMAC_BASE_FLAG_OBJECTIVE);
-        if (!no_riots && (drones > talents || b->probe_riot_turns > 0))
+        flags = b->state_flags & (SMAC_BASE_FLAG_HURRIED | SMAC_BASE_FLAG_OBJECTIVE |
+                                  SMAC_BASE_FLAG_SOLD_FAC | SMAC_BASE_FLAG_NODE_LINKED |
+                                  SMAC_BASE_FLAG_GATED);
+        if (!no_riots && !b->nerve_staple_turns && (drones > talents || b->probe_riot_turns > 0))
             flags |= SMAC_BASE_FLAG_RIOT;
-        if (!drones && b->pop_size >= 3 && talents >= (b->pop_size + 1) / 2)
+        if (!mood_override && !b->nerve_staple_turns && !drones && b->pop_size >= 3 && talents >= (b->pop_size + 1) / 2)
             flags |= SMAC_BASE_FLAG_GOLDEN_AGE;
         if (pass == 0 && !(flags & SMAC_BASE_FLAG_GOLDEN_AGE)) break;
     }
@@ -706,6 +761,7 @@ void smac_sim_recalc_base(smac_world *w, size_t base_idx)
     if (13 < facility_count && smac_sim_base_has_facility(b, 13)) clean_min += 8;
     if (30 < facility_count && smac_sim_base_has_facility(b, 30)) clean_min += 8;
     if (31 < facility_count && smac_sim_base_has_facility(b, 31)) clean_min += 8;
+    if (converter_effect) clean_min += 8;
     int32_t planet_r = smac_world_faction_social(w, b->faction_id, SMAC_SOCIO_PLANET);
     int64_t raw_eco = eco_tiles + (total_m > clean_min ? total_m - clean_min : 0) -
                       (int64_t)planet_r * 2;
@@ -789,6 +845,9 @@ uint64_t smac_world_hash(const smac_world *w)
         MIX(f->integrity); MIX(f->minor_atrocities); MIX(f->major_atrocities);
         MIX(f->sanctions_turns); MIX(f->council_expelled);
         MIX(f->transcendent_thoughts); MIX(f->eliminated); MIX(f->captured_by);
+        uint32_t satellites = (uint32_t)f->sat_hydro | ((uint32_t)f->sat_nessus << 8) |
+                              ((uint32_t)f->sat_power << 16) | ((uint32_t)f->sat_defense << 24);
+        if (satellites) { uint8_t tag = 0x51u; MIX(tag); MIX(satellites); }
     }
     WIDE(w->proto_count);
     for (size_t i = 0; i < w->proto_count; ++i) {
@@ -821,9 +880,19 @@ uint64_t smac_world_hash(const smac_world *w)
         MIX(b->psych_out); TEXT(b->name);
         MIX(b->specialist_count);
         for (size_t j = 0; j < SMAC_SIM_MAX_BASE_SPECS; ++j) MIX(b->specialist_types[j]);
-        MIX(b->drones); MIX(b->talents); MIX(b->state_flags);
+        /* Keep the pre-v12 hash encoding for objective bases. */
+        uint8_t flags = b->state_flags & (uint8_t)~(SMAC_BASE_FLAG_OBJECTIVE |
+                                                    SMAC_BASE_FLAG_SOLD_FAC |
+                                                    SMAC_BASE_FLAG_NODE_LINKED |
+                                                    SMAC_BASE_FLAG_GATED);
+        if (b->state_flags & SMAC_BASE_FLAG_OBJECTIVE) flags |= SMAC_BASE_FLAG_OBJECTIVE_LEGACY;
+        MIX(b->drones); MIX(b->talents); MIX(flags);
         MIX(b->energy_ineff); MIX(b->eco_damage);
         MIX(b->probe_riot_turns);
+        if (b->nerve_staple_turns) { uint8_t tag = 0x52u; MIX(tag); MIX(b->nerve_staple_turns); }
+        if (b->state_flags & SMAC_BASE_FLAG_SOLD_FAC) { uint8_t tag = 0x53u; MIX(tag); }
+        if (b->state_flags & SMAC_BASE_FLAG_NODE_LINKED) { uint8_t tag = 0x54u; MIX(tag); }
+        if (b->state_flags & SMAC_BASE_FLAG_GATED) { uint8_t tag = 0x55u; MIX(tag); }
     }
     MIX(w->next_unit_id); MIX(w->next_base_id);
     MIX(w->next_offer_id);

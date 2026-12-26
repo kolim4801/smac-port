@@ -2,6 +2,7 @@
 #include "sim/world.h"
 #include "sim/internal.h"
 #include "core/replay.h"
+#include "native_save_fixture.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -185,6 +186,13 @@ static void test_persist_v11_and_v10_compat(void) {
 
     setup(&w, 123);
     CHECK(smac_world_save_native(&w, &buf, &len) == 0);
+    len = strip_v12_native_fields(buf, len, &w);
+    buf[8] = 11;
+    rewrite_native_checksum(buf, len);
+    smac_world v11 = {0};
+    CHECK(smac_world_load_native(buf, len, &rules, &v11) == 0);
+    CHECK(v11.smart_ai == 0 && v11.bugfix_rules == 0);
+    smac_world_free(&v11);
     buf[8] = 10;
     size_t v10_len = len - 2;
     rewrite_native_checksum(buf, v10_len);

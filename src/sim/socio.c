@@ -127,6 +127,13 @@ int32_t smac_world_preview_social(const smac_world *w, uint8_t faction_id,
             const smac_socio_model *m = &w->rules->socio_models[cat * 4 + slot];
             int64_t d = m->deltas[stat];
             if (d < 0) {
+                if (cat == 3 && smac_txt_ieq(m->name, "Cybernetic") &&
+                    smac_sim_faction_has_project(w, faction_id, "Network Backbone"))
+                    continue;
+                if (((cat == 2 && smac_txt_ieq(m->name, "Power")) ||
+                     (cat == 3 && smac_txt_ieq(m->name, "Thought Control"))) &&
+                    smac_sim_faction_has_project(w, faction_id, "Cloning Vats"))
+                    continue;
                 if (smac_sim_faction_has_mod_value(w, faction_id, "IMPUNITY", m->name))
                     d = 0;
                 else if (smac_sim_faction_has_mod_value(w, faction_id, "PENALTY", m->name))
@@ -337,16 +344,24 @@ static int hurry_quote(const smac_world *w, const smac_sim_base *b,
 
     int32_t rate = 2;
     int32_t raw_cost;
+    int orbital = 0;
     if (b->prod_is_facility) {
         const smac_facility *facility = &w->rules->facilities[b->prod_id];
         raw_cost = facility->cost;
         if (facility->is_project) rate = 4;
+        orbital = strcmp(facility->name, "Sky Hydroponics Lab") == 0 ||
+                  strcmp(facility->name, "Nessus Mining Station") == 0 ||
+                  strcmp(facility->name, "Orbital Power Transmitter") == 0 ||
+                  strcmp(facility->name, "Orbital Defense Pod") == 0;
+        if (orbital && raw_cost < 1) raw_cost = 1;
     } else {
         raw_cost = smac_sim_base_unit_raw_cost(w, b, b->prod_id);
         if (raw_cost < 1) raw_cost = 1;
     }
     if (raw_cost <= 0) return -1;
     *total = (int64_t)raw_cost * smac_sim_prod_row_mult(w, b->faction_id);
+    if (orbital && smac_sim_faction_has_project(w, b->faction_id, "Space Elevator"))
+        *total = (*total + 1) / 2;
     if (*total > INT32_MAX) return -1;
     int64_t rem = *total - b->minerals_stored;
     if (rem <= 0 || rem > INT32_MAX / rate) return -1;

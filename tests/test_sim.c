@@ -14,7 +14,7 @@
 #define COUNT(a) (sizeof(a) / sizeof((a)[0]))
 enum {
     HEADER_BYTES = 105, TILE_BYTES = 13, TILE_ITEMS = 9, CHECKSUM_BYTES = 8,
-    FACTION_BYTES = 144 + SMAC_RULES_MAX_ID + 2 * SMAC_RULES_MAX_NAME,
+    FACTION_BYTES = 148 + SMAC_RULES_MAX_ID + 2 * SMAC_RULES_MAX_NAME,
     DIPLO_TAIL_BYTES = 1368,
     PROTO_BYTES = 56, UNIT_BYTES = 32, UNIT_ORDER = 7, UNIT_STATE_FLAGS = 26
 };
@@ -601,9 +601,9 @@ static void test_l3_socio_economy_and_hurry(void)
     models[1].deltas[SMAC_SOCIO_POLICE] = 2;
     CHECK(!smac_world_set_alloc(&w, 1, 20, 50, 30));
     uint8_t *data = round_trip(&w, &copy, &len);
-    const uint8_t v6_header[] = {'S', 'M', 'A', 'C', 'S', 'I', 'M', 0, 11, 0, 0, 0};
-    CHECK(SMAC_SIM_NATIVE_VERSION == 11);
-    CHECK(len >= sizeof(v6_header) && !memcmp(data, v6_header, sizeof(v6_header)));
+    const uint8_t v12_header[] = {'S', 'M', 'A', 'C', 'S', 'I', 'M', 0, 12, 0, 0, 0};
+    CHECK(SMAC_SIM_NATIVE_VERSION == 12);
+    CHECK(len >= sizeof(v12_header) && !memcmp(data, v12_header, sizeof(v12_header)));
     uint8_t *resaved = NULL;
     size_t resaved_len;
     CHECK(!smac_world_save_native(&copy, &resaved, &resaved_len));
@@ -611,8 +611,8 @@ static void test_l3_socio_economy_and_hurry(void)
     free(resaved);
 
     /* Allocation and difficulty precede the 16 bytes of tried component masks. */
-    const size_t alloc_econ = HEADER_BYTES + TILE_BYTES * w.tile_count + 2 * FACTION_BYTES - 101;
-    const size_t specialist_count = len - (CHECKSUM_BYTES + DIPLO_TAIL_BYTES + 1 + SMAC_SIM_MAX_BASE_SPECS + 3 + 8 + 1);
+    const size_t alloc_econ = HEADER_BYTES + TILE_BYTES * w.tile_count + 2 * FACTION_BYTES - 105;
+    const size_t specialist_count = len - (CHECKSUM_BYTES + DIPLO_TAIL_BYTES + 1 + SMAC_SIM_MAX_BASE_SPECS + 3 + 8 + 2);
     CHECK(alloc_econ < len && data[alloc_econ] == f->alloc_econ);
     CHECK(specialist_count < len && data[specialist_count] == b->specialist_count);
     data[alloc_econ] = 21;

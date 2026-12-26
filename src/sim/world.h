@@ -20,7 +20,7 @@ enum {
     SMAC_SIM_BASE_RADIUS_TILES = 21,
     SMAC_SIM_NAME_BYTES = 32,
     SMAC_SIM_NATIVE_MAGIC_LEN = 8,
-    SMAC_SIM_NATIVE_VERSION = 11,
+    SMAC_SIM_NATIVE_VERSION = 12,
     SMAC_SIM_MAX_OFFERS = 32,
     SMAC_SIM_MAX_NATIVE_BYTES = 16 * 1024 * 1024
 };
@@ -73,7 +73,10 @@ enum {
 #define SMAC_BASE_FLAG_RIOT       0x01u
 #define SMAC_BASE_FLAG_GOLDEN_AGE 0x02u
 #define SMAC_BASE_FLAG_HURRIED    0x04u
-#define SMAC_BASE_FLAG_OBJECTIVE  0x08u
+#define SMAC_BASE_FLAG_SOLD_FAC   0x08u
+#define SMAC_BASE_FLAG_OBJECTIVE  0x10u
+#define SMAC_BASE_FLAG_NODE_LINKED 0x20u
+#define SMAC_BASE_FLAG_GATED 0x40u
 #define SMAC_UNIT_FLAG_MOVED      0x01u
 #define SMAC_UNIT_FLAG_MONOLITH   0x02u
 #define SMAC_UNIT_FLAG_DROPPED     0x04u
@@ -298,6 +301,7 @@ typedef struct smac_sim_faction {
     uint16_t transcendent_thoughts;
     uint8_t eliminated;
     uint8_t captured_by;
+    uint8_t sat_hydro, sat_nessus, sat_power, sat_defense;
 } smac_sim_faction;
 
 typedef struct smac_sim_proto {
@@ -379,6 +383,7 @@ typedef struct smac_sim_base {
     int32_t eco_damage;
     char name[SMAC_SIM_NAME_BYTES];
     uint8_t probe_riot_turns;
+    uint8_t nerve_staple_turns;
 } smac_sim_base;
 
 typedef struct smac_combat_result {
@@ -476,8 +481,13 @@ int smac_world_design_proto(smac_world *w, uint8_t faction_id, const smac_proto_
                             uint16_t *out_proto_id);
 int smac_world_set_proto_obsolete(smac_world *w, uint8_t faction_id, uint16_t proto_id, int obsolete);
 int smac_world_retire_proto(smac_world *w, uint8_t faction_id, uint16_t proto_id);
+int smac_world_rename_proto(smac_world *w, uint8_t faction_id, uint16_t proto_id,
+                            const char *name);
 int32_t smac_world_upgrade_cost(const smac_world *w, uint32_t unit_id, uint16_t target_proto_id);
 int smac_world_upgrade_unit(smac_world *w, uint32_t unit_id, uint16_t target_proto_id);
+int smac_world_upgrade_proto_preview(const smac_world *w, uint8_t faction_id,
+                                    uint16_t old_proto_id, uint16_t target_proto_id,
+                                    uint32_t *out_unit_count, int32_t *out_total_cost);
 int smac_world_upgrade_proto(smac_world *w, uint8_t faction_id, uint16_t old_proto_id,
                              uint16_t target_proto_id);
 int smac_world_can_board_transport(const smac_world *w, uint32_t unit_id, uint32_t transport_id);
@@ -485,6 +495,19 @@ int smac_world_board_transport(smac_world *w, uint32_t unit_id, uint32_t transpo
 int smac_world_unload_transport(smac_world *w, uint32_t transport_id);
 int smac_world_set_home_base(smac_world *w, uint32_t unit_id);
 int smac_world_disband_unit(smac_world *w, uint32_t unit_id);
+int smac_world_can_cash_crawler(const smac_world *w, uint32_t unit_id, int32_t *out_minerals);
+int smac_world_can_link_artifact(const smac_world *w, uint32_t unit_id);
+int smac_world_link_artifact(smac_world *w, uint32_t unit_id);
+int smac_world_can_cash_artifact(const smac_world *w, uint32_t unit_id, int32_t *out_minerals);
+int smac_world_cash_artifact(smac_world *w, uint32_t unit_id);
+int smac_world_can_sell_facility(const smac_world *w, uint32_t base_id, uint16_t facility_id,
+                                int32_t *out_refund);
+int smac_world_sell_facility(smac_world *w, uint32_t base_id, uint16_t facility_id);
+int smac_world_can_nerve_staple(const smac_world *w, uint32_t base_id);
+int smac_world_nerve_staple(smac_world *w, uint32_t base_id);
+int smac_world_can_psi_gate(const smac_world *w, uint32_t unit_id, uint32_t dst_base_id);
+int smac_world_psi_gate_unit(smac_world *w, uint32_t unit_id, uint32_t dst_base_id);
+int smac_world_unit_visible_to(const smac_world *w, uint32_t unit_id, uint8_t viewer_faction);
 int smac_world_can_airdrop(const smac_world *w, uint32_t unit_id, int32_t dst_x, int32_t dst_y);
 int smac_world_airdrop_unit(smac_world *w, uint32_t unit_id, int32_t dst_x, int32_t dst_y);
 void smac_world_free(smac_world *w);

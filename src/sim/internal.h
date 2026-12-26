@@ -49,6 +49,7 @@ int smac_sim_add_base(smac_world *w, uint8_t faction_id, int32_t x, int32_t y,
 int smac_sim_grant_faction_facilities(smac_world *w, size_t base_idx, int only_freefac);
 void smac_sim_recalc_base(smac_world *w, size_t base_idx);
 void smac_sim_recalc_faction_bases(smac_world *w, uint8_t faction_id);
+void smac_sim_recalc_network_backbone(smac_world *w);
 void smac_sim_recalc_bases_near_tile(smac_world *w, int32_t x, int32_t y);
 int32_t smac_sim_alloc_cap(const smac_world *w, uint8_t faction_id);
 void smac_sim_auto_assign_workers(smac_world *w, size_t base_idx);
@@ -80,7 +81,10 @@ int smac_sim_base_can_build(const smac_world *w, const smac_sim_base *b,
                             uint8_t is_facility, uint16_t item_id);
 int32_t smac_sim_base_free_support(const smac_world *w, uint8_t faction_id);
 int smac_sim_unit_needs_support(const smac_world *w, const smac_sim_unit *u);
+#define SMAC_BASE_FLAG_OBJECTIVE_LEGACY 0x08u
+
 uint32_t smac_sim_unit_abilities(const smac_world *w, const smac_sim_unit *u);
+int smac_sim_unit_is_submarine(const smac_world *w, const smac_sim_unit *u);
 int smac_sim_base_has_facility(const smac_sim_base *b, uint16_t id);
 int smac_sim_base_has_facility_named(const smac_world *w, const smac_sim_base *b,
                                      const char *name_substr);

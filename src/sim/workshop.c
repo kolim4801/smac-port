@@ -469,6 +469,20 @@ int smac_world_retire_proto(smac_world *w, uint8_t faction_id, uint16_t proto_id
     return 0;
 }
 
+int smac_world_rename_proto(smac_world *w, uint8_t faction_id, uint16_t proto_id,
+                            const char *name)
+{
+    if (!active_faction(w, faction_id) || proto_id < 64 || !owns_proto(faction_id, proto_id) ||
+        !active_proto(w, proto_id) || !name || !*name) return -1;
+    smac_sim_proto *p = &w->protos[proto_id];
+    size_t len = 0;
+    while (len < sizeof(p->name) && name[len]) ++len;
+    if (len == sizeof(p->name)) return -1;
+    memmove(p->name, name, len);
+    memset(p->name + len, 0, sizeof(p->name) - len);
+    return 0;
+}
+
 static const smac_chassis *proto_chassis(const smac_world *w, const smac_sim_proto *p)
 {
     const smac_rules *r = w->rules;
@@ -648,16 +662,10 @@ static int can_upgrade_at(const smac_world *w, const smac_sim_unit *u)
     return 0;
 }
 
-int smac_world_upgrade_unit(smac_world *w, uint32_t unit_id, uint16_t target_proto_id)
+static int prepare_unit_upgrade(const smac_world *w, const smac_sim_unit *u,
+                                uint16_t target_proto_id, smac_sim_unit *out)
 {
-    size_t i;
-    if (!w || smac_sim_find_unit_index(w, unit_id, &i)) return -1;
-    smac_sim_unit *u = &w->units[i];
-    if (u->faction_id != w->active_faction) return -1;
-    int32_t cost = upgrade_cost(w, u->faction_id, u->proto_id, target_proto_id);
-    if (cost < 0 || !can_upgrade_at(w, u) || u->max_hp <= 0) return -1;
-    smac_sim_faction *f = &w->factions[u->faction_id];
-    if (f->energy_credits < cost) return -1;
+    if (!can_upgrade_at(w, u) || u->max_hp <= 0) return -1;
 
     smac_sim_unit upgraded = *u;
     upgraded.proto_id = target_proto_id;
@@ -666,12 +674,12 @@ int smac_world_upgrade_unit(smac_world *w, uint32_t unit_id, uint16_t target_pro
         if (smac_sim_find_unit_index(w, upgraded.transport_id, &ti) ||
             !smac_sim_transport_can_carry(w, &w->units[ti], &upgraded)) return -1;
     }
-    size_t load = smac_sim_transport_load_count(w, unit_id);
+    size_t load = smac_sim_transport_load_count(w, u->id);
     if (load > smac_sim_transport_capacity(w, &upgraded)) return -1;
     if (load) {
         for (size_t j = 0; j < w->unit_count; ++j) {
             const smac_sim_unit *p = &w->units[j];
-            if (p->alive && p->transport_id == unit_id &&
+            if (p->alive && p->transport_id == u->id &&
                 !smac_sim_transport_can_carry(w, &upgraded, p)) return -1;
         }
     }
@@ -692,6 +700,21 @@ int smac_world_upgrade_unit(smac_world *w, uint32_t unit_id, uint16_t target_pro
     int32_t range = smac_sim_air_max_range(w, &upgraded);
     if (range <= 0) upgraded.air_turns_out = 0;
     else if (upgraded.air_turns_out >= range) return -1;
+    *out = upgraded;
+    return 0;
+}
+
+int smac_world_upgrade_unit(smac_world *w, uint32_t unit_id, uint16_t target_proto_id)
+{
+    size_t i;
+    if (!w || smac_sim_find_unit_index(w, unit_id, &i)) return -1;
+    smac_sim_unit *u = &w->units[i];
+    if (u->faction_id != w->active_faction) return -1;
+    int32_t cost = upgrade_cost(w, u->faction_id, u->proto_id, target_proto_id);
+    smac_sim_faction *f = &w->factions[u->faction_id];
+    smac_sim_unit upgraded;
+    if (cost < 0 || f->energy_credits < cost ||
+        prepare_unit_upgrade(w, u, target_proto_id, &upgraded)) return -1;
 
     f->energy_credits -= cost;
     *u = upgraded;
@@ -708,6 +731,26 @@ int smac_world_upgrade_unit(smac_world *w, uint32_t unit_id, uint16_t target_pro
     return 0;
 }
 
+int smac_world_upgrade_proto_preview(const smac_world *w, uint8_t faction_id,
+                                    uint16_t old_proto_id, uint16_t target_proto_id,
+                                    uint32_t *out_unit_count, int32_t *out_total_cost)
+{
+    int32_t cost = upgrade_cost(w, faction_id, old_proto_id, target_proto_id);
+    if (cost < 0) return -1;
+    uint32_t count = 0;
+    for (size_t i = 0; i < w->unit_count; ++i) {
+        const smac_sim_unit *u = &w->units[i];
+        smac_sim_unit upgraded;
+        if (u->alive && u->faction_id == faction_id && u->proto_id == old_proto_id &&
+            !prepare_unit_upgrade(w, u, target_proto_id, &upgraded)) ++count;
+    }
+    int64_t total = (int64_t)count * cost;
+    if (total < 0 || total > INT32_MAX) return -1;
+    if (out_unit_count) *out_unit_count = count;
+    if (out_total_cost) *out_total_cost = (int32_t)total;
+    return 0;
+}
+
 int smac_world_upgrade_proto(smac_world *w, uint8_t faction_id, uint16_t old_proto_id,
                              uint16_t target_proto_id)
 {
@@ -719,6 +762,12 @@ int smac_world_upgrade_proto(smac_world *w, uint8_t faction_id, uint16_t old_pro
         const smac_sim_unit *u = &w->units[i];
         if (u->alive && u->faction_id == faction_id && u->proto_id == old_proto_id)
             smac_world_upgrade_unit(w, u->id, target_proto_id);
+    }
+    for (size_t i = 0; i < w->base_count; ++i) {
+        smac_sim_base *b = &w->bases[i];
+        if (b->alive && b->faction_id == faction_id && !b->prod_is_facility &&
+            b->prod_id == old_proto_id && smac_sim_base_can_build(w, b, 0, target_proto_id))
+            b->prod_id = target_proto_id;
     }
     return 0;
 }

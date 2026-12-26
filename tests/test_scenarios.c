@@ -10,6 +10,7 @@
 #include <unistd.h>
 
 #include "core/replay.h"
+#include "native_save_fixture.h"
 #include "fmt/sav.h"
 #include "fmt/scenario_txt.h"
 #include "fmt/map.h"
@@ -268,7 +269,7 @@ static void roundtrip(smac_world *w)
     size_t len = 0;
     uint64_t before = smac_world_hash(w);
     CHECK(!smac_world_save_native(w, &data, &len));
-    CHECK(data[8] == 11);
+    CHECK(data[8] == 12);
     CHECK(!smac_world_load_native(data, len, w->rules, w));
     CHECK(smac_world_hash(w) == before);
     free(data);
@@ -285,7 +286,7 @@ static void reject_native(uint8_t *data, size_t len, smac_world *w)
 
 static void test_native_v10_and_v9_compat(void)
 {
-    _Static_assert(SMAC_SIM_NATIVE_VERSION == 11, "scenario save version");
+    _Static_assert(SMAC_SIM_NATIVE_VERSION == 12, "scenario save version");
     smac_world w = {0};
     smac_faction custom = {0};
     synthetic_world(&w);
@@ -331,11 +332,14 @@ static void test_native_v10_and_v9_compat(void)
     CHECK(!smac_editor_set_scenario_rules(&w, &off));
     uint64_t before = smac_world_hash(&w);
     CHECK(!smac_world_save_native(&w, &data, &len));
-    CHECK(data[len - 11] == 0 && data[len - 10] == 0 && data[len - 9] == 0); len -= 3;
+    CHECK(data[len - 11] == 0 && data[len - 10] == 0 && data[len - 9] == 0);
+    len = strip_v12_native_fields(data, len, &w) - 3;
     data[8] = 9;
     rewrite_checksum(data, len);
     CHECK(!smac_world_load_native(data, len, &rules, &w));
     CHECK(w.custom_factions[1] && smac_world_hash(&w) == before);
+    CHECK((w.bases[0].state_flags & (SMAC_BASE_FLAG_OBJECTIVE | SMAC_BASE_FLAG_SOLD_FAC)) ==
+          SMAC_BASE_FLAG_OBJECTIVE);
     mix_world(&w);
     free(data);
     smac_faction_free(&custom);

@@ -506,6 +506,13 @@ static int faction_has_preq(const smac_world *w, uint8_t faction_id, int16_t pre
     return (w->factions[faction_id].tech_mask[preq / 64] & (UINT64_C(1) << (preq % 64))) != 0;
 }
 
+void smac_sim_recalc_network_backbone(smac_world *w)
+{
+    for (size_t i = 0; i < w->base_count; ++i)
+        if (w->bases[i].alive && smac_sim_base_has_facility_named(w, &w->bases[i], "Network Backbone"))
+            smac_sim_recalc_base(w, i);
+}
+
 int smac_sim_grant_faction_facilities(smac_world *w, size_t base_idx, int only_freefac)
 {
     if (!w || !w->rules || !w->rules->facilities ||
@@ -514,6 +521,7 @@ int smac_sim_grant_faction_facilities(smac_world *w, size_t base_idx, int only_f
 
     smac_sim_base *b = &w->bases[base_idx];
     const smac_faction *f = smac_sim_faction_rules(w, b->faction_id);
+    int had_network_node = smac_sim_base_has_facility_named(w, b, "Network Node");
     int added = 0;
     for (size_t m = 0; f && m < f->mod_count && m < SMAC_RULES_MAX_MODS; ++m) {
         const smac_faction_mod *mod = &f->mods[m];
@@ -533,6 +541,10 @@ int smac_sim_grant_faction_facilities(smac_world *w, size_t base_idx, int only_f
                 }
             }
         }
+    }
+    if (added && !had_network_node && smac_sim_base_has_facility_named(w, b, "Network Node")) {
+        smac_sim_recalc_faction_bases(w, b->faction_id);
+        smac_sim_recalc_network_backbone(w);
     }
     return added;
 }

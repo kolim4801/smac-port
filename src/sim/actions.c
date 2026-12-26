@@ -38,6 +38,12 @@ static size_t base_index_at(const smac_world *w, int32_t x, int32_t y)
     return w->base_count;
 }
 
+static size_t friendly_base_at_unit(const smac_world *w, const smac_sim_unit *u)
+{
+    size_t i = base_index_at(w, u->x, u->y);
+    return i < w->base_count && w->bases[i].faction_id == u->faction_id ? i : w->base_count;
+}
+
 static int friendly_landing_site(const smac_world *w, int32_t x, int32_t y, uint8_t fac)
 {
     size_t i = base_index_at(w, x, y);
@@ -551,7 +557,8 @@ int smac_world_found_base(smac_world *w, uint32_t unit_id, const char *name_opt,
         name_opt = name;
     }
     uint32_t id;
-    if (smac_sim_add_base(w, fac, u->x, u->y, name_opt, 1, &id)) return -1;
+    uint8_t pop = smac_sim_faction_has_project(w, fac, "Planetary Transit System") ? 3 : 1;
+    if (smac_sim_add_base(w, fac, u->x, u->y, name_opt, pop, &id)) return -1;
     smac_sim_cancel_illegal_terraforms(w, u->x, u->y);
     cancel_illegal_convoys(w);
     smac_sim_kill_unit(w, &w->units[i]);
@@ -790,6 +797,23 @@ static int is_stockpile_energy(const smac_rules *r, uint16_t id)
            ascii_contains(r->facilities[id].name, "Stockpile Energy");
 }
 
+enum { SATELLITE_LIMIT = 64 };
+
+static size_t satellite_offset(const char *name)
+{
+    if (strcmp(name, "Sky Hydroponics Lab") == 0) return offsetof(smac_sim_faction, sat_hydro);
+    if (strcmp(name, "Nessus Mining Station") == 0) return offsetof(smac_sim_faction, sat_nessus);
+    if (strcmp(name, "Orbital Power Transmitter") == 0) return offsetof(smac_sim_faction, sat_power);
+    if (strcmp(name, "Orbital Defense Pod") == 0) return offsetof(smac_sim_faction, sat_defense);
+    return SIZE_MAX;
+}
+
+static uint8_t *satellite_count(smac_sim_faction *f, const char *name)
+{
+    size_t offset = satellite_offset(name);
+    return offset == SIZE_MAX ? NULL : (uint8_t *)((unsigned char *)f + offset);
+}
+
 int smac_sim_base_can_build(const smac_world *w, const smac_sim_base *b,
                             uint8_t is_facility, uint16_t item_id)
 {
@@ -806,8 +830,15 @@ int smac_sim_base_can_build(const smac_world *w, const smac_sim_base *b,
     }
     if (!w->rules || !w->rules->facilities || id >= 128 ||
         id >= w->rules->facility_count) return 0;
-    if (smac_sim_base_has_facility(b, id) ||
-        !faction_has_tech(w, b->faction_id, w->rules->facilities[id].preq_idx)) return 0;
+    if (!faction_has_tech(w, b->faction_id, w->rules->facilities[id].preq_idx)) return 0;
+    size_t sat_offset = satellite_offset(w->rules->facilities[id].name);
+    if (sat_offset != SIZE_MAX) {
+        const unsigned char *f = (const unsigned char *)&w->factions[b->faction_id];
+        return f[sat_offset] < SATELLITE_LIMIT &&
+               (smac_sim_base_has_facility_named(w, b, "Aerospace Complex") ||
+                smac_sim_faction_has_project(w, b->faction_id, "Space Elevator"));
+    }
+    if (smac_sim_base_has_facility(b, id)) return 0;
     if (ascii_contains(w->rules->facilities[id].name, "Subspace Generator")) {
         int32_t min_pop = smac_sim_rule_i32(w->rules, 70, 0, 10);
         if (min_pop < 1) min_pop = 1;
@@ -974,6 +1005,13 @@ static int active_unit_index(const smac_world *w, uint32_t id, size_t *i)
            u->faction_id == w->active_faction && u->proto_id < w->proto_count ? 0 : -1;
 }
 
+static int active_base_index(const smac_world *w, uint32_t id, size_t *i)
+{
+    return !smac_sim_find_base_index(w, id, i) &&
+           w->active_faction > 0 && w->active_faction < SMAC_SIM_MAX_FACTIONS &&
+           w->bases[*i].faction_id == w->active_faction;
+}
+
 static int can_board_transport(const smac_world *w, uint32_t unit_id,
                                uint32_t transport_id, size_t *i)
 {
@@ -1051,12 +1089,293 @@ int smac_world_set_home_base(smac_world *w, uint32_t unit_id)
     return 0;
 }
 
+static int base_accepts_production_contribution(const smac_world *w, const smac_sim_base *b)
+{
+    if (!b->prod_is_facility)
+        return smac_sim_proto_needs_prototyping(w, b->faction_id, b->prod_id);
+    return w->rules && w->rules->facilities && b->prod_id < w->rules->facility_count &&
+           w->rules->facilities[b->prod_id].is_project;
+}
+
+static int can_cash_crawler(const smac_world *w, const smac_sim_unit *u, const smac_sim_base *b)
+{
+    return w->protos[u->proto_id].plan == 10 && base_accepts_production_contribution(w, b);
+}
+
+static int32_t disband_minerals(const smac_world *w, const smac_sim_unit *u, const smac_sim_base *b)
+{
+    int32_t raw_cost = smac_sim_base_unit_raw_cost(w, b, u->proto_id);
+    if (raw_cost <= 0) return 0;
+    int64_t minerals = (int64_t)raw_cost * smac_sim_prod_row_mult(w, u->faction_id);
+    if (!can_cash_crawler(w, u, b)) minerals /= 2;
+    return minerals > INT32_MAX ? INT32_MAX : (int32_t)minerals;
+}
+
+int smac_world_can_cash_crawler(const smac_world *w, uint32_t unit_id, int32_t *out_minerals)
+{
+    size_t i;
+    if (active_unit_index(w, unit_id, &i)) return 0;
+    const smac_sim_unit *u = &w->units[i];
+    size_t bi = friendly_base_at_unit(w, u);
+    if (bi == w->base_count || !can_cash_crawler(w, u, &w->bases[bi])) return 0;
+    if (out_minerals) *out_minerals = disband_minerals(w, u, &w->bases[bi]);
+    return 1;
+}
+
 int smac_world_disband_unit(smac_world *w, uint32_t unit_id)
 {
     size_t i;
     if (active_unit_index(w, unit_id, &i)) return -1;
     smac_sim_unit *u = &w->units[i];
+    size_t bi = friendly_base_at_unit(w, u);
+    if (bi < w->base_count) {
+        smac_sim_base *b = &w->bases[bi];
+        b->minerals_stored = sat_add_i32(b->minerals_stored, disband_minerals(w, u, b));
+    }
     smac_sim_kill_unit(w, u);
+    return 0;
+}
+
+static int artifact_at_friendly_base(const smac_world *w, uint32_t unit_id, size_t *i, size_t *bi)
+{
+    if (active_unit_index(w, unit_id, i)) return 0;
+    const smac_sim_unit *u = &w->units[*i];
+    if (w->protos[u->proto_id].plan != 12) return 0;
+    *bi = friendly_base_at_unit(w, u);
+    return *bi < w->base_count;
+}
+
+static int32_t legal_free_tech(const smac_world *w, uint8_t fac)
+{
+    int32_t target = w->factions[fac].research_target;
+    if (smac_world_can_research(w, fac, target)) return target;
+    if (!w->rules || !w->rules->techs) return -1;
+    for (int32_t t = 0; t < 128 && (size_t)t < w->rules->tech_count; ++t)
+        if (smac_world_can_research(w, fac, t)) return t;
+    return -1;
+}
+
+static void grant_free_tech(smac_world *w, uint8_t fac, int32_t tech)
+{
+    smac_sim_grant_tech(w, fac, tech);
+    if (smac_sim_is_transcendent_thought(w, tech) &&
+        w->factions[fac].transcendent_thoughts < UINT16_MAX)
+        ++w->factions[fac].transcendent_thoughts;
+}
+
+static int32_t artifact_link_tech(const smac_world *w, uint32_t unit_id, size_t *i, size_t *bi)
+{
+    if (!artifact_at_friendly_base(w, unit_id, i, bi)) return -1;
+    const smac_sim_base *b = &w->bases[*bi];
+    uint8_t fac = b->faction_id;
+    if (!smac_sim_base_has_facility_named(w, b, "Universal Translator") &&
+        (!smac_sim_base_has_facility_named(w, b, "Network Node") ||
+         (b->state_flags & SMAC_BASE_FLAG_NODE_LINKED))) return -1;
+    return legal_free_tech(w, fac);
+}
+
+int smac_world_can_link_artifact(const smac_world *w, uint32_t unit_id)
+{
+    size_t i, bi;
+    return artifact_link_tech(w, unit_id, &i, &bi) >= 0;
+}
+
+int smac_world_link_artifact(smac_world *w, uint32_t unit_id)
+{
+    size_t i, bi;
+    int32_t tech = artifact_link_tech(w, unit_id, &i, &bi);
+    if (tech < 0) return -1;
+    smac_sim_unit *u = &w->units[i];
+    if (!smac_sim_base_has_facility_named(w, &w->bases[bi], "Universal Translator"))
+        w->bases[bi].state_flags |= SMAC_BASE_FLAG_NODE_LINKED;
+    grant_free_tech(w, u->faction_id, tech);
+    smac_sim_kill_unit(w, u);
+    return 0;
+}
+
+static int cash_artifact_base(const smac_world *w, uint32_t unit_id, size_t *i, size_t *bi)
+{
+    return artifact_at_friendly_base(w, unit_id, i, bi) &&
+           base_accepts_production_contribution(w, &w->bases[*bi]);
+}
+
+enum { ARTIFACT_MINERALS = 50 };
+
+int smac_world_can_cash_artifact(const smac_world *w, uint32_t unit_id, int32_t *out_minerals)
+{
+    size_t i, bi;
+    if (!cash_artifact_base(w, unit_id, &i, &bi)) return 0;
+    if (out_minerals) *out_minerals = ARTIFACT_MINERALS;
+    return 1;
+}
+
+int smac_world_cash_artifact(smac_world *w, uint32_t unit_id)
+{
+    size_t i, bi;
+    if (!cash_artifact_base(w, unit_id, &i, &bi)) return -1;
+    smac_sim_base *b = &w->bases[bi];
+    b->minerals_stored = sat_add_i32(b->minerals_stored, ARTIFACT_MINERALS);
+    smac_sim_kill_unit(w, &w->units[i]);
+    return 0;
+}
+
+static int sell_facility_base(const smac_world *w, uint32_t base_id, uint16_t facility_id,
+                             size_t *bi, int32_t *out_refund)
+{
+    if (!active_base_index(w, base_id, bi) || !facility_id ||
+        !w->rules || !w->rules->facilities || facility_id >= w->rules->facility_count)
+        return 0;
+    const smac_sim_base *b = &w->bases[*bi];
+    const smac_facility *facility = &w->rules->facilities[facility_id];
+    if ((b->state_flags & SMAC_BASE_FLAG_SOLD_FAC) || facility->is_project ||
+        !smac_sim_base_has_facility(b, facility_id)) return 0;
+    int64_t refund = (int64_t)facility->cost * 10;
+    if (out_refund)
+        *out_refund = refund < 0 ? 0 : refund > INT32_MAX ? INT32_MAX : (int32_t)refund;
+    return 1;
+}
+
+int smac_world_can_sell_facility(const smac_world *w, uint32_t base_id, uint16_t facility_id,
+                                int32_t *out_refund)
+{
+    size_t bi;
+    return sell_facility_base(w, base_id, facility_id, &bi, out_refund);
+}
+
+int smac_world_sell_facility(smac_world *w, uint32_t base_id, uint16_t facility_id)
+{
+    size_t bi;
+    int32_t refund;
+    if (!sell_facility_base(w, base_id, facility_id, &bi, &refund)) return -1;
+    smac_sim_base *b = &w->bases[bi];
+    b->facilities_mask[facility_id / 64] &= ~(UINT64_C(1) << (facility_id % 64));
+    b->state_flags |= SMAC_BASE_FLAG_SOLD_FAC;
+    smac_sim_faction *f = &w->factions[b->faction_id];
+    f->energy_credits = sat_add_i32(f->energy_credits, refund);
+    smac_sim_recalc_faction_bases(w, b->faction_id);
+    if (ascii_contains(w->rules->facilities[facility_id].name, "Network Node"))
+        smac_sim_recalc_network_backbone(w);
+    return 0;
+}
+
+static int faction_is_democratic(const smac_world *w, uint8_t fac)
+{
+    size_t model = w->factions[fac].socio[0];
+    return w->rules && w->rules->socio_models &&
+           model < SMAC_RULES_SOCIO_MODELS_PER_CAT && model < w->rules->socio_model_count &&
+           strstr(w->rules->socio_models[model].name, "Democra") != NULL;
+}
+
+int smac_world_can_nerve_staple(const smac_world *w, uint32_t base_id)
+{
+    size_t bi;
+    return active_base_index(w, base_id, &bi) && !faction_is_democratic(w, w->bases[bi].faction_id);
+}
+
+int smac_world_nerve_staple(smac_world *w, uint32_t base_id)
+{
+    size_t bi;
+    if (!active_base_index(w, base_id, &bi)) return -1;
+    smac_sim_base *b = &w->bases[bi];
+    if (faction_is_democratic(w, b->faction_id)) return -1;
+    b->nerve_staple_turns = 10;
+    b->probe_riot_turns = 0;
+    if (!w->council.charter_repealed && !smac_sim_faction_is_alien(w, b->faction_id))
+        smac_sim_record_atrocity(w, b->faction_id, 0, 0);
+    smac_sim_recalc_base(w, bi);
+    return 0;
+}
+
+static int psi_gate_indices(const smac_world *w, uint32_t unit_id, uint32_t dst_base_id,
+                            size_t *i, size_t *src, size_t *dst)
+{
+    if (active_unit_index(w, unit_id, i) || !active_base_index(w, dst_base_id, dst)) return 0;
+    const smac_sim_unit *u = &w->units[*i];
+    if (u->transport_id || u->moves_thirds <= 0) return 0;
+    const smac_sim_base *destination = &w->bases[*dst];
+    const smac_sim_tile *tile = smac_world_tile_at_const(w, destination->x, destination->y);
+    uint8_t triad = w->protos[u->proto_id].triad;
+    if (!tile || !smac_sim_tile_passable_for_triad(w, destination->x, destination->y, tile, triad))
+        return 0;
+    *src = friendly_base_at_unit(w, u);
+    return *src < w->base_count && *src != *dst &&
+           !(w->bases[*src].state_flags & SMAC_BASE_FLAG_GATED) &&
+           smac_sim_base_has_facility_named(w, &w->bases[*src], "Psi Gate") &&
+           smac_sim_base_has_facility_named(w, &w->bases[*dst], "Psi Gate");
+}
+
+int smac_world_can_psi_gate(const smac_world *w, uint32_t unit_id, uint32_t dst_base_id)
+{
+    size_t i, src, dst;
+    return psi_gate_indices(w, unit_id, dst_base_id, &i, &src, &dst);
+}
+
+int smac_world_psi_gate_unit(smac_world *w, uint32_t unit_id, uint32_t dst_base_id)
+{
+    size_t i, src, dst;
+    if (!psi_gate_indices(w, unit_id, dst_base_id, &i, &src, &dst)) return -1;
+    w->bases[src].state_flags |= SMAC_BASE_FLAG_GATED;
+    smac_sim_unit *u = &w->units[i];
+    int32_t ox = u->x, oy = u->y;
+    u->x = w->bases[dst].x;
+    u->y = w->bases[dst].y;
+    u->moves_thirds = 0;
+    u->state_flags |= SMAC_UNIT_FLAG_MOVED;
+    u->air_turns_out = 0;
+    clear_unit_order(w, u);
+    for (size_t j = 0; j < w->unit_count; ++j) {
+        smac_sim_unit *p = &w->units[j];
+        if (!p->alive || p->transport_id != u->id) continue;
+        p->x = u->x;
+        p->y = u->y;
+        p->moves_thirds = 0;
+        p->state_flags |= SMAC_UNIT_FLAG_MOVED;
+        p->air_turns_out = 0;
+    }
+    smac_sim_refresh_unit_tile_flag(w, ox, oy);
+    smac_sim_refresh_unit_tile_flag(w, u->x, u->y);
+    int32_t radius = smac_sim_unit_sight_radius(w, u);
+    smac_sim_reveal_around(w, u->x, u->y, radius, u->faction_id);
+    wake_sentries_around(w, u->x, u->y, u->faction_id);
+    smac_sim_recalc_base(w, src);
+    smac_sim_recalc_base(w, dst);
+    smac_sim_update_contacts_near(w, u->faction_id, u->x, u->y, radius);
+    return 0;
+}
+
+int smac_sim_unit_is_submarine(const smac_world *w, const smac_sim_unit *u)
+{
+    return w && u && u->proto_id < w->proto_count && w->protos[u->proto_id].triad == 1 &&
+           (smac_sim_unit_abilities(w, u) & SMAC_ABIL_SUBMARINE) != 0;
+}
+
+int smac_world_unit_visible_to(const smac_world *w, uint32_t unit_id, uint8_t viewer_faction)
+{
+    size_t i;
+    if (smac_sim_find_unit_index(w, unit_id, &i)) return 0;
+    const smac_sim_unit *u = &w->units[i];
+    if (!viewer_faction || u->faction_id == viewer_faction) return 1;
+    if (!smac_world_tile_in_sight(w, u->x, u->y, viewer_faction)) return 0;
+    if (!smac_sim_unit_is_submarine(w, u)) return 1;
+    const smac_sim_tile *tile = smac_world_tile_at_const(w, u->x, u->y);
+    if (tile && (tile->items & SMAC_ITEM_SENSOR) && tile->owner == (int8_t)viewer_faction) return 1;
+
+    for (size_t j = 0; j < w->unit_count; ++j) {
+        const smac_sim_unit *v = &w->units[j];
+        if (!v->alive || v->faction_id != viewer_faction || v->transport_id) continue;
+        int32_t distance = smac_sim_distance(w, u->x, u->y, v->x, v->y);
+        if (distance <= 1 ||
+            (distance <= smac_sim_unit_sight_radius(w, v) &&
+             (smac_sim_unit_abilities(w, v) &
+              (SMAC_ABIL_DEEP_RADAR | SMAC_ABIL_SUBMARINE | SMAC_ABIL_CLOAKING)))) return 1;
+    }
+    for (size_t j = 0; j < w->base_count; ++j) {
+        const smac_sim_base *b = &w->bases[j];
+        if (!b->alive || b->faction_id != viewer_faction) continue;
+        int32_t distance = smac_sim_distance(w, u->x, u->y, b->x, b->y);
+        if (distance <= 1 || (distance <= 2 &&
+            smac_sim_base_has_facility_named(w, b, "Geosynchronous Survey Pod"))) return 1;
+    }
     return 0;
 }
 
@@ -1583,8 +1902,8 @@ int smac_world_end_turn(smac_world *w)
             if (smac_sim_base_has_facility(b, 24)) base_limit = UINT8_MAX;
             else if (smac_sim_base_has_facility(b, 23)) base_limit = limit_mid;
             int32_t eff_growth = base_effective_growth(w, fac, b);
-            if (eff_growth >= 6 && turn_nut >= 2 &&
-                b->pop_size < base_limit && b->pop_size < UINT8_MAX) {
+            if (turn_nut >= 2 && b->pop_size < base_limit && b->pop_size < UINT8_MAX &&
+                (eff_growth >= 6 || smac_sim_faction_has_project(w, fac, "Cloning Vats"))) {
                 ++b->pop_size;
                 smac_sim_adjust_workers(w, i);
                 smac_sim_recalc_base(w, i);
@@ -1617,22 +1936,27 @@ int smac_world_end_turn(smac_world *w)
                     }
                     if (turn_min >= 0) minerals = b->minerals_stored;
                 } else {
-                    int32_t raw = b->prod_is_facility ? w->rules->facilities[id].cost :
-                                  smac_sim_base_unit_raw_cost(w, b, id);
+                    const smac_facility *facility = b->prod_is_facility ? &w->rules->facilities[id] : NULL;
+                    uint8_t *sat = facility ? satellite_count(&w->factions[fac], facility->name) : NULL;
+                    int32_t raw = facility ? facility->cost : smac_sim_base_unit_raw_cost(w, b, id);
                     int64_t cost = (int64_t)(raw < 1 ? 1 : raw) * mult;
+                    if (sat && smac_sim_faction_has_project(w, fac, "Space Elevator"))
+                        cost = cost > 1 ? (cost + 1) / 2 : 1;
                     if (minerals >= cost) {
-                        if (b->prod_is_facility) {
-                            base_set_facility(b, id);
-                            if (ascii_contains(w->rules->facilities[id].name, "Geosynchronous Survey Pod"))
+                        if (facility) {
+                            if (sat) ++*sat;
+                            else base_set_facility(b, id);
+                            if (ascii_contains(facility->name, "Geosynchronous Survey Pod"))
                                 smac_sim_reveal_around(w, b->x, b->y, 3, fac);
-                            if (id == 0) {
+                            if (!sat && id == 0) {
                                 for (size_t j = 0; j < w->base_count; ++j) {
                                     smac_sim_base *other = &w->bases[j];
                                     if (j != i && other->alive && other->faction_id == fac)
                                         other->facilities_mask[0] &= ~UINT64_C(1);
                                 }
+                                smac_sim_recalc_network_backbone(w);
                             }
-                            int is_project = w->rules->facilities[id].is_project;
+                            int is_project = !sat && facility->is_project;
                             if (is_project) {
                                 for (size_t j = 0; j < w->base_count; ++j) {
                                     smac_sim_base *other = &w->bases[j];
@@ -1641,18 +1965,28 @@ int smac_world_end_turn(smac_world *w)
                                     smac_sim_set_default_production(w, other);
                                 }
                                 sync_datalinks_for_faction(w, fac);
+                                if (ascii_contains(facility->name, "Universal Translator")) {
+                                    for (unsigned n = 0; n < 2; ++n) {
+                                        int32_t tech = legal_free_tech(w, fac);
+                                        if (tech < 0) break;
+                                        grant_free_tech(w, fac, tech);
+                                    }
+                                }
                                 smac_sim_on_project_completed(w, fac, id);
                             }
                             smac_sim_set_default_production(w, b);
                             minerals -= cost;
                             if (w->bugfix_rules && minerals > 10) minerals = 10;
-                            if (id == 0 || is_project)
+                            if (sat || id == 0 || is_project ||
+                                ascii_contains(facility->name, "Network Node"))
                                 smac_sim_recalc_faction_bases(w, fac);
                             else {
                                 smac_sim_recalc_base(w, i);
-                                if (ascii_contains(w->rules->facilities[id].name, "Subspace Generator"))
+                                if (ascii_contains(facility->name, "Subspace Generator"))
                                     (void)smac_world_check_victory(w);
                             }
+                            if (!sat && ascii_contains(facility->name, "Network Node"))
+                                smac_sim_recalc_network_backbone(w);
                         } else {
                             int is_colony = w->protos[id].plan == 8;
                             int is_proto = (id >= 64 && smac_sim_proto_needs_prototyping(w, fac, id));
@@ -1699,6 +2033,7 @@ int smac_world_end_turn(smac_world *w)
                     maint += w->rules->facilities[fid].maint;
             }
         }
+        if (maint > 0 && smac_sim_faction_has_project(w, fac, "Self-Aware Colony")) maint /= 2;
         int64_t net_econ = (int64_t)turn_econ - maint;
         if (net_econ < INT32_MIN) net_econ = INT32_MIN;
         if (net_econ > INT32_MAX) net_econ = INT32_MAX;
@@ -1790,6 +2125,13 @@ int smac_world_end_turn(smac_world *w)
             u->moves_thirds = u->max_moves_thirds;
             u->state_flags &= (uint8_t)~(SMAC_UNIT_FLAG_MOVED | SMAC_UNIT_FLAG_DROPPED);
         }
+    }
+    for (size_t i = 0; i < w->base_count; ++i) {
+        smac_sim_base *b = &w->bases[i];
+        if (!b->alive || b->faction_id != w->active_faction) continue;
+        b->state_flags &= (uint8_t)~(SMAC_BASE_FLAG_SOLD_FAC | SMAC_BASE_FLAG_GATED);
+        if (b->nerve_staple_turns > 0 && --b->nerve_staple_turns == 0)
+            smac_sim_recalc_base(w, i);
     }
     cancel_illegal_convoys(w);
     wake_faction_sentries(w, w->active_faction);
