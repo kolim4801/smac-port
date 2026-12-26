@@ -83,6 +83,7 @@ struct gles2_state {
   unsigned w, h;
   SDL_Renderer *ren;
   SDL_Texture *tex;
+  int tex_rgba8888;
   uint32_t *upload;
   size_t upload_cap;
   SDL_Texture *vid_tex, *bar_tex;
@@ -103,9 +104,42 @@ struct gles2_state {
   float zoom_scale, zoom_ax, zoom_ay;
 };
 
-static void convert_row(struct gles2_state *st, uint32_t *dst,
+static SDL_Texture *create_stream_tex(struct gles2_state *st, unsigned w, unsigned h)
+{
+  Uint32 fmt = 0;
+  SDL_Texture *tex = SDL_CreateTexture(st->ren, SDL_PIXELFORMAT_RGBA8888,
+                                       SDL_TEXTUREACCESS_STREAMING, (int)w, (int)h);
+  if (tex && (SDL_QueryTexture(tex, &fmt, NULL, NULL, NULL) != 0 ||
+              fmt != SDL_PIXELFORMAT_RGBA8888)) {
+    SDL_DestroyTexture(tex);
+    tex = NULL;
+  }
+  if (!tex) {
+    tex = SDL_CreateTexture(st->ren, SDL_PIXELFORMAT_RGBA32,
+                            SDL_TEXTUREACCESS_STREAMING, (int)w, (int)h);
+    fmt = tex ? SDL_PIXELFORMAT_RGBA32 : 0;
+  }
+  st->tex_rgba8888 = (fmt == SDL_PIXELFORMAT_RGBA8888);
+  return tex;
+}
+
+static void convert_row(struct gles2_state *st, int is_rgba8888, uint32_t *dst,
                         const uint32_t *src, unsigned count)
 {
+  if (is_rgba8888) {
+    if (st->shader_mode != 1u) {
+      for (unsigned x = 0; x < count; x++)
+        dst[x] = src[x] | 0xFFu;
+    } else {
+      for (unsigned x = 0; x < count; x++) {
+        uint32_t v = src[x];
+        dst[x] = ((uint32_t)s1_lut[(v >> 24) & 255u] << 24) |
+                 ((uint32_t)s1_lut[(v >> 16) & 255u] << 16) |
+                 ((uint32_t)s1_lut[(v >> 8) & 255u] << 8) | 0xFFu;
+      }
+    }
+    return;
+  }
   if (st->shader_mode != 1u) {
     convert_rgba8888_to_rgba32_row(dst, src, count);
   } else {
@@ -287,8 +321,7 @@ static int gles2_draw_rgba(void *v, const uint32_t *px, unsigned w, unsigned h)
     return -1;
 
   if (!st->tex) {
-    st->tex = SDL_CreateTexture(st->ren, SDL_PIXELFORMAT_RGBA32,
-                                SDL_TEXTUREACCESS_STREAMING, (int)w, (int)h);
+    st->tex = create_stream_tex(st, w, h);
     if (!st->tex) {
       smac_log(SMAC_LOG_ERROR, "render/gles2", "SDL_CreateTexture: %s",
                SDL_GetError());
@@ -328,7 +361,7 @@ static int gles2_draw_rgba(void *v, const uint32_t *px, unsigned w, unsigned h)
   for (unsigned y = 0; y < h; y++) {
     const uint32_t *px_row = px + (size_t)y * w;
     uint32_t *dst32 = (uint32_t *)((uint8_t *)pixels + (size_t)y * pitch);
-    convert_row(st, dst32, px_row, w);
+    convert_row(st, st->tex_rgba8888, dst32, px_row, w);
   }
   if (locked)
     SDL_UnlockTexture(st->tex);
@@ -342,7 +375,8 @@ static int gles2_draw_rgba(void *v, const uint32_t *px, unsigned w, unsigned h)
   return 0;
 }
 
-static int upload_texture(struct gles2_state *st, SDL_Texture *tex, const SDL_Rect *rect,
+static int upload_texture(struct gles2_state *st, SDL_Texture *tex, int is_rgba8888,
+                          const SDL_Rect *rect,
                           const uint32_t *src, unsigned stride,
                           unsigned w, unsigned h, size_t min_capacity, uint32_t **buffer,
                           size_t *capacity)
@@ -370,7 +404,7 @@ static int upload_texture(struct gles2_state *st, SDL_Texture *tex, const SDL_Re
     pitch = (int)(w * 4u);
   }
   for (unsigned y = 0; y < h; y++)
-    convert_row(st,
+    convert_row(st, is_rgba8888,
         (uint32_t *)((uint8_t *)pixels + (size_t)y * (size_t)pitch),
         src + (size_t)y * stride, w);
   if (locked) {
@@ -394,7 +428,7 @@ static int gles2_draw_rgba_rect(void *v, const uint32_t *px, unsigned w,
   if (!st->tex || !st->has_frame)
     return gles2_draw_rgba(v, px, w, h);
   SDL_Rect sub = { (int)rx, (int)ry, (int)rw, (int)rh };
-  if (upload_texture(st, st->tex, &sub, px + (size_t)ry * w + rx, w, rw, rh, (size_t)w * h,
+  if (upload_texture(st, st->tex, st->tex_rgba8888, &sub, px + (size_t)ry * w + rx, w, rw, rh, (size_t)w * h,
                      &st->upload, &st->upload_cap) != 0) {
     st->has_frame = 0;
     return -1;
@@ -429,7 +463,7 @@ static int gles2_draw_rgba_rects(void *v, const uint32_t *px, unsigned w,
     unsigned rx = rects[i].x, ry = rects[i].y;
     unsigned rw = rects[i].w, rh = rects[i].h;
     SDL_Rect sub = { (int)rx, (int)ry, (int)rw, (int)rh };
-    if (upload_texture(st, st->tex, &sub, px + (size_t)ry * w + rx,
+    if (upload_texture(st, st->tex, st->tex_rgba8888, &sub, px + (size_t)ry * w + rx,
                        w, rw, rh, (size_t)w * h, &st->upload,
                        &st->upload_cap) != 0) {
       st->has_frame = 0;
@@ -500,13 +534,13 @@ static int gles2_draw_video(void *v, const uint32_t *src_px, unsigned src_w,
                            src_w, src_h) != 0)
     return -1;
   set_tex_linear(st->vid_tex, &st->vid_linear, 0);
-  if (upload_texture(st, st->vid_tex, NULL, src_px, src_w, src_w, src_h, 0,
+  if (upload_texture(st, st->vid_tex, 0, NULL, src_px, src_w, src_w, src_h, 0,
                      &st->vid_upload, &st->vid_upload_cap) != 0)
     return -1;
   if (bar_h &&
       (ensure_video_texture(st, &st->bar_tex, &st->bar_w, &st->bar_h,
                             st->w, bar_h) != 0 ||
-       upload_texture(st, st->bar_tex, NULL, bar_px, st->w, st->w, bar_h, 0,
+       upload_texture(st, st->bar_tex, 0, NULL, bar_px, st->w, st->w, bar_h, 0,
                       &st->vid_upload, &st->vid_upload_cap) != 0))
     return -1;
   st->vid_dst = (SDL_Rect){ dx, dy, (int)dw, (int)dh };
@@ -574,7 +608,7 @@ static int gles2_draw_video_rgba32(void *v, const uint8_t *src_rgba32,
   if (bar_h &&
       (ensure_video_texture(st, &st->bar_tex, &st->bar_w, &st->bar_h,
                             st->w, bar_h) != 0 ||
-       upload_texture(st, st->bar_tex, NULL, bar_px, st->w, st->w, bar_h, 0,
+       upload_texture(st, st->bar_tex, 0, NULL, bar_px, st->w, st->w, bar_h, 0,
                       &st->vid_upload, &st->vid_upload_cap) != 0))
     return -1;
   st->vid_dst = (SDL_Rect){ dx, dy, (int)dw, (int)dh };
@@ -615,8 +649,7 @@ static int gles2_draw_rgba_zoom(void *v, const uint32_t *px, unsigned w,
   if (px) {
     st->has_frame = 0;
     if (!st->tex) {
-      st->tex = SDL_CreateTexture(st->ren, SDL_PIXELFORMAT_RGBA32,
-                                  SDL_TEXTUREACCESS_STREAMING, (int)w, (int)h);
+      st->tex = create_stream_tex(st, w, h);
       if (!st->tex)
         return -1;
       if (SDL_SetTextureBlendMode(st->tex, SDL_BLENDMODE_NONE) != 0) {
@@ -625,7 +658,7 @@ static int gles2_draw_rgba_zoom(void *v, const uint32_t *px, unsigned w,
         return -1;
       }
     }
-    if (upload_texture(st, st->tex, NULL, px, w, w, h, (size_t)w * h,
+    if (upload_texture(st, st->tex, st->tex_rgba8888, NULL, px, w, w, h, (size_t)w * h,
                        &st->upload, &st->upload_cap) != 0)
       return -1;
   } else if (!st->tex || !st->has_frame) {
