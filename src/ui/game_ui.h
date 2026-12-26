@@ -78,8 +78,12 @@ enum {
     SMAC_UI_BASE_ACT_GOVERNOR,
     SMAC_UI_BASE_ACT_PREV_BASE,
     SMAC_UI_BASE_ACT_NEXT_BASE,
+    SMAC_UI_BASE_ACT_SELL_FAC,
+    SMAC_UI_BASE_ACT_STAPLE,
     SMAC_UI_BASE_ACT_COUNT
 };
+
+enum { SMAC_UI_WORKSHOP_BTN_COUNT = 6 };
 
 typedef struct smac_ui_prefs {
     uint8_t show_grid;
@@ -106,7 +110,8 @@ typedef enum smac_ui_text_purpose {
     SMAC_UI_TEXT_EDITOR_MAP_EXPORT,
     SMAC_UI_TEXT_EDITOR_FACTION_NAME,
     SMAC_UI_TEXT_EDITOR_LEADER_NAME,
-    SMAC_UI_TEXT_EDITOR_FACTION_SAVE
+    SMAC_UI_TEXT_EDITOR_FACTION_SAVE,
+    SMAC_UI_TEXT_RENAME_PROTO
 } smac_ui_text_purpose;
 
 enum { SMAC_UI_AUDIO_EVT_CAP = 16 };
@@ -141,13 +146,15 @@ typedef struct smac_ui_state {
     uint16_t base_prod_cursor;
     uint16_t base_prod_scroll;
     uint8_t base_action_idx;
-    uint8_t base_spec_slot;
+    uint8_t base_spec_slot, base_sell_idx;
+    uint8_t base_confirm_sell, base_confirm_staple;
     uint8_t base_view_mode;     /* 0 = Radius Map, 1 = Aerial View, 2 = Psych/Overview */
     uint8_t socio_draft[SMAC_RULES_SOCIO_CATEGORIES];
     uint8_t socio_alloc[3];
     uint8_t socio_focus_zone, socio_cat, socio_slot, socio_alloc_row, socio_btn_idx;
     uint8_t ws_focus_zone, ws_comp_row, ws_btn_idx;
     uint16_t ws_proto_cursor, ws_proto_scroll;
+    uint16_t ws_rename_proto_id; /* UINT16_MAX when no rename is pending. */
     uint8_t ws_chassis, ws_weapon, ws_armor, ws_reactor, ws_abil1, ws_abil2;
     uint8_t diplo_focus_zone, diplo_fac_cursor, diplo_param_row, diplo_btn_idx;
     uint8_t diplo_offer_kind, diplo_give_ec_step, diplo_want_ec_step, diplo_maps_mode;
@@ -162,7 +169,8 @@ typedef struct smac_ui_state {
     uint16_t modal_max_scroll;
     uint32_t interludes_shown_mask;
     uint8_t council_focus_zone, council_cursor, council_scroll, council_btn_idx;
-    uint8_t orders_focus_zone, orders_cursor, orders_scroll, orders_btn_idx;
+    uint8_t orders_focus_zone, orders_btn_idx;
+    uint16_t orders_cursor, orders_scroll;
     uint32_t probe_unit_id;
     int32_t probe_target_x, probe_target_y;
     uint8_t probe_focus_zone, probe_mission_cursor, probe_opt_row, probe_btn_idx;

@@ -1776,6 +1776,50 @@ void smac_iso_prewarm(const smac_world *w, smac_iso_assets *assets,
     }
 }
 
+static int is_enemy_sub(const smac_world *w, const smac_sim_unit *u, uint8_t viewer_faction)
+{
+    return viewer_faction && u->faction_id != viewer_faction && smac_sim_unit_is_submarine(w, u);
+}
+
+static void mark_sub_radius(const smac_world *w, uint8_t *map, int32_t cx, int32_t cy, int32_t r)
+{
+    for (int32_t dy = -2 * r; dy <= 2 * r; ++dy) {
+        int64_t y = (int64_t)cy + dy;
+        if (y < 0 || y >= w->axis_y) continue;
+        for (int32_t dx = -2 * r; dx <= 2 * r; ++dx) {
+            int32_t x = wrapped_x(w, (int64_t)cx + dx);
+            size_t tile;
+            if (!smac_world_tile_index(w, x, (int32_t)y, &tile) &&
+                smac_sim_distance(w, cx, cy, x, (int32_t)y) <= r)
+                map[tile] = 1;
+        }
+    }
+}
+
+static uint8_t *build_sub_detect_map(const smac_world *w, uint8_t viewer_faction)
+{
+    uint8_t *map = calloc(w->tile_count, 1);
+    if (!map) return NULL;
+    for (size_t i = 0; i < w->tile_count; ++i)
+        if ((w->tiles[i].items & SMAC_ITEM_SENSOR) && w->tiles[i].owner == (int8_t)viewer_faction)
+            map[i] = 1;
+    for (size_t i = 0; i < w->unit_count; ++i) {
+        const smac_sim_unit *u = &w->units[i];
+        if (!u->alive || u->faction_id != viewer_faction || u->transport_id) continue;
+        int32_t r = (smac_sim_unit_abilities(w, u) &
+                     (SMAC_ABIL_DEEP_RADAR | SMAC_ABIL_SUBMARINE | SMAC_ABIL_CLOAKING)) ?
+                    smac_sim_unit_sight_radius(w, u) : 1;
+        mark_sub_radius(w, map, u->x, u->y, r);
+    }
+    for (size_t i = 0; i < w->base_count; ++i) {
+        const smac_sim_base *b = &w->bases[i];
+        if (!b->alive || b->faction_id != viewer_faction) continue;
+        int32_t r = smac_sim_base_has_facility_named(w, b, "Geosynchronous Survey Pod") ? 2 : 1;
+        mark_sub_radius(w, map, b->x, b->y, r);
+    }
+    return map;
+}
+
 int smac_iso_prebake_idle_unit(const smac_world *w, smac_iso_assets *assets,
                                const smac_iso_camera *cam, uint8_t viewer_faction, unsigned vw, unsigned vh)
 {
@@ -1784,6 +1828,8 @@ int smac_iso_prebake_idle_unit(const smac_world *w, smac_iso_assets *assets,
     if (!w || !assets || !cam || !vw || !vh || !w->tiles || w->axis_x < 2 ||
         (w->axis_x & 1u) || camera_params(cam, &c)) return 0;
     uint16_t uw = unit_sprite_width(c.voxel_tw), uh = (uint16_t)(uw * 3u / 4u);
+    uint8_t *sub_detect = NULL;
+    int sub_detect_built = 0;
     for (size_t i = 0; i < w->unit_count; ++i) {
         const smac_sim_unit *u = &w->units[i];
         int32_t sx, sy;
@@ -1792,6 +1838,15 @@ int smac_iso_prebake_idle_unit(const smac_world *w, smac_iso_assets *assets,
              !smac_world_tile_in_sight(w, u->x, u->y, viewer_faction))) ||
             smac_iso_tile_to_screen(w, cam, viewer_faction, u->x, u->y, vw, vh, &sx, &sy) ||
             sx < 0 || (uint64_t)sx > vw || sy < 0 || (uint64_t)sy > c.render_vh) continue;
+        if (is_enemy_sub(w, u, viewer_faction)) {
+            size_t tile;
+            if (!sub_detect_built) {
+                sub_detect = build_sub_detect_map(w, viewer_faction);
+                sub_detect_built = 1;
+            }
+            if (!sub_detect || smac_world_tile_index(w, u->x, u->y, &tile) || !sub_detect[tile])
+                continue;
+        }
         const smac_sim_proto *p = unit_proto(w, u);
         proto_voxel_chassis chassis = select_voxel_chassis(w, assets, p, u->faction_id);
         if (!chassis.cvr) continue;
@@ -1807,10 +1862,13 @@ int smac_iso_prebake_idle_unit(const smac_world *w, smac_iso_assets *assets,
                 smac_iso_resolve_proto_voxel_ex(w, assets, &assets->voxel_cache, p, u->faction_id,
                                                 frame_idx, facing, color, uw, uh, 1, quality);
             assets->voxel_bake_budget = bake_budget;
-            if (sprite)
+            if (sprite) {
+                free(sub_detect);
                 return 1;
+            }
         }
     }
+    free(sub_detect);
     return 0;
 }
 
@@ -1857,6 +1915,8 @@ int smac_iso_render_world(const smac_world *w, smac_iso_assets *assets, const sm
             return -1;
         }
     }
+    uint8_t *sub_detect = NULL;
+    int sub_detect_built = 0;
     if (w->tile_count && tile_base && tile_unit) {
         for (size_t i = 0; i < w->tile_count; ++i) tile_base[i] = tile_unit[i] = -1;
         for (size_t i = 0; i < w->base_count; ++i) {
@@ -1872,12 +1932,21 @@ int smac_iso_render_world(const smac_world *w, smac_iso_assets *assets, const sm
         size_t tile;
         if (!u->alive || u->x < 0 || (uint32_t)u->x >= w->axis_x ||
             smac_world_tile_index(w, u->x, u->y, &tile)) continue;
+        if (is_enemy_sub(w, u, viewer_faction)) {
+            if (!sub_detect_built) {
+                sub_detect = build_sub_detect_map(w, viewer_faction);
+                sub_detect_built = 1;
+            }
+            if (!sub_detect || !sub_detect[tile] ||
+                !smac_world_tile_in_sight(w, u->x, u->y, viewer_faction)) continue;
+        }
         int32_t old = tile_unit[tile];
         if (old < 0 || (viewer_faction && u->faction_id == viewer_faction &&
                         w->units[old].faction_id != viewer_faction))
             tile_unit[tile] = (int32_t)i;
     }
     }
+    free(sub_detect);
     int terrain_done = 0;
     if (use_scratch && !assets->terrain_cache_disabled) {
         uint64_t whash = compute_terrain_world_hash(w, viewer_faction);

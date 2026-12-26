@@ -39,7 +39,7 @@ enum {
     SMAC_UI_PROD_VISIBLE_ROWS = 10,
     SMAC_UI_WS_VISIBLE_ROWS = 8,
     SMAC_UI_WS_COMP_COUNT = 6,
-    SMAC_UI_WS_BTN_COUNT = 5,
+    SMAC_UI_WS_BTN_COUNT = SMAC_UI_WORKSHOP_BTN_COUNT,
     SMAC_UI_DIPLO_VISIBLE_FACS = 6,
     SMAC_UI_DIPLO_PARAM_COUNT = 6,
     SMAC_UI_DIPLO_BTN_COUNT = 6,
@@ -120,7 +120,7 @@ typedef struct smac_ui_layout {
     smac_ui_rect socio_alloc_dec[3], socio_alloc_inc[3], socio_apply_btn, socio_close_btn;
     smac_ui_rect ws_panel, ws_proto_rows[SMAC_UI_WS_VISIBLE_ROWS];
     smac_ui_rect ws_comp_prev[SMAC_UI_WS_COMP_COUNT], ws_comp_next[SMAC_UI_WS_COMP_COUNT];
-    smac_ui_rect ws_btns[SMAC_UI_WS_BTN_COUNT];
+    smac_ui_rect ws_btns[SMAC_UI_WORKSHOP_BTN_COUNT];
     smac_ui_rect diplo_panel, diplo_fac_rows[SMAC_UI_DIPLO_VISIBLE_FACS];
     smac_ui_rect diplo_param_prev[SMAC_UI_DIPLO_PARAM_COUNT], diplo_param_next[SMAC_UI_DIPLO_PARAM_COUNT];
     smac_ui_rect diplo_btns[SMAC_UI_DIPLO_BTN_COUNT];

@@ -309,6 +309,8 @@ void smac_ui_open_text_entry(smac_ui_state *ui, uint8_t purpose, uint8_t return_
 
 static int cancel_text_entry(smac_ui_state *ui)
 {
+    if (ui->text_purpose == SMAC_UI_TEXT_RENAME_PROTO)
+        ui->ws_rename_proto_id = UINT16_MAX;
     return show_screen(ui, ui->text_return_screen <= SMAC_UI_SCREEN_EDITOR
                            ? (smac_ui_screen)ui->text_return_screen : SMAC_UI_SCREEN_MAP);
 }
@@ -321,6 +323,13 @@ static int submit_text_entry(smac_ui_state *ui, smac_world *w, smac_seats *seats
             return dialog_status(ui, "Invalid base name");
         ui->screen = (smac_ui_screen)ui->text_return_screen;
         return dialog_status(ui, "Base renamed");
+    case SMAC_UI_TEXT_RENAME_PROTO:
+        if (smac_world_rename_proto(w, w->active_faction, (uint16_t)ui->text_target_id,
+                                    ui->text_buf) != 0)
+            return dialog_status(ui, "Cannot rename prototype");
+        ui->ws_rename_proto_id = UINT16_MAX;
+        ui->screen = (smac_ui_screen)ui->text_return_screen;
+        return dialog_status(ui, "Prototype renamed");
     case SMAC_UI_TEXT_SAVE_SLOT: {
         char new_path[sizeof ui->save_path], old_path[sizeof ui->save_path];
         if (join_save_slot_path(ui, ui->text_buf, new_path, sizeof new_path) != 0)
@@ -374,6 +383,9 @@ static int append_text_key(smac_ui_state *ui)
     size_t len = strlen(ui->text_buf);
     size_t max_len = 40;
     switch (ui->text_purpose) {
+    case SMAC_UI_TEXT_RENAME_PROTO:
+        max_len = sizeof(((smac_sim_proto *)0)->name) - 1;
+        break;
     case SMAC_UI_TEXT_RENAME_BASE:
     case SMAC_UI_TEXT_EDITOR_BASE:
         max_len = SMAC_SIM_NAME_BYTES - 1;
@@ -459,6 +471,7 @@ void smac_ui_render_text_entry(const smac_ui_state *ui, const smac_ui_layout *la
     const char *title;
     switch (ui->text_purpose) {
     case SMAC_UI_TEXT_RENAME_BASE: title = "Rename Base"; break;
+    case SMAC_UI_TEXT_RENAME_PROTO: title = "Rename Prototype"; break;
     case SMAC_UI_TEXT_EDITOR_BASE: title = "Scenario Base Name"; break;
     case SMAC_UI_TEXT_EDITOR_SAVE: title = "Scenario Save Name"; break;
     case SMAC_UI_TEXT_EDITOR_MAP_EXPORT: title = "Map Export Filename"; break;

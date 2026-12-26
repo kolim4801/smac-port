@@ -246,12 +246,14 @@ static int can_confirm_seat(const smac_seats *seats, int dev_idx, unsigned playe
 }
 void smac_ui_scrub_drafts(smac_ui_state *ui) {
     smac_ui_editor_scrub(ui);
+    ui->base_confirm_sell = ui->base_confirm_staple = ui->base_sell_idx = 0;
     memset(ui->socio_draft, 0, sizeof ui->socio_draft);
     memset(ui->socio_alloc, 0, sizeof ui->socio_alloc);
     ui->socio_focus_zone = ui->socio_cat = ui->socio_slot = 0;
     ui->socio_alloc_row = ui->socio_btn_idx = 0;
     ui->ws_focus_zone = ui->ws_comp_row = ui->ws_btn_idx = 0;
     ui->ws_proto_cursor = ui->ws_proto_scroll = 0;
+    ui->ws_rename_proto_id = UINT16_MAX;
     ui->ws_chassis = ui->ws_weapon = ui->ws_armor = ui->ws_reactor = 0;
     ui->ws_abil1 = ui->ws_abil2 = 0;
     ui->diplo_focus_zone = ui->diplo_fac_cursor = ui->diplo_param_row = ui->diplo_btn_idx = 0;
@@ -395,7 +397,7 @@ void smac_ui_init(smac_ui_state *ui, const smac_world *w, smac_seats *seats,
     if (!ui) return;
     *ui = (smac_ui_state){.viewport_w = vw ? vw : 800, .viewport_h = vh ? vh : 600,
         .screen = SMAC_UI_SCREEN_MAP, .pointer_device = -1, .anim_tick = 0,
-        .modal_art_id = -1,
+        .modal_art_id = -1, .ws_rename_proto_id = UINT16_MAX,
         .setup_world_size = 2, .setup_difficulty = 2,
         .cam = {.tile_w = SMAC_ISO_DEFAULT_TILE_W, .tile_h = SMAC_ISO_DEFAULT_TILE_H,
                 .elev_px = SMAC_ISO_DEFAULT_ELEV_PX, .zoom_step = 2}};
@@ -674,8 +676,9 @@ static int open_base(smac_ui_state *ui, uint32_t id) {
     ui->open_base_id = id;
     ui->base_focus_zone = ui->base_prod_cursor = ui->base_prod_scroll = 0;
     ui->base_action_idx = 0;
-    ui->base_spec_slot = 0;
+    ui->base_spec_slot = ui->base_sell_idx = 0;
     ui->base_radius_slot = 1;
+    ui->base_confirm_sell = ui->base_confirm_staple = 0;
     return 1;
 }
 void smac_ui_open_base_screen(smac_ui_state *ui, uint32_t base_id) {

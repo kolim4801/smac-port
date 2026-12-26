@@ -273,6 +273,7 @@ static void render(fixture *f, smac_ui_screen screen)
     CHECK(f->ui.screen == screen);
     CHECK(!smac_ui_render(&f->ui, &f->world, &assets, fb, 800, 600));
     CHECK(!smac_ui_render(&f->ui, &f->world, &assets, fb, 320, 240));
+    smac_iso_assets_free(&assets);
 }
 
 static void test_three_input_modes_equivalence(void)
@@ -356,6 +357,7 @@ static void check_curtain(fixture *f, unsigned pending)
     for (int y = 0; y < 480; ++y)
         for (int x = 0; x < 640; ++x)
             if (!smac_ui_rect_contains(&lay.handover_panel, x, y)) CHECK(fb[y * 640 + x] == 0x141A24FFu);
+    smac_iso_assets_free(&assets);
 }
 
 static void test_hotseat_handover_and_authority(void)
@@ -651,6 +653,44 @@ static void test_disk_save_and_device_switch(void)
     smac_world_free(&ai.world);
 }
 
+static void test_base_sell_selection(void)
+{
+    fixture f = {0};
+    smac_facility sell_facs[] = {
+        {.name = "Headquarters"},
+        {.name = "Recycling Tanks", .cost = 4},
+        {.name = "Recreation Commons", .cost = 4}
+    };
+    smac_rules sell_rules = rules;
+    sell_rules.facilities = sell_facs;
+    sell_rules.facility_count = COUNT(sell_facs);
+    setup_world(&f.world, 0x02);
+    f.world.rules = &sell_rules;
+    CHECK(!smac_sim_add_base(&f.world, 1, 4, 4, "Capital", 2, NULL));
+    f.world.bases[0].facilities_mask[0] |= UINT64_C(6);
+    smac_seats_init(&f.seats);
+    f.device = smac_seats_register(&f.seats, SMAC_DEV_MOUSE_KB, "Mouse", 1);
+    CHECK(!smac_seats_adopt(&f.seats, f.device, 1));
+    smac_ui_init(&f.ui, &f.world, &f.seats, 800, 600);
+    f.ui.prefs.confirm_actions = 0;
+    smac_ui_layout lay;
+    smac_ui_compute_layout(800, 600, &lay);
+    click(&f, lay.bar_buttons[SMAC_UI_BAR_OPEN_BASE]);
+    CHECK(f.ui.screen == SMAC_UI_SCREEN_BASE);
+    click(&f, lay.base_actions[SMAC_UI_BASE_ACT_SELL_FAC]);
+    CHECK(f.ui.base_confirm_sell == 1 && (f.world.bases[0].facilities_mask[0] & 6) == 6);
+    PRESS(CONTEXT);
+    CHECK(f.ui.base_sell_idx == 1);
+    PRESS(CANCEL);
+    CHECK(!f.ui.base_confirm_sell && !f.ui.base_sell_idx && f.ui.screen == SMAC_UI_SCREEN_BASE);
+    click(&f, lay.base_actions[SMAC_UI_BASE_ACT_SELL_FAC]);
+    PRESS(CONTEXT);
+    click(&f, lay.base_actions[SMAC_UI_BASE_ACT_SELL_FAC]);
+    CHECK((f.world.bases[0].facilities_mask[0] & 6) == 2);
+    smac_ui_free(&f.ui);
+    smac_world_free(&f.world);
+}
+
 static void test_l3_screens_base_socio_workshop(void)
 {
     uint64_t base_hash = 0, socio_hash = 0, ws_hash = 0;
@@ -717,7 +757,7 @@ static void test_l3_screens_base_socio_workshop(void)
         if (pad) { PRESS(CURSOR_LEFT); PRESS(SELECT); }
         else click(&f, lay.base_actions[SMAC_UI_BASE_ACT_PREV_BASE]);
         CHECK(f.ui.open_base_id == b1 && f.ui.base_spec_slot == 0);
-        if (pad) { PRESS(CURSOR_RIGHT); PRESS(CURSOR_RIGHT); PRESS(SELECT); }
+        if (pad) { PRESS(CURSOR_RIGHT); PRESS(CURSOR_RIGHT); PRESS(CURSOR_RIGHT); PRESS(CURSOR_RIGHT); PRESS(SELECT); }
         else click(&f, lay.base_actions[SMAC_UI_BASE_ACT_CLOSE]);
         CHECK(f.ui.screen == SMAC_UI_SCREEN_MAP);
         if (kind == SMAC_DEV_MOUSE_KB) base_hash = smac_world_hash(&f.world);
@@ -817,17 +857,28 @@ static void test_l3_screens_base_socio_workshop(void)
               f.ui.ws_reactor == 0 && f.ui.ws_abil1 == 1);
 
         int32_t upgrade_cost = smac_world_upgrade_cost(&f.world, f.world.units[1].id, custom_id);
+        char expected_status[128];
         int32_t alt_cost = smac_world_upgrade_cost(&f.world, f.world.units[1].id, unused_id);
         CHECK(alt_cost > 0 && upgrade_cost > alt_cost && upgrade_cost <= ws_credits);
         fac->energy_credits = upgrade_cost - 1;
+        smac_sim_proto saved_custom = f.world.protos[custom_id];
+        memset(&f.world.protos[custom_id], 0, sizeof f.world.protos[custom_id]);
+        smac_sim_proto before_upgrade[64];
+        memcpy(before_upgrade, &f.world.protos[64], sizeof before_upgrade);
+        size_t proto_count = f.world.proto_count;
         if (pad) { PRESS(SELECT); } else click(&f, lay.ws_btns[3]);
+        snprintf(expected_status, sizeof expected_status, "Need %d EC", (int)upgrade_cost);
         CHECK(f.world.units[1].proto_id == 1 && fac->energy_credits == upgrade_cost - 1 &&
-              !strcmp(f.ui.status_msg, "Cannot upgrade units"));
+              !strcmp(f.ui.status_msg, expected_status));
+        CHECK(f.world.proto_count == proto_count && !f.world.protos[custom_id].active &&
+              !memcmp(before_upgrade, &f.world.protos[64], sizeof before_upgrade));
+        f.world.protos[custom_id] = saved_custom;
 
         fac->energy_credits = ws_credits;
         if (pad) { PRESS(SELECT); } else click(&f, lay.ws_btns[3]);
+        snprintf(expected_status, sizeof expected_status, "Upgraded %u unit(s) (-%d EC)", 1u, (int)upgrade_cost);
         CHECK(f.world.units[1].proto_id == custom_id && fac->energy_credits == ws_credits - upgrade_cost &&
-              !strcmp(f.ui.status_msg, "Units upgraded"));
+              !strcmp(f.ui.status_msg, expected_status));
 
         if (pad) {
             PRESS(CONTEXT); PRESS(CURSOR_DOWN); PRESS(CURSOR_DOWN); PRESS(SELECT);
@@ -837,8 +888,8 @@ static void test_l3_screens_base_socio_workshop(void)
             click(&f, lay.ws_btns[2]);
         }
         CHECK(!f.world.protos[unused_id].active);
-        if (pad) { PRESS(CURSOR_RIGHT); PRESS(CURSOR_RIGHT); PRESS(SELECT); }
-        else click(&f, lay.ws_btns[4]);
+        if (pad) { PRESS(CURSOR_RIGHT); PRESS(CURSOR_RIGHT); PRESS(CURSOR_RIGHT); PRESS(SELECT); }
+        else click(&f, lay.ws_btns[5]);
         CHECK(f.ui.screen == SMAC_UI_SCREEN_MAP);
         if (kind == SMAC_DEV_MOUSE_KB) ws_hash = smac_world_hash(&f.world);
         CHECK(smac_world_hash(&f.world) == ws_hash);
@@ -1322,6 +1373,7 @@ static void test_l3_screens_research_datalinks_reports_prefs_text_files(void)
         CHECK(!smac_ui_render(&f.ui, &f.world, &assets, fb, 800, 600));
         CHECK(memcmp(fb, prev_fb, fb_bytes) != 0);
         free(prev_fb);
+        smac_iso_assets_free(&assets);
 
         OPEN_MENU(FILES);
         render(&f, SMAC_UI_SCREEN_FILES);
@@ -1634,6 +1686,7 @@ int main(void)
     test_hotseat_handover_and_authority();
     test_ending_and_retire_ui_modes();
     test_disk_save_and_device_switch();
+    test_base_sell_selection();
     test_l3_screens_base_socio_workshop();
     test_l3_screens_diplo_council_orders_probe();
     test_l3_screens_research_datalinks_reports_prefs_text_files();

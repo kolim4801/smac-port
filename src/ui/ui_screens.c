@@ -3,6 +3,7 @@
 #include "ui/internal.h"
 
 #include <errno.h>
+#include <inttypes.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -305,6 +306,7 @@ int smac_ui_do_load(smac_ui_state *ui, smac_world *w, smac_seats *seats_opt)
 
 static int close_base(smac_ui_state *ui)
 {
+    ui->base_confirm_sell = ui->base_confirm_staple = ui->base_sell_idx = 0;
     ui->screen = SMAC_UI_SCREEN_MAP;
     ui->open_base_id = 0;
     return 1;
@@ -313,6 +315,7 @@ static int close_base(smac_ui_state *ui)
 static int activate_base(smac_ui_state *ui, smac_world *w, uint8_t slot,
                          const smac_ui_prod_item *item)
 {
+    ui->base_confirm_sell = ui->base_confirm_staple = ui->base_sell_idx = 0;
     if (item)
         return set_status(ui, smac_world_set_base_prod(w, ui->open_base_id, item->is_facility, item->id) == 0
                      ? "Production updated" : "Production unavailable");
@@ -394,13 +397,70 @@ static int cycle_base(smac_ui_state *ui, const smac_world *w, const smac_sim_bas
     const smac_sim_base *next = &w->bases[idx];
     ui->open_base_id = next->id;
     ui->base_prod_cursor = ui->base_prod_scroll = 0;
-    ui->base_spec_slot = 0;
+    ui->base_spec_slot = ui->base_sell_idx = 0;
     smac_ui_center_on(ui, w, next->x, next->y);
     return set_status(ui, next->name);
 }
 
+static int sell_base_facility(smac_ui_state *ui, smac_world *w, const smac_sim_base *base,
+                              int cycle)
+{
+    const smac_rules *rules = w->rules;
+    if (!rules || !rules->facilities) return set_status(ui, "No sellable facility");
+
+    uint16_t sellable[64 * (sizeof base->facilities_mask / sizeof base->facilities_mask[0])];
+    size_t count = 0;
+    size_t slots = 64 * (sizeof base->facilities_mask / sizeof base->facilities_mask[0]);
+    for (uint16_t fid = 1; fid < slots && fid < rules->facility_count; ++fid) {
+        int32_t candidate_refund;
+        if (smac_world_can_sell_facility(w, base->id, fid, &candidate_refund))
+            sellable[count++] = fid;
+    }
+    if (!count) {
+        ui->base_confirm_sell = ui->base_sell_idx = 0;
+        return set_status(ui, "No sellable facility");
+    }
+    if (ui->base_sell_idx >= count) ui->base_sell_idx = 0;
+    if (cycle) ui->base_sell_idx = (uint8_t)((ui->base_sell_idx + 1u) % count);
+    uint16_t selected = sellable[ui->base_sell_idx];
+    int32_t refund = 0;
+    (void)smac_world_can_sell_facility(w, base->id, selected, &refund);
+    if (cycle || (!ui->base_confirm_sell && (ui->prefs.confirm_actions || count > 1))) {
+        ui->base_confirm_sell = 1;
+        if (count > 1)
+            snprintf(ui->status_msg, sizeof ui->status_msg, "Sell %.18s (+%" PRId32 " EC)? [C=Next]",
+                     rules->facilities[selected].name, refund);
+        else
+            snprintf(ui->status_msg, sizeof ui->status_msg, "Sell %.18s (+%" PRId32 " EC)?",
+                     rules->facilities[selected].name, refund);
+        return 1;
+    }
+    ui->base_confirm_sell = ui->base_sell_idx = 0;
+    if (smac_world_sell_facility(w, base->id, selected) != 0)
+        return set_status(ui, "Cannot sell facility");
+    snprintf(ui->status_msg, sizeof ui->status_msg, "Sold %.20s (+%" PRId32 " EC)",
+             rules->facilities[selected].name, refund);
+    return 1;
+}
+
+static int staple_base_drones(smac_ui_state *ui, smac_world *w, const smac_sim_base *base)
+{
+    uint8_t confirmed = ui->base_confirm_staple;
+    ui->base_confirm_staple = 0;
+    if (!smac_world_can_nerve_staple(w, base->id))
+        return set_status(ui, "Cannot nerve-staple drones");
+    if (ui->prefs.confirm_actions && !confirmed) {
+        ui->base_confirm_staple = 1;
+        return set_status(ui, "Press Staple again to confirm");
+    }
+    return set_status(ui, smac_world_nerve_staple(w, base->id) == 0
+                     ? "Drones nerve-stapled (10t)" : "Cannot nerve-staple drones");
+}
+
 static int activate_base_action(smac_ui_state *ui, smac_world *w, uint8_t action)
 {
+    if (action != SMAC_UI_BASE_ACT_SELL_FAC) ui->base_confirm_sell = ui->base_sell_idx = 0;
+    if (action != SMAC_UI_BASE_ACT_STAPLE) ui->base_confirm_staple = 0;
     if (action == SMAC_UI_BASE_ACT_CLOSE) return close_base(ui);
     const smac_sim_base *base = smac_ui_find_base(w, ui->open_base_id);
     if (!base) return close_base(ui);
@@ -420,6 +480,10 @@ static int activate_base_action(smac_ui_state *ui, smac_world *w, uint8_t action
                           ? "Governor applied" : "Governor failed");
     case SMAC_UI_BASE_ACT_PREV_BASE: case SMAC_UI_BASE_ACT_NEXT_BASE:
         return cycle_base(ui, w, base, action == SMAC_UI_BASE_ACT_PREV_BASE);
+    case SMAC_UI_BASE_ACT_SELL_FAC:
+        return sell_base_facility(ui, w, base, 0);
+    case SMAC_UI_BASE_ACT_STAPLE:
+        return staple_base_drones(ui, w, base);
     default: return 0;
     }
 }
@@ -444,13 +508,22 @@ int smac_ui_handle_base_event(smac_ui_state *ui, smac_world *w,
     if (cursor >= scroll + rows) scroll = cursor - rows + 1;
     ui->base_prod_scroll = (uint16_t)scroll;
     switch (ev->cmd) {
-    case SMAC_CMD_CANCEL: case SMAC_CMD_NAV_BACK: case SMAC_CMD_MENU: return close_base(ui);
+    case SMAC_CMD_CANCEL: case SMAC_CMD_NAV_BACK:
+        if (ui->base_confirm_sell) {
+            ui->base_confirm_sell = ui->base_sell_idx = 0;
+            return set_status(ui, "Sell cancelled");
+        }
+        return close_base(ui);
+    case SMAC_CMD_MENU:
+        return close_base(ui);
     case SMAC_CMD_CONTEXT:
+        if (ui->base_confirm_sell) return sell_base_facility(ui, w, base, 1);
         ui->base_focus_zone = (ui->base_focus_zone + 1) % 3;
         smac_ui_emit_audio_cue(ui, SMAC_UI_CUE_BUTTON_CHANGE);
         return 1;
     case SMAC_CMD_ZOOM_IN: case SMAC_CMD_ZOOM_OUT: {
         int dir = ev->cmd == SMAC_CMD_ZOOM_OUT ? -1 : 1;
+        ui->base_confirm_sell = ui->base_confirm_staple = ui->base_sell_idx = 0;
         ui->base_view_mode = (uint8_t)((ui->base_view_mode + (dir < 0 ? 2 : 1)) % 3);
         smac_ui_emit_audio_cue(ui, SMAC_UI_CUE_BUTTON_CHANGE);
         return 1;
@@ -520,6 +593,7 @@ int smac_ui_handle_base_event(smac_ui_state *ui, smac_world *w,
         for (int i = 0; i < 3; ++i) {
             if (!smac_ui_rect_contains(&lay->base_tab_btns[i], (int32_t)ev->x, (int32_t)ev->y))
                 continue;
+            ui->base_confirm_sell = ui->base_confirm_staple = ui->base_sell_idx = 0;
             ui->base_view_mode = (uint8_t)i;
             smac_ui_emit_audio_cue(ui, SMAC_UI_CUE_BUTTON_CHANGE);
             return 1;

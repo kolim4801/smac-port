@@ -1439,6 +1439,20 @@ static void draw_base_aerial(canvas c, smac_ui_rect box, const smac_world *w,
 static void draw_base_psych(canvas c, smac_ui_rect box, const smac_world *w,
                             const smac_sim_base *b);
 
+static void append_base_status(char *s, size_t size, const smac_world *w,
+                               const smac_sim_base *b)
+{
+    size_t len = strlen(s);
+    if (b->nerve_staple_turns > 0 && len < size)
+        snprintf(s + len, size - len, " STAPLED");
+    const smac_sim_faction *f = b->faction_id < SMAC_SIM_MAX_FACTIONS
+        ? &w->factions[b->faction_id] : NULL;
+    len = strlen(s);
+    if (f && (f->sat_hydro || f->sat_nessus || f->sat_power || f->sat_defense) && len < size)
+        snprintf(s + len, size - len, " SAT %u/%u/%u/%u", (unsigned)f->sat_hydro,
+                 (unsigned)f->sat_nessus, (unsigned)f->sat_power, (unsigned)f->sat_defense);
+}
+
 static void draw_base_compact(canvas c, const smac_ui_layout *lay, const smac_ui_state *ui,
                       const smac_world *w, const smac_sim_base *b)
 {
@@ -1453,6 +1467,7 @@ static void draw_base_compact(canvas c, const smac_ui_layout *lay, const smac_ui
              b->psych_out, (unsigned)b->drones, (unsigned)b->talents,
              b->state_flags & SMAC_BASE_FLAG_RIOT ? " RIOT" : "",
              b->state_flags & SMAC_BASE_FLAG_GOLDEN_AGE ? " GA" : "");
+    append_base_status(s, sizeof s, w, b);
     label(c, (smac_ui_rect){p.x + 10, p.y + 4, p.w - 20, 42}, s, 0);
     if (ui->base_view_mode != 0) {
         int32_t y = p.y + 52;
@@ -1495,10 +1510,12 @@ static void draw_base_compact(canvas c, const smac_ui_layout *lay, const smac_ui
     }
     draw_base_info(c, lay->base_info_box, w, b);
     static const char *const actions[SMAC_UI_BASE_ACT_COUNT] = {
-        "Close", "Hurry", "Spec", "Slot", "Gov", "Prev Base", "Next Base"
+        "Close", "Hurry", "Spec", "Slot", "Gov", "Prev Base", "Next Base", "Sell Fac", "Staple"
     };
     for (unsigned i = 0; i < SMAC_UI_BASE_ACT_COUNT; ++i) {
         const char *name = actions[i];
+        if (i == SMAC_UI_BASE_ACT_SELL_FAC && ui->base_confirm_sell) name = "Sell?";
+        if (i == SMAC_UI_BASE_ACT_STAPLE && ui->base_confirm_staple) name = "Staple?";
         int32_t hcost;
         if (i == SMAC_UI_BASE_ACT_HURRY && smac_world_hurry_cost(w, b->id, &hcost) == 0) {
             snprintf(s, sizeof s, "Hurry (%" PRId32 ")", hcost);
@@ -2013,6 +2030,7 @@ static void draw_base_dock(canvas c, const smac_ui_layout *lay, const smac_ui_st
     snprintf(s, sizeof s, "Population: %u   Specialists: %u%s%s", (unsigned)b->pop_size,
              (unsigned)b->specialist_count, b->state_flags & SMAC_BASE_FLAG_RIOT ? "  RIOT" : "",
              b->state_flags & SMAC_BASE_FLAG_GOLDEN_AGE ? "  GOLDEN AGE" : "");
+    append_base_status(s, sizeof s, w, b);
     console_label_colored(c, scale, 266, 210, 758, 234, s,
                           SMAC_ISO_FONT_UI, 0x91AECEFFu, 1);
 
@@ -2111,10 +2129,12 @@ static void draw_base(canvas c, const smac_ui_layout *lay, const smac_ui_state *
                   s, active ? 0xEAC64BFFu : 0x91AECEFFu, 0);
     }
     static const char *const actions[SMAC_UI_BASE_ACT_COUNT] = {
-        "Close", "Hurry", "Spec", "Slot", "Gov", "Prev Base", "Next Base"
+        "Close", "Hurry", "Spec", "Slot", "Gov", "Prev Base", "Next Base", "Sell Fac", "Staple"
     };
     for (unsigned i = 0; i < SMAC_UI_BASE_ACT_COUNT; ++i) {
         const char *name = actions[i];
+        if (i == SMAC_UI_BASE_ACT_SELL_FAC && ui->base_confirm_sell) name = "Sell?";
+        if (i == SMAC_UI_BASE_ACT_STAPLE && ui->base_confirm_staple) name = "Staple?";
         int32_t hcost;
         if (i == SMAC_UI_BASE_ACT_HURRY && smac_world_hurry_cost(w, b->id, &hcost) == 0) {
             snprintf(s, sizeof s, "Hurry (%" PRId32 ")", hcost);

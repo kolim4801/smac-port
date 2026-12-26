@@ -8,10 +8,11 @@ enum order_kind {
     ORDER_CLEAR, ORDER_HOLD, ORDER_SENTRY, ORDER_AUTOMATE, ORDER_FOUND,
     ORDER_HOME, ORDER_BOARD, ORDER_UNLOAD, ORDER_AIRDROP, ORDER_BOMBARD,
     ORDER_PLANET_BUSTER, ORDER_PAYLOAD, ORDER_PROBE, ORDER_TERRAFORM, ORDER_CONVOY,
+    ORDER_UPGRADE, ORDER_CASH_CRAWLER, ORDER_LINK_ARTIFACT, ORDER_CASH_ARTIFACT, ORDER_PSI_GATE,
     ORDER_DISBAND
 };
 
-enum { MAX_ORDERS = 32, TERRAFORM_SLOTS = 19 };
+enum { TERRAFORM_SLOTS = 19, MAX_ORDERS = SMAC_SIM_MAX_BASES + 128 + 64 };
 
 typedef struct {
     enum order_kind kind;
@@ -138,8 +139,7 @@ static int build_orders(const smac_ui_state *ui, const smac_world *w,
     if (p && p->plan == 9 && w->rules && w->rules->terrain) {
         const smac_sim_tile *t = smac_world_tile_at_const(w, u->x, u->y);
         int sea = t && t->altitude_level <= SMAC_MAP_SEA_LEVEL_MAX;
-        for (uint8_t slot = 0; slot < TERRAFORM_SLOTS && slot < w->rules->terrain_count &&
-             count < MAX_ORDERS - 1; ++slot) {
+        for (uint8_t slot = 0; slot < TERRAFORM_SLOTS && slot < w->rules->terrain_count; ++slot) {
             if (!smac_world_can_terraform(w, uid, slot)) continue;
             int32_t turns = smac_world_terraform_turns(w, uid, slot);
             int32_t ec = smac_world_terraform_cost(w, uid, slot);
@@ -160,7 +160,7 @@ static int build_orders(const smac_ui_state *ui, const smac_world *w,
             {SMAC_ORDER_CONVOY_MINERALS, "Minerals"},
             {SMAC_ORDER_CONVOY_ENERGY, "Energy"}
         };
-        for (size_t i = 0; i < sizeof convoy / sizeof convoy[0] && count < MAX_ORDERS - 1; ++i) {
+        for (size_t i = 0; i < sizeof convoy / sizeof convoy[0]; ++i) {
             int32_t amt = 0;
             if (!smac_world_can_convoy(w, uid, convoy[i].order, &amt)) continue;
             order_item *item = &items[count++];
@@ -169,6 +169,40 @@ static int build_orders(const smac_ui_state *ui, const smac_world *w,
                      convoy[i].resource, amt);
         }
     }
+
+    int32_t mins;
+    if (smac_world_can_cash_crawler(w, uid, &mins)) {
+        order_item *item = &items[count++];
+        *item = (order_item){.kind = ORDER_CASH_CRAWLER};
+        snprintf(item->label, sizeof item->label, "Cash Crawler (+%" PRId32 " min)", mins);
+    }
+    if (smac_world_can_link_artifact(w, uid))
+        items[count++] = (order_item){.kind = ORDER_LINK_ARTIFACT, .label = "Link Artifact (Free Tech)"};
+    if (smac_world_can_cash_artifact(w, uid, &mins)) {
+        order_item *item = &items[count++];
+        *item = (order_item){.kind = ORDER_CASH_ARTIFACT};
+        snprintf(item->label, sizeof item->label, "Cash Artifact (+%" PRId32 " min)", mins);
+    }
+
+    for (size_t id = 0; w->protos && id < w->proto_count && count < MAX_ORDERS - 1; ++id) {
+        if (!w->protos[id].active || (id >= 64 && id / 64 != u->faction_id)) continue;
+        int32_t cost = smac_world_upgrade_cost(w, uid, (uint16_t)id);
+        if (cost < 0) continue;
+        order_item *item = &items[count++];
+        *item = (order_item){.kind = ORDER_UPGRADE, .arg_u32 = (uint32_t)id};
+        snprintf(item->label, sizeof item->label, "Upgrade -> %.32s (%" PRId32 "EC)",
+                 w->protos[id].name, cost);
+    }
+
+    for (size_t i = 0; i < w->base_count && count < MAX_ORDERS - 1; ++i) {
+        const smac_sim_base *dst = &w->bases[i];
+        if (!dst->alive || dst->faction_id != u->faction_id ||
+            !smac_world_can_psi_gate(w, uid, dst->id)) continue;
+        order_item *item = &items[count++];
+        *item = (order_item){.kind = ORDER_PSI_GATE, .arg_u32 = dst->id};
+        snprintf(item->label, sizeof item->label, "Psi Gate -> %.32s", dst->name);
+    }
+
     items[count++] = (order_item){.kind = ORDER_DISBAND, .label = "Disband Unit"};
     return count;
 }
@@ -205,7 +239,9 @@ static int execute_order(smac_ui_state *ui, smac_world *w, smac_seats *seats_opt
     const char *failure = "Order failed";
     int result;
 
-    if (item->kind != ORDER_DISBAND) ui->orders_confirm_disband = 0;
+    if ((item->kind != ORDER_DISBAND || ui->orders_confirm_disband != 1) &&
+        (item->kind != ORDER_CASH_CRAWLER || ui->orders_confirm_disband != 2))
+        ui->orders_confirm_disband = 0;
     switch (item->kind) {
     case ORDER_CLEAR:
         result = smac_world_set_unit_order(w, uid, SMAC_ORDER_NONE);
@@ -276,6 +312,36 @@ static int execute_order(smac_ui_state *ui, smac_world *w, smac_seats *seats_opt
         success = "Convoy started";
         failure = "Cannot convoy here";
         break;
+    case ORDER_UPGRADE:
+        result = smac_world_upgrade_unit(w, uid, (uint16_t)item->arg_u32);
+        success = "Unit upgraded";
+        failure = "Cannot upgrade unit";
+        break;
+    case ORDER_CASH_CRAWLER:
+        if (ui->prefs.confirm_actions && !ui->orders_confirm_disband) {
+            ui->orders_confirm_disband = 2;
+            return orders_status(ui, "Press Cash Crawler again to confirm");
+        }
+        ui->orders_confirm_disband = 0;
+        result = smac_world_disband_unit(w, uid);
+        success = "Crawler cashed";
+        failure = "Cannot cash crawler";
+        break;
+    case ORDER_LINK_ARTIFACT:
+        result = smac_world_link_artifact(w, uid);
+        success = "Artifact linked";
+        failure = "Cannot link artifact";
+        break;
+    case ORDER_CASH_ARTIFACT:
+        result = smac_world_cash_artifact(w, uid);
+        success = "Artifact cashed";
+        failure = "Cannot cash artifact";
+        break;
+    case ORDER_PSI_GATE:
+        result = smac_world_psi_gate_unit(w, uid, item->arg_u32);
+        success = "Psi Gate transit complete";
+        failure = "Cannot use Psi Gate";
+        break;
     case ORDER_DISBAND:
         if (ui->prefs.confirm_actions && !ui->orders_confirm_disband) {
             ui->orders_confirm_disband = 1;
@@ -312,12 +378,12 @@ static int max_orders_scroll(int count)
     return count > SMAC_UI_ORDERS_VISIBLE_ROWS ? count - SMAC_UI_ORDERS_VISIBLE_ROWS : 0;
 }
 
-static void clamp_orders_list(uint8_t *cursor, uint8_t *scroll, int count)
+static void clamp_orders_list(uint16_t *cursor, uint16_t *scroll, int count)
 {
     int last = count - 1;
-    *cursor = (uint8_t)clamp_index(*cursor, 0, last);
+    *cursor = (uint16_t)clamp_index(*cursor, 0, last);
     int first_visible = clamp_index(*scroll, 0, max_orders_scroll(count));
-    *scroll = (uint8_t)clamp_index(first_visible, *cursor - SMAC_UI_ORDERS_VISIBLE_ROWS + 1,
+    *scroll = (uint16_t)clamp_index(first_visible, *cursor - SMAC_UI_ORDERS_VISIBLE_ROWS + 1,
                                    *cursor);
 }
 
@@ -326,8 +392,8 @@ static int scroll_orders(smac_ui_state *ui, int count, int dir)
     ui->orders_confirm_disband = 0;
     int scroll = clamp_index(ui->orders_scroll + dir, 0, max_orders_scroll(count));
     int last_visible = clamp_index(scroll + SMAC_UI_ORDERS_VISIBLE_ROWS - 1, scroll, count - 1);
-    ui->orders_scroll = (uint8_t)scroll;
-    ui->orders_cursor = (uint8_t)clamp_index(ui->orders_cursor, scroll, last_visible);
+    ui->orders_scroll = (uint16_t)scroll;
+    ui->orders_cursor = (uint16_t)clamp_index(ui->orders_cursor, scroll, last_visible);
     return 1;
 }
 
@@ -381,7 +447,7 @@ int smac_ui_handle_orders_event(smac_ui_state *ui, smac_world *w, smac_seats *se
         if (ui->orders_focus_zone == 0) {
             ui->orders_confirm_disband = 0;
             int dir = ev->cmd == SMAC_CMD_CURSOR_UP ? -1 : 1;
-            ui->orders_cursor = (uint8_t)clamp_index(ui->orders_cursor + dir, 0, count - 1);
+            ui->orders_cursor = (uint16_t)clamp_index(ui->orders_cursor + dir, 0, count - 1);
             clamp_orders_list(&ui->orders_cursor, &ui->orders_scroll, count);
         }
         return 1;
@@ -403,7 +469,7 @@ int smac_ui_handle_orders_event(smac_ui_state *ui, smac_world *w, smac_seats *se
                 if (index >= count) break;
                 if (!smac_ui_rect_contains(&lay->orders_rows[row], x, y)) continue;
                 ui->orders_focus_zone = 0;
-                ui->orders_cursor = (uint8_t)index;
+                ui->orders_cursor = (uint16_t)index;
                 return execute_order(ui, w, seats_opt, u->id, &items[index]);
             }
             for (uint8_t btn = 0; btn < SMAC_UI_ORDERS_BTN_COUNT; ++btn) {
@@ -436,7 +502,7 @@ void smac_ui_render_orders(const smac_ui_state *ui, const smac_world *w,
 
     order_item items[MAX_ORDERS];
     int count = build_orders(ui, w, u, items);
-    uint8_t cursor = ui->orders_cursor, scroll = ui->orders_scroll;
+    uint16_t cursor = ui->orders_cursor, scroll = ui->orders_scroll;
     clamp_orders_list(&cursor, &scroll, count);
 
     const smac_sim_proto *p = orders_proto(w, u);
@@ -476,8 +542,9 @@ void smac_ui_render_orders(const smac_ui_state *ui, const smac_world *w,
         smac_ui_rect rect = lay->orders_rows[row];
         smac_ui_draw_panel(fb, vw, vh, rect, selected ? 0x7694CEFFu : 0x09131EFFu,
                            selected && ui->orders_focus_zone == 0 ? 0xC6DCFCFFu : selected ? 0x344272FFu : 0x314E2CFFu);
-        const char *row_label = items[index].kind == ORDER_DISBAND && ui->orders_confirm_disband
-            ? "Confirm Disband?" : items[index].label;
+        const char *row_label = items[index].kind == ORDER_DISBAND && ui->orders_confirm_disband == 1
+            ? "Confirm Disband?" : items[index].kind == ORDER_CASH_CRAWLER && ui->orders_confirm_disband == 2
+            ? "Confirm Cash Crawler?" : items[index].label;
         rect.x += 4;
         rect.w -= 8;
         smac_ui_draw_label_color(assets, fb, vw, vh, rect, row_label, 0, selected ? 0x050910FFu : 0xB6D8E8FFu);
