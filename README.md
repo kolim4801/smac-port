@@ -5,15 +5,15 @@ Crossfire** expansion, targeting **Linux (x86_64/ARM64), Windows x64 (`mingw-w64
 and macOS arm64 (`sdl2-compat`)**. Pure C11 and SDL2, with CMake/Ninja. Minimum
 Linux hardware target: **Khadas VIM1S**, using GLES2 or software rendering.
 
-**Status (v1.0.0 — Stable).** All 10 core C11 modules (`core`, `platform`,
+**Status (v1.0.1 — Stable).** All 10 core C11 modules (`core`, `platform`,
 `render`, `input`, `vfs`, `fmt`, `rules`, `sim`, `ui`, `audio`) plus the companion
 `smac_net` static library (`pbem`, `net_mp`, `net_client`, `net_host`, `matchmaker`) are implemented.
-Verification for `v1.0.0`:
+Verification for `v1.0.1`:
 
-- Linux `x86_64` Release: `1.0.0`, `60/60` CTest PASS, `0` warnings, `./tools/check-clean.sh` clean, `--replay 60` digest `bd2acc471cbbc983`; ASan/UBSan/LSan: `7/7` targeted render/UI/parity/smoothness suites PASS (`0` leaks/errors).
-- Linux `ARM64` / Khadas VIM1S: `aarch64-linux-gnu-gcc` Release NEON (`0` warnings); physical VIM1S `--version` `1.0.0`, `--replay 60` `bd2acc471cbbc983`; 9-point real-Chiron benchmark (`--ruleset smac --bench-frames 120`): `800×600` `138.17/131.09/87.43 FPS`, `1024×768` `101.16/96.08/60.92 FPS`, `1280×720` `83.36/79.31/52.99 FPS` (Classic/Enhanced/Ultra); `v0.3.1` 60-minute thermal/memory soak `L4-14`/`L5-07` verified.
-- Windows `x64`: `x86_64-w64-mingw32-gcc` `0`-warning Release build (`SDL2.dll` only + system DLLs); Wine `--version` `1.0.0` and `--headless --replay 10` `bd2acc471cbbc983`.
-- macOS `arm64`: `AppleClang 21.0` + `sdl2-compat 2.32.74` `0`-warning Release build; `--version` `1.0.0` and `--replay 60` `bd2acc471cbbc983`.
+- Linux `x86_64` Release: `1.0.1`, `60/60` CTest PASS, `0` warnings, `./tools/check-clean.sh` clean, `--replay 60` digest `bd2acc471cbbc983`; ASan/UBSan/LSan: `9/9` targeted render/UI/parity/smoothness/graphics_hd/input/audio suites PASS (`0` leaks/errors); real-Chiron `1024×768` `--reveal --bench-frames 120` software: `223.38 / 143.04 / 105.96 FPS` (`4.48 / 6.99 / 9.44 ms`, Classic/Enhanced/Ultra).
+- Linux `ARM64` / Khadas VIM1S: `aarch64-linux-gnu-gcc` Release NEON (`0` warnings); physical VIM1S `--version` `1.0.1`, `--replay 60` `bd2acc471cbbc983`; 9-point real-Chiron benchmark (`--ruleset smac --bench-frames 120`): `800×600` `137.67/130.80/87.33 FPS`, `1024×768` `97.17/90.77/52.09 FPS`, `1280×720` `79.06/75.40/49.63 FPS` (Classic/Enhanced/Ultra); `v0.3.1` 60-minute thermal/memory soak `L4-14`/`L5-07` verified.
+- Windows `x64`: `x86_64-w64-mingw32-gcc` `0`-warning Release build (`SDL2.dll` only + system DLLs); Wine `--version` `1.0.1` and `--headless --replay 10` `bd2acc471cbbc983`.
+- macOS `arm64`: `AppleClang 21.0` + `sdl2-compat 2.32.74` `0`-warning Release build; `--version` `1.0.1` and `--replay 60` `bd2acc471cbbc983`.
 - Clean-room POSIX installer (`tools/install.sh` + `tools/install/smacport-install.sh`): `3/3` installer tests PASS + real GOG Planetary Pack 1.1 `1,769`-file SHA-256 verification, `--dry-run`, `--prebuilt`, `launch.sh`, and marker-guarded `--uninstall`.
 - MSI Claw `1920x1200@120Hz` Wayland/GLES2 handheld testing (historical).
 
@@ -31,6 +31,15 @@ Both formats support verified decoding and bit-exact lossless export.
 **Hardware acceptance:** The `v0.2.5` physical VIM1S owner `test_perf_l2` run recorded `frame_p50=5.05-5.07ms`, `frame_p95=8.64-8.66ms`, `voxel_kib=147.7`, and `rss_mib=42.3` before review-gate polishes. The `v0.2.2` 10-minute / `607s` sustained run recorded `43.8 -> 44.1 C`, peak `44.4 C`, and `94 -> 123 MB` of `1935 MB` RAM. The `v0.3.1` (`e7e85a5`) 60-minute physical VIM1S thermal/memory soak under `L4-14`/`L5-07` is **Verified**: `3606s`, `291/291` passes, zero failures, peak `44.4 C`, and no thermal throttling or unbounded memory leak. See [VIM1S evidence](docs/VIM1S.md).
 
 - **v0.3.1 Plan-10:** Supply crawler convoy orders (`SMAC_ORDER_CONVOY_NUTRIENTS/MINERALS/ENERGY`), yield preview in Orders, `C` stack glyph, `smart_ai` automation, and native save validation.
+
+## What's New in v1.0.1 (Stable) — Complete 20-Round Smoothness Overhaul
+
+- **S01–S06** (`242c5d9`): 2-frame non-blocking vsync guard, phase-preserving deadline accumulator, `1.0px` zoom / `0.25px` glide / `0.25px` velocity settle tails, and zero-allocation reusable `smac_voxel_cache` bake scratch buffers.
+- **S07–S11** (`5fa54ef`): sub-tick pan inertia interpolation using clamped/wrapped actual displacement, 1000Hz mouse-drag `SMAC_CMD_PAN` coalescing, EMA-blended radially clamped flick inertia (≤ 32 px/tick), radial circular gamepad stick deadzone and quadratic curve, and live pointer hover re-tracking during camera motion/zoom.
+- **S12–S15** (`345ba78`): sub-tick combat FX with quadratically damped sinusoidal screen shake, C² quintic `smootherstep` unit movement easing, 30Hz Ultra HD-2D atmospheric drift cadence, and proportional sub-pixel pan scaling in split-screen overview.
+- **S16–S18** (`ed7ab1e`): click-free 128-frame master mute/unmute ramp, deferred incremental AMB theme sample preloading (2 samples/tick under lock with cached-sample pinning), and coalesced non-blocking interrupting speech decode (head-slot reservation) with a 64-frame skip de-click tail.
+- **S19–S20** (`19f3142`): skip wasted full-screen diff scans during active camera motion, minimized/hidden window power-save and zero-burst Alt-Tab restore, plus the `test_smoothness_v101()` regression suite.
+- **Benchmarks (Classic/Enhanced/Ultra):** x86_64 real-Chiron software `1024×768` `--reveal --bench-frames 120`: `223.38 / 143.04 / 105.96 FPS` (`4.48 / 6.99 / 9.44 ms`); physical VIM1S Chiron `--ruleset smac --bench-frames 120`: `800×600` `137.67 / 130.80 / 87.33`, `1024×768` `97.17 / 90.77 / 52.09`, `1280×720` `79.06 / 75.40 / 49.63 FPS`; `--reveal` stress panning: `800×600` `53.88 / 39.91 / 29.01`, `1024×768` `30.43 / 25.81 / 19.44`, `1280×720` `32.07 / 26.92 / 19.85 FPS`.
 
 ## What's New in v1.0.0 (Stable)
 

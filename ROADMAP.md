@@ -1,6 +1,6 @@
 # Roadmap — bounded implementation slices
 
-Status as of 2026-12-26 (v1.0.0 Stable). `ROADMAP.md` is the canonical tracked slice tracker.
+Status as of 2026-12-26 (v1.0.1 Stable). `ROADMAP.md` is the canonical tracked slice tracker.
 [MASTER-PLAN §8](docs/plan/MASTER-PLAN.md#8-roadmap-l0l5) owns milestone gates,
 §1 owns feature scope, and §7 owns budgets. Verification covers 60 host x86_64
 CTest targets in each of Release and ASan, ARM64 cross-build + `qemu-aarch64`,
@@ -187,6 +187,14 @@ through all endings, all original authoring/data workflows supported, every scre
 usable with each input method, device authority proven, budgets passed on VIM1S,
 and no proprietary material distributed. A release is never called “full parity”
 without the explicitly stated multiplayer scope qualification.
+
+## v1.0.1 — Stable Release (20-Round Smoothness Overhaul)
+
+- **S01–S06** (`242c5d9`): non-blocking vsync guard, phase-preserving deadlines, camera settle tails, and reusable voxel bake scratch buffers.
+- **S07–S11** (`5fa54ef`): interpolated pan inertia, mouse-drag coalescing, radially clamped flick inertia, gamepad deadzone and curve, and pointer hover tracking during camera motion.
+- **S12–S15** (`345ba78`): sub-tick combat effects and damped screen shake, smoother unit movement, atmospheric drift cadence, and proportional split-screen overview panning.
+- **S16–S18** (`ed7ab1e`): master mute ramp, incremental AMB sample preloading, and non-blocking interrupting speech decode with skip de-clicking.
+- **S19–S20** (`19f3142`): avoid full-screen diff scans during camera motion, save power when minimized or hidden, restore without a burst, and add `test_smoothness_v101()` regression coverage.
 
 ## v1.0.0 — Stable Release
 

@@ -161,3 +161,25 @@ Physical Khadas VIM1S (`aarch64` NEON), Chiron `--ruleset smac --bench-frames 12
 | `1280×720` (16:9) | `83.36 FPS` (`12.00 ms`) | `79.31 FPS` (`12.61 ms`) | `52.99 FPS` (`18.87 ms`) |
 
 The 100%-revealed `--generate --reveal` stress panning run at `800×600` recorded Classic `57.03 FPS` · Enhanced `50.40 FPS` · Ultra `40.36 FPS`. `--version` reported `1.0.0`, and `--replay 60` returned digest `bd2acc471cbbc983`. Temporary `/tmp/smac-v100-bench` data was deleted immediately afterwards.
+
+## 10. v1.0.1 Stable Physical VIM1S Benchmarks (2026-12-26)
+
+Physical Khadas VIM1S (`aarch64` NEON), kernel `Linux vim1s-console 7.0.0+ #3 SMP PREEMPT aarch64`: `--version` reported `1.0.1`, and `--replay 60` returned digest `bd2acc471cbbc983` (ok).
+
+Chiron `--ruleset smac --bench-frames 120`:
+
+| Resolution | Classic | Enhanced | Ultra |
+| --- | --- | --- | --- |
+| `800×600` (4:3) | `137.67 FPS` (`7.26 ms`) | `130.80 FPS` (`7.65 ms`) | `87.33 FPS` (`11.45 ms`) |
+| `1024×768` (4:3) | `97.17 FPS` (`10.29 ms`) | `90.77 FPS` (`11.02 ms`) | `52.09 FPS` (`19.20 ms`) |
+| `1280×720` (16:9) | `79.06 FPS` (`12.65 ms`) | `75.40 FPS` (`13.26 ms`) | `49.63 FPS` (`20.15 ms`) |
+
+100%-revealed stress panning, `--ruleset smac --reveal --bench-frames 120`:
+
+| Resolution | Classic | Enhanced | Ultra |
+| --- | --- | --- | --- |
+| `800×600` (4:3) | `53.88 FPS` (`18.56 ms`) | `39.91 FPS` (`25.06 ms`) | `29.01 FPS` (`34.47 ms`) |
+| `1024×768` (4:3) | `30.43 FPS` (`32.86 ms`) | `25.81 FPS` (`38.75 ms`) | `19.44 FPS` (`51.45 ms`) |
+| `1280×720` (16:9) | `32.07 FPS` (`31.18 ms`) | `26.92 FPS` (`37.14 ms`) | `19.85 FPS` (`50.37 ms`) |
+
+The temporary `/tmp/smac-v101-bench` directory and compact owner tarball were deleted immediately afterwards and verified absent.
