@@ -49,6 +49,11 @@ int smac_world_tile_yield(const smac_world *w, int32_t x, int32_t y,
         if (items & SMAC_ITEM_MINE) {
             minerals += !sea && t->rockiness >= 2u ? 2 : 1;
             if (!sea) nutrients += smac_sim_rule_i32(w->rules, 9, 0, -1);
+            if (sea && faction_id > 0 && w->rules && w->rules->techs) {
+                int32_t eco2 = smac_sim_rule_tech_idx(w->rules, 57);
+                if (eco2 >= 0 && smac_sim_faction_has_tech(w, faction_id, (int16_t)eco2))
+                    ++minerals;
+            }
         }
         if (items & SMAC_ITEM_SOLAR)
             energy += sea ? 3 :
@@ -471,6 +476,11 @@ void smac_sim_recalc_base(smac_world *w, size_t base_idx)
     int64_t commerce = smac_sim_base_commerce(w, base_idx);
     int64_t total_n = 0, total_m = 0, total_e = 0;
     int32_t eco_tiles = 0;
+    size_t facility_count = w->rules ? w->rules->facility_count : 0;
+    int has_tree_farm = (12 < facility_count && smac_sim_base_has_facility(b, 12)) ||
+                        smac_sim_base_has_facility_named(w, b, "Tree Farm");
+    int has_hybrid_forest = (13 < facility_count && smac_sim_base_has_facility(b, 13)) ||
+                            smac_sim_base_has_facility_named(w, b, "Hybrid Forest");
     const smac_sim_tile *seen[SMAC_SIM_BASE_RADIUS_TILES];
     size_t seen_count = 0;
     int has_aqua = smac_sim_base_has_facility_named(w, b, "Aquafarm");
@@ -494,12 +504,16 @@ void smac_sim_recalc_base(smac_world *w, size_t base_idx)
         total_n += v.nutrients;
         total_m += v.minerals;
         total_e += v.energy;
+        if (tile->altitude_level > SMAC_MAP_SEA_LEVEL_MAX && (tile->items & SMAC_ITEM_FOREST) &&
+            !(tile->items & (SMAC_ITEM_BASE | SMAC_ITEM_MONOLITH | SMAC_ITEM_BOREHOLE))) {
+            if (has_tree_farm) ++total_n;
+            if (has_hybrid_forest) { ++total_n; ++total_e; }
+        }
         apply_sea_facility_yield(has_aqua, has_trunk, has_thermo, tile, &total_n, &total_m, &total_e);
     }
     if (smac_sim_base_has_facility_named(w, b, "Merchant Exchange"))
         total_e += (int64_t)seen_count;
 
-    size_t facility_count = w->rules ? w->rules->facility_count : 0;
     if (2 < facility_count && smac_sim_base_has_facility(b, 2)) {
         smac_tile_yield v = resource(w->rules, 4, (smac_tile_yield){1, 1, 1});
         total_n += v.nutrients;
@@ -583,7 +597,8 @@ void smac_sim_recalc_base(smac_world *w, size_t base_idx)
             min_pct += 50;
         if (slot == 6 || (slot >= 12 && slot <= 15)) econ_pct += 50;
         if (slot == 7 || (slot >= 14 && slot <= 17)) labs_pct += 50;
-        if (slot == 10 || slot == 12 || slot == 13 || slot == 16 || slot == 17) psych_pct += 50;
+        if (slot == 10 || slot == 12 || slot == 13) psych_pct += 50;
+        if (slot == 16 || slot == 17) psych_pct += 25;
         if (slot == 8) bio_labs = 2;
         if (slot == 22) labs_pct -= 50;
     }
@@ -593,6 +608,7 @@ void smac_sim_recalc_base(smac_world *w, size_t base_idx)
                        smac_sim_base_has_facility_named(w, b, "Network Node") &&
                        smac_sim_faction_has_project(w, b->faction_id, "Virtual World");
     if (virtual_holo) psych_pct += 50;
+    if (smac_sim_base_has_facility_named(w, b, "Space Elevator")) econ_pct += 100;
     if (!((6 < facility_count && smac_sim_base_has_facility(b, 6)) ||
           smac_sim_base_has_facility_named(w, b, "Energy Bank")) &&
         smac_sim_faction_has_project(w, b->faction_id, "Planetary Energy Grid"))
@@ -612,7 +628,10 @@ void smac_sim_recalc_base(smac_world *w, size_t base_idx)
     if (talent_per > 0) base_talents += ((int64_t)b->pop_size + talent_per - 1) / talent_per;
     int32_t nodrone = smac_sim_faction_mod_sum_i32(w, b->faction_id, "NODRONE");
     if (nodrone > 0) base_drones -= nodrone;
-    if (21 < facility_count && smac_sim_base_has_facility(b, 21)) base_drones += 2;
+    if (21 < facility_count && smac_sim_base_has_facility(b, 21))
+        base_drones += smac_sim_rule_i32(w->rules, 11, 0, 1);
+    if (16 < facility_count && smac_sim_base_has_facility(b, 16)) --base_drones;
+    if (17 < facility_count && smac_sim_base_has_facility(b, 17)) --base_drones;
     int32_t talent_r = smac_world_faction_social(w, b->faction_id, SMAC_SOCIO_TALENT);
     if (talent_r > 0) base_talents += talent_r;
     else if (talent_r < 0) base_drones -= talent_r;
@@ -620,6 +639,7 @@ void smac_sim_recalc_base(smac_world *w, size_t base_idx)
     if (5 < facility_count && smac_sim_base_has_facility(b, 5)) base_drones -= 2;
     if (has_holo || virtual_holo) base_drones -= 2;
     if (smac_sim_faction_has_project(w, b->faction_id, "Human Genome Project")) ++base_talents;
+    if (smac_sim_faction_has_project(w, b->faction_id, "Clinical Immortality")) ++base_talents;
     if (b->pop_size <= 3 &&
         smac_sim_faction_has_project(w, b->faction_id, "Planetary Transit System"))
         --base_drones;
@@ -765,7 +785,9 @@ void smac_sim_recalc_base(smac_world *w, size_t base_idx)
     if (31 < facility_count && smac_sim_base_has_facility(b, 31)) clean_min += 8;
     if (converter_effect) clean_min += 8;
     int32_t planet_r = smac_world_faction_social(w, b->faction_id, SMAC_SOCIO_PLANET);
-    int64_t raw_eco = eco_tiles + (total_m > clean_min ? total_m - clean_min : 0) -
+    int32_t eff_eco_tiles = has_tree_farm && has_hybrid_forest ? 0 :
+                            (has_tree_farm || has_hybrid_forest ? eco_tiles / 2 : eco_tiles);
+    int64_t raw_eco = eff_eco_tiles + (total_m > clean_min ? total_m - clean_min : 0) -
                       (int64_t)planet_r * 2;
     if (raw_eco > 0) {
         if (w->native_life_bias < 0) raw_eco = (raw_eco + 1) / 2;

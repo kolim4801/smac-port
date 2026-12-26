@@ -472,6 +472,7 @@ static void apply_terraform_effect(smac_world *w, uint8_t fac, int32_t x, int32_
         [15] = {0, SMAC_ITEM_RIVER | SMAC_ITEM_RIVER_SRC},
     };
     smac_sim_tile *t = smac_world_tile_at(w, x, y);
+    int had_forest = (t->items & SMAC_ITEM_FOREST) != 0;
     t->items = (t->items & ~changes[slot].clear) | changes[slot].set;
     switch (slot) {
     case 9:
@@ -496,6 +497,25 @@ static void apply_terraform_effect(smac_world *w, uint8_t fac, int32_t x, int32_
     case 18:
         --t->rockiness;
         break;
+    }
+    if (had_forest && !(t->items & (SMAC_ITEM_FOREST | SMAC_ITEM_FUNGUS)) &&
+        !tile_is_sea(t)) {
+        int32_t harvest = smac_sim_rule_i32(w->rules, 46, 0, 5);
+        smac_sim_base *nearest = NULL;
+        int32_t nearest_dist = 3;
+        for (size_t i = 0; harvest > 0 && i < w->base_count; ++i) {
+            smac_sim_base *b = &w->bases[i];
+            if (!b->alive || b->faction_id != fac) continue;
+            int32_t dist = smac_sim_distance(w, x, y, b->x, b->y);
+            if (dist < nearest_dist) {
+                nearest = b;
+                nearest_dist = dist;
+            }
+        }
+        if (nearest) {
+            int64_t minerals = (int64_t)nearest->minerals_stored + harvest;
+            nearest->minerals_stored = minerals > INT32_MAX ? INT32_MAX : (int32_t)minerals;
+        }
     }
     smac_sim_cancel_illegal_terraforms(w, x, y);
     smac_sim_recalc_bases_near_tile(w, x, y);

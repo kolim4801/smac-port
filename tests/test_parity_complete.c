@@ -472,6 +472,105 @@ static void test_orbital_production(const smac_rules *r, smac_facility *fr)
     smac_world_free(&w);
 }
 
+static void test_phase_a_parity(void)
+{
+    smac_faction facs[2] = {{.file_stem="H1"}, {.file_stem="H2"}};
+    smac_rules r;
+    smac_facility fr[60];
+    smac_socio_model models[16];
+    smac_rule_row rr[71];
+    smac_proposal props[SMAC_PROPOSAL_COUNT];
+    smac_world w = {0};
+    uint32_t id1, id2;
+    size_t i1, i2;
+    init_rules(&r, facs, COUNT(facs), fr, models, rr, props);
+    fr[42] = (smac_facility){"Space Elevator",.is_project=1,.preq_idx=NONE};
+    fr[43] = (smac_facility){"Clinical Immortality",.is_project=1,.preq_idx=NONE};
+    init_mixed_world(&w, &r, 1u << 1);
+    for (size_t i = 0; i < w.unit_count; ++i) smac_sim_kill_unit(&w, &w.units[i]);
+    CHECK(smac_sim_add_base(&w, 1, 10, 16, "Phase A", 4, &id1) == 0);
+    CHECK(smac_sim_add_base(&w, 1, 20, 16, "Neighbor", 4, &id2) == 0);
+    CHECK(smac_sim_find_base_index(&w, id1, &i1) == 0);
+    CHECK(smac_sim_find_base_index(&w, id2, &i2) == 0);
+    smac_sim_base *b = &w.bases[i1], *other = &w.bases[i2];
+    b->worked_mask = 1u;
+    for (uint8_t slot = 1; slot <= 4; ++slot) {
+        int32_t dx, dy;
+        CHECK(smac_sim_base_radius_offset(slot, &dx, &dy) == 0);
+        smac_sim_tile *tile = smac_world_tile_at(&w, b->x + dx, b->y + dy);
+        CHECK(tile != NULL);
+        tile->altitude_level = SMAC_MAP_SEA_LEVEL_MAX + 1;
+        tile->items = SMAC_ITEM_MINE | (slot == 1 ? SMAC_ITEM_FOREST : 0);
+        b->worked_mask |= 1u << slot;
+    }
+    smac_sim_recalc_base(&w, i1);
+    int nutrients = b->nutrients_net, energy = b->energy_net, eco = b->eco_damage;
+    CHECK(eco > 0);
+    b->facilities_mask[0] = UINT64_C(1) << 12;
+    smac_sim_recalc_base(&w, i1);
+    CHECK(b->nutrients_net == nutrients + 1 && b->eco_damage * 2 == eco);
+    b->facilities_mask[0] = UINT64_C(1) << 13;
+    smac_sim_recalc_base(&w, i1);
+    CHECK(b->eco_damage * 2 == eco);
+    b->facilities_mask[0] |= UINT64_C(1) << 12;
+    smac_sim_recalc_base(&w, i1);
+    CHECK(b->nutrients_net == nutrients + 2 && b->energy_net == energy + 1 &&
+          b->eco_damage == 0);
+
+    b->facilities_mask[0] = 0;
+    b->pop_size = 20;
+    w.factions[1].difficulty = 5;
+    w.factions[1].sat_power = 20;
+    w.factions[1].alloc_econ = 0;
+    w.factions[1].alloc_psych = 100;
+    w.factions[1].alloc_labs = 0;
+    smac_sim_recalc_base(&w, i1);
+    int psych = b->psych_out;
+    CHECK(psych >= 4);
+    for (unsigned slot = 16; slot <= 17; ++slot) {
+        b->facilities_mask[0] = UINT64_C(1) << slot;
+        smac_sim_recalc_base(&w, i1);
+        CHECK(b->psych_out == psych * 125 / 100);
+    }
+    w.factions[1].alloc_econ = 100;
+    w.factions[1].alloc_psych = 0;
+    b->facilities_mask[0] = 0;
+    smac_sim_recalc_base(&w, i1);
+    int drones = b->drones;
+    CHECK(drones > 1 && drones < b->pop_size);
+    for (unsigned slot = 16; slot <= 17; ++slot) {
+        b->facilities_mask[0] = UINT64_C(1) << slot;
+        smac_sim_recalc_base(&w, i1);
+        CHECK(b->drones == drones - 1);
+    }
+    b->facilities_mask[0] = UINT64_C(1) << 21;
+    smac_sim_recalc_base(&w, i1);
+    CHECK(b->drones == drones + 1);
+
+    b->facilities_mask[0] = 0;
+    w.factions[1].sat_power = 0;
+    smac_sim_recalc_base(&w, i1);
+    smac_sim_recalc_base(&w, i2);
+    int host_econ = b->economy_out, other_econ = other->economy_out;
+    CHECK(host_econ > 0);
+    b->facilities_mask[0] = UINT64_C(1) << 42;
+    smac_sim_recalc_base(&w, i1);
+    smac_sim_recalc_base(&w, i2);
+    CHECK(b->economy_out == host_econ * 2 && other->economy_out == other_econ);
+
+    b->facilities_mask[0] = 0;
+    b->pop_size = 4;
+    w.factions[1].difficulty = 0;
+    smac_sim_recalc_base(&w, i1);
+    smac_sim_recalc_base(&w, i2);
+    int host_talents = b->talents, other_talents = other->talents;
+    b->facilities_mask[0] = UINT64_C(1) << 43;
+    smac_sim_recalc_base(&w, i1);
+    smac_sim_recalc_base(&w, i2);
+    CHECK(b->talents == host_talents + 1 && other->talents == other_talents + 1);
+    smac_world_free(&w);
+}
+
 int main(void)
 {
     smac_faction facs[2] = {{.file_stem="H1"}, {.file_stem="H2"}};
@@ -630,5 +729,6 @@ int main(void)
     CHECK(smac_sim_add_unit(&w, 1, 2, 10, 16, -1, &uid) == 0);
     CHECK(smac_world_psi_gate_unit(&w, uid, b2) == 0);
     smac_world_free(&w);
+    test_phase_a_parity();
     return 0;
 }

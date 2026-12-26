@@ -362,6 +362,9 @@ static int validate_and_cost(const smac_world *w, uint32_t unit_id, const smac_p
             raw = ((int64_t)b->pop_size * 100 + fac_n * 50 + proj_n * 200 + def_ec) *
                   16 / (hq_distance(w, def, tx, ty) + 2);
             if (b->state_flags & SMAC_BASE_FLAG_RIOT) raw /= 2;
+            if (base_has_named(w, b, "Genejack Factory"))
+                raw = raw > 1 ? (raw * 3 + 3) / 4 : 1;
+            if (base_has_named(w, b, "Punishment Sphere")) raw = raw * 3 / 2;
         } else {
             const smac_sim_unit *tu = &w->units[ti];
             if (tu->proto_id >= w->proto_count || !w->protos[tu->proto_id].active) return -1;
@@ -501,12 +504,21 @@ static void apply_probe_effect(smac_world *w, smac_sim_unit *u, const smac_probe
         smac_sim_check_corner_foil(w);
         smac_sim_check_eliminations_by(w, fac);
         break;
-    case SMAC_PROBE_GENETIC_PLAGUE:
-        b->pop_size = (uint8_t)(b->pop_size / 2 > 1 ? b->pop_size / 2 : 1);
+    case SMAC_PROBE_GENETIC_PLAGUE: {
+        int32_t loss = (b->pop_size + 1) / 2;
+        if (base_has_named(w, b, "Research Hospital")) loss /= 2;
+        if (base_has_named(w, b, "Nanohospital")) loss /= 2;
+        if (loss < 1 && b->pop_size > 1 &&
+            !base_has_named(w, b, "Research Hospital") &&
+            !base_has_named(w, b, "Nanohospital"))
+            loss = 1;
+        int32_t next_pop = (int32_t)b->pop_size - loss;
+        b->pop_size = (uint8_t)(next_pop > 1 ? next_pop : 1);
         smac_sim_adjust_workers(w, ti);
         smac_sim_recalc_commerce_group(w, def);
         res->atrocity = 1;
         break;
+    }
     case SMAC_PROBE_SUBVERT_UNIT: {
         w->factions[fac].energy_credits -= cost;
         res->energy_spent = cost;
