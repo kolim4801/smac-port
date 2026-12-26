@@ -116,10 +116,12 @@ static int is_winning_victory(uint8_t type)
 
 static uint8_t coop_winners_mask(const smac_world *w, uint8_t primary)
 {
+    if (smac_sim_faction_is_alien(w, primary)) return (uint8_t)(1u << primary);
     uint8_t mask = (uint8_t)(1u << primary);
     if (w->game_rules & SMAC_RULE_VICTORY_COOPERATIVE) {
         for (uint8_t f = 1; f < SMAC_SIM_MAX_FACTIONS; ++f)
-            if (f != primary && live_fac(w, f) && !is_surrendered_to_any(w, f) &&
+            if (f != primary && !smac_sim_faction_is_alien(w, f) &&
+                live_fac(w, f) && !is_surrendered_to_any(w, f) &&
                 smac_sim_is_pact(w, primary, f)) mask |= (uint8_t)(1u << f);
     }
     return mask;
@@ -136,6 +138,12 @@ static void cleanup_dead_council_and_corner(smac_world *w, uint8_t fac)
     if (w->corner_market_faction == fac) {
         w->corner_market_faction = 0;
         w->corner_market_turn = 0;
+    }
+    for (uint8_t o = 0; o < SMAC_SIM_MAX_FACTIONS; ++o) {
+        w->factions[fac].loan_turns[o] = 0;
+        w->factions[o].loan_turns[fac] = 0;
+        w->factions[fac].loan_payment[o] = 0;
+        w->factions[o].loan_payment[fac] = 0;
     }
     if (w->council.governor_faction == fac) w->council.governor_faction = 0;
     smac_sim_prune_council_faction(w, fac);
@@ -237,6 +245,7 @@ int32_t smac_world_corner_market_cost(const smac_world *w, uint8_t fac)
         if (!b->alive || def == fac || def >= SMAC_SIM_MAX_FACTIONS ||
             is_surrendered_to(w, def, fac) ||
             ((w->game_rules & SMAC_RULE_VICTORY_COOPERATIVE) &&
+             !smac_sim_faction_is_alien(w, fac) && !smac_sim_faction_is_alien(w, def) &&
              smac_sim_is_pact(w, fac, def))) continue;
 
         int fac_n = 0;
@@ -384,7 +393,8 @@ void smac_sim_on_project_completed(smac_world *w, uint8_t fac, uint16_t fac_id)
 
 void smac_sim_on_diplomatic_victory(smac_world *w, uint8_t winner)
 {
-    if (live_fac(w, winner) && !w->victory_type && !w->game_continued &&
+    if (live_fac(w, winner) && !smac_sim_faction_is_alien(w, winner) &&
+        !w->victory_type && !w->game_continued &&
         (w->game_rules & SMAC_RULE_VICTORY_DIPLOMATIC) && !any_alien_alive(w))
         record_victory(w, SMAC_VICTORY_DIPLOMATIC, winner, coop_winners_mask(w, winner));
 }
@@ -438,6 +448,7 @@ int smac_world_check_victory(smac_world *w)
         if (need < 1) need = 1;
         for (uint8_t f = 1; f < SMAC_SIM_MAX_FACTIONS; ++f) {
             if (live_fac(w, f) && smac_sim_faction_is_alien(w, f) &&
+                !is_surrendered_to_any(w, f) &&
                 smac_world_subspace_generator_count(w, f) >= need) {
                 record_victory(w, SMAC_VICTORY_PROGENITOR, f, (uint8_t)(1u << f));
                 return 1;
@@ -466,6 +477,7 @@ int smac_world_check_victory(smac_world *w)
     int64_t best_pop = -1;
     for (uint8_t a = 1; a < SMAC_SIM_MAX_FACTIONS; ++a) {
         if (!(independent & (1u << a))) continue;
+        if (smac_sim_faction_is_alien(w, a)) return 0;
         for (uint8_t b = a + 1; b < SMAC_SIM_MAX_FACTIONS; ++b)
             if ((independent & (1u << b)) && !smac_sim_is_pact(w, a, b)) return 0;
         int64_t pop = faction_pop(w, a);

@@ -722,18 +722,29 @@ int smac_world_init_from_sav(smac_world *w, const smac_rules *r, const smac_sav 
         activate(&tmp, f, mask, &seat, p->filename,
                  p->formal_name, (int)sizeof(p->formal_name) - 1,
                  p->leader_name, (int)sizeof(p->leader_name) - 1);
-        const smac_faction *match = NULL;
-        for (size_t j = 0; j < r->faction_count; ++j) {
-            const smac_faction *rf = &r->factions[j];
-            if (ci_eq_n(p->filename, sizeof p->filename, rf->file_stem, sizeof rf->file_stem)) {
-                match = rf;
-                break;
+        smac_sim_faction *sf = &tmp.factions[f];
+        const smac_faction *match = sf->file_stem[0] ? smac_sim_faction_rules(&tmp, f) : NULL;
+        /* Legacy SAV filenames can differ from the installed faction stems. */
+        if (!match && sf->formal_name[0] && r->factions) {
+            for (size_t i = 0; i < r->faction_count; ++i) {
+                const smac_faction *candidate = &r->factions[i];
+                if (ci_eq_n(sf->formal_name, sizeof sf->formal_name,
+                            candidate->formal_name, sizeof candidate->formal_name)) {
+                    if (match) {
+                        match = NULL;
+                        break;
+                    }
+                    match = candidate;
+                }
             }
-            if (!match && ci_eq_n(tmp.factions[f].formal_name, sizeof tmp.factions[f].formal_name,
-                                  rf->formal_name, sizeof rf->formal_name))
-                match = rf;
         }
-        if (match) grant_starting_techs(&tmp, f, match);
+        if (match) {
+            if (!ci_eq_n(sf->file_stem, sizeof sf->file_stem,
+                         match->file_stem, sizeof match->file_stem))
+                snprintf(sf->file_stem, sizeof sf->file_stem, "%.*s",
+                         (int)sizeof sf->file_stem - 1, match->file_stem);
+            grant_starting_techs(&tmp, f, match);
+        }
         if (!tmp.active_faction) tmp.active_faction = f;
     }
     size_t prod_by_triad[] = {tmp.proto_count, tmp.proto_count, tmp.proto_count};

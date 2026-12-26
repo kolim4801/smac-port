@@ -519,6 +519,14 @@ static void real_sim_roundtrip(smac_sav *s, const smac_rules *r, int losses)
     export_decode(&w, s, &t);
     CHECK(!smac_world_init_from_sav(&v, r, &t, 123, 0));
     CHECK(!strcmp(v.bases[0].name, "Edited") && v.bases[0].pop_size == pop);
+    if (r->is_expansion && r->facility_count > 39u && !r->facilities[39].is_project) {
+        uint64_t saved = w.bases[0].facilities_mask[0];
+        w.bases[0].facilities_mask[0] |= UINT64_C(1) << 39;
+        export_decode(&w, s, &t);
+        CHECK(!smac_world_init_from_sav(&v, r, &t, 123, 0));
+        CHECK(v.bases[0].facilities_mask[0] & (UINT64_C(1) << 39));
+        w.bases[0].facilities_mask[0] = saved;
+    }
     if (losses) {
         uint64_t mask = w.bases[0].facilities_mask[0];
         size_t project = 0;
@@ -528,6 +536,21 @@ static void real_sim_roundtrip(smac_sav *s, const smac_rules *r, int losses)
         else w.bases[0].facilities_mask[1] |= 1;
         loss_rejected(&w, s, SMAC_SAV_LOSS_PROJECT_OR_ORBITAL);
         w.bases[0].facilities_mask[0] = mask; w.bases[0].facilities_mask[1] = 0;
+        uint8_t sat_hydro = w.factions[1].sat_hydro;
+        w.factions[1].sat_hydro = 1;
+        loss_rejected(&w, s, SMAC_SAV_LOSS_PROJECT_OR_ORBITAL);
+        w.factions[1].sat_hydro = sat_hydro;
+        uint8_t staple = w.bases[0].nerve_staple_turns;
+        w.bases[0].nerve_staple_turns = 3;
+        loss_rejected(&w, s, SMAC_SAV_LOSS_BASE_RECORDS);
+        w.bases[0].nerve_staple_turns = staple;
+        const uint8_t flags[] = {SMAC_BASE_FLAG_SOLD_FAC, SMAC_BASE_FLAG_NODE_LINKED,
+                                 SMAC_BASE_FLAG_GATED};
+        for (size_t i = 0; i < sizeof flags / sizeof flags[0]; ++i) {
+            w.bases[0].state_flags |= flags[i];
+            loss_rejected(&w, s, SMAC_SAV_LOSS_BASE_RECORDS);
+            w.bases[0].state_flags &= (uint8_t)~flags[i];
+        }
         smac_faction *old = w.custom_factions[1];
         w.custom_factions[1] = &factions[0];
         loss_rejected(&w, s, SMAC_SAV_LOSS_CUSTOM_FACTIONS);

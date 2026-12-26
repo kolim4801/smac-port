@@ -927,7 +927,35 @@ static void test_owner_expansion_world(void)
     smac_tile_yield base = {0}, actual = {0};
     CHECK(smac_world_tile_yield(&w, w.landmarks[12].x, w.landmarks[12].y,
                                1, &actual) == 0);
+    CHECK(actual.nutrients == 0 && actual.minerals == 2 && actual.energy == 2);
+    uint64_t saved_tech_mask[2] = {
+        w.factions[1].tech_mask[0], w.factions[1].tech_mask[1]
+    };
+    uint32_t saved_tech_count = w.factions[1].tech_count;
+    int32_t mineral_tech = smac_sim_rule_tech_idx(w.rules, 54);
+    int32_t energy_tech = smac_sim_rule_tech_idx(w.rules, 55);
+    CHECK(mineral_tech >= 0 && mineral_tech < 128);
+    CHECK(energy_tech >= 0 && energy_tech < 128);
+    if (mineral_tech >= 0 && mineral_tech < 128)
+        w.factions[1].tech_mask[(unsigned)mineral_tech / 64] |=
+            UINT64_C(1) << ((unsigned)mineral_tech % 64);
+    if (energy_tech >= 0 && energy_tech < 128)
+        w.factions[1].tech_mask[(unsigned)energy_tech / 64] |=
+            UINT64_C(1) << ((unsigned)energy_tech % 64);
+    w.factions[1].tech_count = 0;
+    for (unsigned i = 0; i < 2; ++i) {
+        uint64_t bits = w.factions[1].tech_mask[i];
+        while (bits) {
+            bits &= bits - 1;
+            ++w.factions[1].tech_count;
+        }
+    }
+    CHECK(smac_world_tile_yield(&w, w.landmarks[12].x, w.landmarks[12].y,
+                               1, &actual) == 0);
     CHECK(actual.nutrients == 0 && actual.minerals == 6 && actual.energy == 6);
+    w.factions[1].tech_mask[0] = saved_tech_mask[0];
+    w.factions[1].tech_mask[1] = saved_tech_mask[1];
+    w.factions[1].tech_count = saved_tech_count;
 
     tile = smac_world_tile_at(&w, w.landmarks[14].x, w.landmarks[14].y);
     CHECK(tile && (tile->items & SMAC_ITEM_SUPPLY_POD));

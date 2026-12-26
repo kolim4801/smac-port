@@ -342,12 +342,19 @@ const smac_faction *smac_sim_faction_rules(const smac_world *w, uint8_t faction_
     if (!w || !faction_id || faction_id >= SMAC_SIM_MAX_FACTIONS) return NULL;
     if (w->custom_factions[faction_id]) return w->custom_factions[faction_id];
     if (!w->rules || !w->rules->factions) return NULL;
-    const char *stem = w->factions[faction_id].file_stem;
+    const smac_sim_faction *sf = &w->factions[faction_id];
+    const smac_faction *match = NULL;
     for (size_t i = 0; i < w->rules->faction_count; ++i) {
         const smac_faction *f = &w->rules->factions[i];
-        if (ci_equal(f->file_stem, stem, sizeof f->file_stem)) return f;
+        if (sf->file_stem[0] && ci_equal(f->file_stem, sf->file_stem, sizeof f->file_stem))
+            return f;
+        if (!sf->file_stem[0] && sf->formal_name[0] &&
+            ci_equal(f->formal_name, sf->formal_name, sizeof f->formal_name)) {
+            if (match) return NULL;
+            match = f;
+        }
     }
-    return NULL;
+    return match;
 }
 
 const smac_faction *smac_world_faction_rules(const smac_world *w, uint8_t faction_id)

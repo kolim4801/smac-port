@@ -705,11 +705,133 @@ static void test_owner_progenitor_and_liberation(void)
     smac_vfs_close(vfs);
 }
 
+static void test_smax_victory_diplomacy_and_save_edges(void)
+{
+    smac_faction facs[8] = {
+        {.file_stem="Unused0"}, {.file_stem="H1"}, {.file_stem="H2"},
+        {.file_stem="Unused3"}, {.file_stem="Unused4"}, {.file_stem="Unused5"},
+        {.file_stem="caretake", .mod_count=1, .mods={{"ALIEN",""}}},
+        {.file_stem="usurper", .mod_count=1, .mods={{"ALIEN",""}}},
+    };
+    smac_facility rf[45]; smac_socio_model models[16]; smac_rule_row rr[72];
+    smac_proposal rp[SMAC_PROPOSAL_COUNT]; smac_rules r;
+    init_rules(&r, facs, COUNT(facs), rf, models, rr, rp);
+    const int32_t xy[][2] = {{8,16},{14,16},{20,16},{26,16},{8,22},{14,22},{20,22},{26,22}};
+    smac_world w = {0};
+    init_mixed_world(&w, &r, (1u << 1) | (1u << 2));
+    clear_starting_units(&w); w.turn = 10;
+    w.game_rules = SMAC_RULE_DEFAULT_VICTORY | SMAC_RULE_VICTORY_COOPERATIVE;
+    for (unsigned i = 0; i < 4; ++i)
+        CHECK(smac_sim_add_base(&w, (uint8_t[]){1,2,6,7}[i], xy[i][0], xy[i][1], "Base", 4, NULL) == 0);
+    int32_t cost = smac_world_corner_market_cost(&w, 1);
+    w.factions[1].diplo_flags[6] = w.factions[6].diplo_flags[1] = SMAC_DIPLO_COMMLINK | SMAC_DIPLO_PACT;
+    CHECK(smac_world_corner_market_cost(&w, 1) == cost);
+    w.factions[1].diplo_flags[6] = w.factions[6].diplo_flags[1] = 0;
+    w.factions[1].diplo_flags[2] = w.factions[2].diplo_flags[1] = SMAC_DIPLO_COMMLINK | SMAC_DIPLO_PACT;
+    CHECK(smac_world_corner_market_cost(&w, 1) < cost);
+    w.factions[1].diplo_flags[2] = w.factions[2].diplo_flags[1] = 0;
+    w.factions[2].eliminated = 1; w.factions[7].eliminated = 1;
+    w.factions[1].diplo_flags[6] = w.factions[6].diplo_flags[1] = SMAC_DIPLO_COMMLINK | SMAC_DIPLO_PACT;
+    CHECK(smac_world_check_victory(&w) == 0);
+    smac_sim_on_diplomatic_victory(&w, 6);
+    CHECK(w.victory_type == SMAC_VICTORY_NONE);
+    w.factions[6].eliminated = 1;
+    smac_sim_on_diplomatic_victory(&w, 6);
+    CHECK(w.victory_type == SMAC_VICTORY_NONE);
+    w.factions[6].eliminated = 0;
+    smac_sim_on_project_completed(&w, 6, FAC_ASCENT);
+    CHECK(w.victory_type == SMAC_VICTORY_TRANSCENDENCE && w.victory_faction == 6 &&
+          w.victory_winners_mask == (1u << 6));
+    w.victory_type = SMAC_VICTORY_NONE; w.victory_faction = 0;
+    w.victory_winners_mask = 0; w.victory_turn = 0;
+    smac_sim_on_project_completed(&w, 1, FAC_ASCENT);
+    CHECK(w.victory_type == SMAC_VICTORY_TRANSCENDENCE && w.victory_faction == 1 &&
+          w.victory_winners_mask == (1u << 1));
+    w.victory_type = SMAC_VICTORY_NONE; w.victory_faction = 0; w.victory_winners_mask = 0;
+    for (unsigned i = 0; i < 6; ++i) {
+        CHECK(smac_sim_add_base(&w, 6, xy[i][0], xy[i][1] + 8, "Alien", 10, NULL) == 0);
+        w.bases[w.base_count - 1].facilities_mask[0] |= UINT64_C(1) << FAC_SUB;
+    }
+    w.factions[6].diplo_flags[1] |= SMAC_DIPLO_SURRENDERED;
+    CHECK(smac_world_check_victory(&w) == 0);
+    w.factions[6].diplo_flags[1] &= (uint16_t)~SMAC_DIPLO_SURRENDERED;
+    CHECK(smac_world_check_victory(&w) == 1 && w.victory_type == SMAC_VICTORY_PROGENITOR);
+    smac_world_free(&w);
+
+    init_mixed_world(&w, &r, (1u << 1) | (1u << 2)); clear_starting_units(&w);
+    w.turn = 10; w.game_rules = SMAC_RULE_DEFAULT_VICTORY;
+    CHECK(smac_sim_add_base(&w, 1, 8, 16, "H1", 4, NULL) == 0);
+    CHECK(smac_sim_add_base(&w, 2, 14, 16, "H2", 4, NULL) == 0);
+    CHECK(smac_sim_add_base(&w, 6, 20, 16, "A6", 4, NULL) == 0);
+    CHECK(smac_sim_add_base(&w, 7, 26, 16, "A7", 4, NULL) == 0);
+    int32_t h1_att = smac_world_faction_attitude(&w, 1, 6);
+    smac_sim_record_atrocity(&w, 6, 7, 0);
+    CHECK(w.factions[6].sanctions_turns == 0 && w.factions[6].minor_atrocities == 0);
+    CHECK(smac_world_faction_attitude(&w, 1, 6) == h1_att);
+    CHECK((smac_world_diplo_flags(&w, 7, 6) & SMAC_DIPLO_ATROCITY_VICTIM) != 0 &&
+          w.factions[7].attitude[6] == -100 && smac_world_faction_attitude(&w, 7, 6) <= -80);
+    uint32_t alien_base = w.bases[2].id;
+    set_active_faction(&w, 6);
+    CHECK(smac_world_obliterate_base(&w, alien_base) == 0);
+    CHECK(w.factions[6].sanctions_turns == 0 && w.factions[6].minor_atrocities == 0);
+    w.factions[1].diplo_flags[2] = w.factions[2].diplo_flags[1] = SMAC_DIPLO_COMMLINK;
+    set_active_faction(&w, 1);
+    smac_diplo_offer offer = {.kind=SMAC_OFFER_GIFT, .from_faction=1, .to_faction=2,
+                              .give_maps=1, .give_tech=-1, .want_tech=-1};
+    uint32_t oid = 0; int accepted = 0;
+    CHECK(smac_world_propose_diplomacy(&w, &offer, &oid, &accepted) == 0 && oid != 0);
+    set_active_faction(&w, 2); w.sunspot_turns = 4;
+    CHECK(smac_world_respond_offer(&w, oid, 1) == -1);
+    w.sunspot_turns = 0;
+    CHECK(smac_world_respond_offer(&w, oid, 1) == 0);
+    w.factions[1].loan_turns[2] = w.factions[2].loan_turns[1] = 5;
+    w.factions[1].loan_payment[2] = w.factions[2].loan_payment[1] = 10;
+    set_active_faction(&w, 1);
+    offer = (smac_diplo_offer){.kind=SMAC_OFFER_GIFT, .from_faction=1, .to_faction=2,
+                               .give_maps=1, .give_tech=-1, .want_tech=-1};
+    CHECK(smac_world_propose_diplomacy(&w, &offer, &oid, &accepted) == 0 && oid != 0);
+    for (size_t i = 0; i < w.base_count; ++i) if (w.bases[i].faction_id == 2) w.bases[i].alive = 0;
+    smac_sim_check_eliminations(&w);
+    CHECK(w.factions[2].eliminated && !w.factions[1].loan_turns[2] &&
+          !w.factions[2].loan_turns[1] && !w.factions[1].loan_payment[2] &&
+          !w.factions[2].loan_payment[1]);
+    int offer_live = 0;
+    for (size_t i = 0; i < SMAC_SIM_MAX_OFFERS; ++i)
+        if (w.offers[i].active && w.offers[i].id == oid) offer_live = 1;
+    CHECK(!offer_live);
+    smac_world_free(&w);
+
+    /* Regression coverage for existing v12 Progenitor native-save validation. */
+    init_mixed_world(&w, &r, (1u << 1) | (1u << 2)); clear_starting_units(&w);
+    w.turn = 10; w.game_rules = SMAC_RULE_DEFAULT_VICTORY;
+    for (unsigned i = 0; i < 4; ++i)
+        CHECK(smac_sim_add_base(&w, (uint8_t[]){1,2,6,7}[i], xy[i][0], xy[i][1], "Base", 4, NULL) == 0);
+    uint8_t *buf = NULL; size_t len = 0; smac_world loaded = {0};
+    CHECK(smac_world_save_native(&w, &buf, &len) == 0 &&
+          smac_world_load_native(buf, len, &r, &loaded) == 0);
+    free(buf); buf = NULL;
+    smac_world_free(&loaded);
+#define REJECT_NATIVE() CHECK(smac_world_save_native(&w, &buf, &len) == -1 && buf == NULL)
+    w.victory_type = SMAC_VICTORY_PROGENITOR;
+    w.victory_faction = 1;
+    w.victory_winners_mask = (uint8_t)(1u << 1);
+    REJECT_NATIVE();
+    w.victory_faction = 6;
+    w.victory_winners_mask = (uint8_t)((1u << 1) | (1u << 6));
+    REJECT_NATIVE();
+#undef REJECT_NATIVE
+    w.victory_type = SMAC_VICTORY_NONE; w.victory_faction = 0; w.victory_winners_mask = 0;
+    CHECK(smac_world_save_native(&w, &buf, &len) == 0);
+    free(buf);
+    smac_world_free(&w);
+}
+
 int main(void)
 {
     test_leader_capture_and_liberation();
     test_progenitor_victory_and_restrictions();
     test_v8_persistence_and_v7_compat();
     test_owner_progenitor_and_liberation();
+    test_smax_victory_diplomacy_and_save_edges();
     return 0;
 }

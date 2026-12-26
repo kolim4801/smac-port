@@ -80,6 +80,8 @@ int smac_world_export_sav(const smac_world *w, const smac_sav *template_sav,
     for (size_t f = 1; f < SMAC_SIM_MAX_FACTIONS; ++f) {
         const smac_sim_faction *sf = &w->factions[f];
         if (sf->active) ++active_count;
+        if (sf->sat_hydro || sf->sat_nessus || sf->sat_power || sf->sat_defense)
+            loss |= SMAC_SAV_LOSS_PROJECT_OR_ORBITAL;
         if (sf->is_human) ++human_count;
         if (!sf->active && sf->is_human) loss |= SMAC_SAV_LOSS_FACTIONS;
         if (w->custom_factions[f]) loss |= SMAC_SAV_LOSS_CUSTOM_FACTIONS;
@@ -113,7 +115,9 @@ int smac_world_export_sav(const smac_world *w, const smac_sav *template_sav,
         if (!b->alive) continue;
         ++live_bases;
         if (str_len_cap(b->name, sizeof(b->name)) > SMAC_SAV_BASE_NAME_BYTES ||
-            b->probe_riot_turns > 0u || (b->state_flags & SMAC_BASE_FLAG_HURRIED) != 0u ||
+            b->probe_riot_turns > 0u || b->nerve_staple_turns > 0u ||
+            (b->state_flags & (SMAC_BASE_FLAG_HURRIED | SMAC_BASE_FLAG_SOLD_FAC |
+                               SMAC_BASE_FLAG_NODE_LINKED | SMAC_BASE_FLAG_GATED)) != 0u ||
             b->faction_id < 1 || b->faction_id > SMAC_SAV_MAX_FACTIONS ||
             !w->factions[b->faction_id].active)
             loss |= SMAC_SAV_LOSS_BASE_RECORDS;

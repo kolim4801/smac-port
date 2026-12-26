@@ -99,6 +99,7 @@ static void contact(smac_world *w, uint8_t a, uint8_t b)
 static void set_stance(smac_world *w, uint8_t a, uint8_t b, uint16_t stance)
 {
     unsigned clear = STANCE | SMAC_DIPLO_SURRENDERED | SMAC_DIPLO_DEMAND_WITHDRAW;
+    if (alien_rivals(w, a, b)) stance = SMAC_DIPLO_VENDETTA;
     contact(w, a, b);
     w->factions[a].diplo_flags[b] = (uint16_t)((w->factions[a].diplo_flags[b] & ~clear) | stance);
     w->factions[b].diplo_flags[a] = (uint16_t)((w->factions[b].diplo_flags[a] & ~clear) | stance);
@@ -565,7 +566,13 @@ void smac_sim_prune_stale_offers(smac_world *w)
         smac_diplo_offer *o = &w->offers[i];
         size_t index;
         if (o->active &&
-            (!pair(w, o->from_faction, o->to_faction) ||
+            (o->from_faction >= SMAC_SIM_MAX_FACTIONS ||
+             o->to_faction >= SMAC_SIM_MAX_FACTIONS ||
+             w->factions[o->from_faction].eliminated || w->factions[o->to_faction].eliminated ||
+             (alien_rivals(w, o->from_faction, o->to_faction) &&
+              (o->kind == SMAC_OFFER_TRUCE || o->kind == SMAC_OFFER_TREATY ||
+               o->kind == SMAC_OFFER_PACT || o->kind == SMAC_OFFER_SURRENDER)) ||
+             !pair(w, o->from_faction, o->to_faction) ||
              !(smac_world_diplo_flags(w, o->from_faction, o->to_faction) & SMAC_DIPLO_COMMLINK) ||
              (o->kind == SMAC_OFFER_DEMAND_WITHDRAW &&
               !withdrawal_demand_active(w, o->from_faction, o->to_faction)) ||
@@ -588,12 +595,15 @@ void smac_sim_record_atrocity(smac_world *w, uint8_t offender, uint8_t victim, i
         if (pair(w, offender, victim)) change_attitude(w, victim, offender, -30);
         return;
     }
-    if (!major && pair(w, offender, victim) &&
-        smac_sim_faction_is_alien(w, offender) != smac_sim_faction_is_alien(w, victim)) {
-        declare_war(w, offender, victim);
-        mark_atrocity_victim(w, offender, victim);
-        w->factions[victim].attitude[offender] = -100;
-        recalc_bases(w);
+    /* UN Charter minor-atrocity tracking and sanctions apply only to human-on-human acts. */
+    if (!major && (smac_sim_faction_is_alien(w, offender) ||
+                   (pair(w, offender, victim) && smac_sim_faction_is_alien(w, victim)))) {
+        if (pair(w, offender, victim)) {
+            declare_war(w, offender, victim);
+            mark_atrocity_victim(w, offender, victim);
+            w->factions[victim].attitude[offender] = -100;
+            recalc_bases(w);
+        }
         return;
     }
     smac_sim_faction *f = &w->factions[offender];
@@ -931,7 +941,7 @@ int smac_world_propose_diplomacy(smac_world *w, const smac_diplo_offer *proposal
 
 int smac_world_respond_offer(smac_world *w, uint32_t offer_id, int accept)
 {
-    if (!w) return -1;
+    if (!w || (accept && w->sunspot_turns > 0)) return -1;
     for (size_t i = 0; i < SMAC_SIM_MAX_OFFERS; ++i) {
         smac_diplo_offer *o = &w->offers[i];
         if (!o->active || o->id != offer_id || o->to_faction != w->active_faction) continue;
