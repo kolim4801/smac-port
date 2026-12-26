@@ -76,6 +76,9 @@ struct app {
   uint32_t *prev_fb;
   unsigned prev_vw, prev_vh;
   int has_prev_fb;
+  int32_t prev_cam_cx, prev_cam_cy, prev_cam_px, prev_cam_py;
+  uint16_t prev_cam_tw;
+  uint8_t prev_cam_valid;
   uint32_t *movie_bar_fb;
   unsigned movie_bar_w, movie_bar_h;
   int movie_bar_paused, movie_bar_valid;
@@ -144,6 +147,7 @@ static void resize_view(struct app *a, unsigned w, unsigned h)
   a->dirty = 1;
   a->uploaded = 0;
   a->has_prev_fb = 0;
+  a->prev_cam_valid = 0;
   a->movie_bar_valid = 0;
 }
 
@@ -183,6 +187,7 @@ static void sync_shader_mode(struct app *a)
     a->dirty = 1;
     a->uploaded = 0;
     a->has_prev_fb = 0;
+    a->prev_cam_valid = 0;
     a->movie_bar_valid = 0;
   }
 }
@@ -442,6 +447,7 @@ static void on_tick(void *user, uint32_t index)
     a->session.ui.gpu_zoom_preview = zoom;
     a->uploaded = 0;
     a->has_prev_fb = 0;
+    a->prev_cam_valid = 0;
     a->dirty = 1;
     if (snprintf(path, sizeof(path), "smac-shot-%u-%u.ppm",
                  (unsigned)a->session.world.turn,
@@ -452,6 +458,16 @@ static void on_tick(void *user, uint32_t index)
         snprintf(a->session.ui.status_msg, sizeof a->session.ui.status_msg, "Screenshot failed");
     }
   }
+}
+
+static void record_uploaded_camera(struct app *a, const smac_ui_state *ui)
+{
+  a->prev_cam_cx = ui->cam.center_x;
+  a->prev_cam_cy = ui->cam.center_y;
+  a->prev_cam_px = ui->cam.pan_px_x;
+  a->prev_cam_py = ui->cam.pan_px_y;
+  a->prev_cam_tw = ui->cam.tile_w;
+  a->prev_cam_valid = 1u;
 }
 
 static void on_render(void *user, double alpha)
@@ -497,6 +513,7 @@ static void on_render(void *user, double alpha)
             a->dirty = 0;
             a->uploaded = 1;
             a->has_prev_fb = 0;
+            a->prev_cam_valid = 0;
             return;
           }
           smac_log(SMAC_LOG_WARN, "render", "frame dropped (video draw/present)");
@@ -539,11 +556,13 @@ static void on_render(void *user, double alpha)
             if (!a->prev_fb || a->prev_vw != vw || a->prev_vh != vh) {
               uint32_t *p = realloc(a->prev_fb, (size_t)vw * vh * sizeof(*p));
               a->has_prev_fb = 0;
+              a->prev_cam_valid = 0;
               if (p) { a->prev_fb = p; a->prev_vw = vw; a->prev_vh = vh; }
             }
             if (a->prev_fb && a->prev_vw == vw && a->prev_vh == vh) {
               memcpy(a->prev_fb, s->fb, (size_t)vw * vh * sizeof(*s->fb));
               a->has_prev_fb = 1;
+              record_uploaded_camera(a, ui);
             }
           }
           a->uploaded = 1;
@@ -558,6 +577,7 @@ static void on_render(void *user, double alpha)
     if (a->zoom_was_active) {
       a->uploaded = 0;
       a->has_prev_fb = 0;
+      a->prev_cam_valid = 0;
       a->zoom_was_active = 0;
     }
     if (!a->uploaded) {
@@ -565,13 +585,21 @@ static void on_render(void *user, double alpha)
       if (!a->prev_fb || a->prev_vw != vw || a->prev_vh != vh) {
         uint32_t *p = realloc(a->prev_fb, (size_t)vw * vh * sizeof(*p));
         a->has_prev_fb = 0;
+        a->prev_cam_valid = 0;
         if (p) {
           a->prev_fb = p;
           a->prev_vw = vw;
           a->prev_vh = vh;
         }
       }
-      if (a->prev_fb && a->has_prev_fb && a->prev_vw == vw && a->prev_vh == vh) {
+      int cam_moved = !a->prev_cam_valid ||
+                      ui->cam.center_x != a->prev_cam_cx ||
+                      ui->cam.center_y != a->prev_cam_cy ||
+                      ui->cam.pan_px_x != a->prev_cam_px ||
+                      ui->cam.pan_px_y != a->prev_cam_py ||
+                      ui->cam.tile_w != a->prev_cam_tw;
+      if (a->prev_fb && a->has_prev_fb && a->prev_vw == vw && a->prev_vh == vh &&
+          !interp_active && !cam_moved) {
         struct smac_rect bands[4];
         unsigned band_count = 0, last_y = 0;
         for (unsigned y = 0; y < vh; y++) {
@@ -609,6 +637,7 @@ static void on_render(void *user, double alpha)
               memcpy(a->prev_fb + (size_t)y * vw + bands[i].x,
                      fb + (size_t)y * vw + bands[i].x, (size_t)bands[i].w * sizeof(*fb));
           a->uploaded = 1;
+          record_uploaded_camera(a, ui);
           return;
         }
       }
@@ -617,6 +646,7 @@ static void on_render(void *user, double alpha)
         if (a->prev_fb && a->prev_vw == vw && a->prev_vh == vh) {
           memcpy(a->prev_fb, fb, (size_t)vw * vh * sizeof(*fb));
           a->has_prev_fb = 1;
+          record_uploaded_camera(a, ui);
         }
         a->uploaded = 1;
       } else
@@ -1586,6 +1616,7 @@ int main(int argc, char **argv)
     a.session.ui.gpu_zoom_preview = zoom;
     a.uploaded = 0;
     a.has_prev_fb = 0;
+    a.prev_cam_valid = 0;
     if (render_rc != 0) {
       smac_log(SMAC_LOG_ERROR, "render", "failed to render screenshot %s",
                screenshot_path);

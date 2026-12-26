@@ -977,6 +977,139 @@ static void test_vfs_hash_and_audio_preload(void)
     CHECK(p.locks == p.unlocks && p.depth == 0 && p.max_depth == 1);
 }
 
+static void check_v101_input(void)
+{
+    struct smac_input *in = smac_input_create(640, 480);
+    CHECK(in);
+    smac_input_set_desktop_smooth(in, 1);
+    smac_input_set_map_mode(in, 1);
+    smac_input_event ev;
+
+    /* S08: the drag threshold still includes the initial travel. */
+    mouse_event(in, SDL_MOUSEBUTTONDOWN, 64, 80);
+    for (int i = 1; i <= 500; ++i)
+        mouse_event(in, SDL_MOUSEMOTION, 64 + i, 80 + i / 2);
+    mouse_event(in, SDL_MOUSEBUTTONUP, 564, 330);
+    CHECK(smac_input_dropped(in) == 0);
+    CHECK(smac_input_next(in, &ev) && ev.cmd == SMAC_CMD_PAN);
+    CHECK(ev.dx == -500.0f && ev.dy == -250.0f && ev.x == 564.0f && ev.y == 330.0f);
+    CHECK(!smac_input_next(in, &ev));
+
+    /* S10: sample the radial deadzone and response through the tick path. */
+    smac_seats *seats = smac_input_seats(in);
+    int pad = smac_seats_register(seats, SMAC_DEV_CONTROLLER, "Smoothness pad", 77);
+    CHECK(pad >= 0 && smac_seats_adopt(seats, pad, 1) == 0);
+    SDL_Event axis = {0};
+    axis.type = SDL_CONTROLLERAXISMOTION;
+    axis.caxis.which = 77;
+    axis.caxis.axis = SDL_CONTROLLER_AXIS_LEFTX;
+    axis.caxis.value = 8500;
+    smac_input_handle_sdl(in, &axis);
+    smac_input_poll(in);
+    CHECK(smac_input_next(in, &ev) && ev.cmd == SMAC_CMD_CURSOR && ev.device == pad);
+    CHECK(ev.dx > 0.0f && ev.dx < 1.2f && ev.dy == 0.0f);
+    CHECK(!smac_input_next(in, &ev));
+
+    axis.caxis.value = 5500;
+    smac_input_handle_sdl(in, &axis);
+    axis.caxis.axis = SDL_CONTROLLER_AXIS_LEFTY;
+    smac_input_handle_sdl(in, &axis);
+    smac_input_poll(in);
+    CHECK(!smac_input_next(in, &ev));
+
+    /* Each component alone is below the deadzone, but the vector exceeds it. */
+    axis.caxis.value = 6500;
+    smac_input_handle_sdl(in, &axis);
+    axis.caxis.axis = SDL_CONTROLLER_AXIS_LEFTX;
+    smac_input_handle_sdl(in, &axis);
+    smac_input_poll(in);
+    CHECK(smac_input_next(in, &ev) && ev.cmd == SMAC_CMD_CURSOR);
+    CHECK(ev.dx > 0.0f && fabsf(ev.dx - ev.dy) < 0.001f);
+    CHECK(!smac_input_next(in, &ev));
+
+    axis.caxis.value = 32767;
+    smac_input_handle_sdl(in, &axis);
+    axis.caxis.axis = SDL_CONTROLLER_AXIS_LEFTY;
+    axis.caxis.value = 0;
+    smac_input_handle_sdl(in, &axis);
+    smac_input_poll(in);
+    CHECK(smac_input_next(in, &ev) && ev.cmd == SMAC_CMD_CURSOR);
+    CHECK(fabsf(ev.dx - 12.0f) < 0.001f && ev.dy == 0.0f);
+    CHECK(!smac_input_next(in, &ev));
+    smac_input_destroy(in);
+}
+
+static void check_v101_audio(void)
+{
+    smac_audio_engine eng;
+    struct lock_probe p = {0};
+    int16_t samples[512], out[2 * 128];
+    const uint64_t hash = smac_audio_path_hash("synthetic-tone.wav");
+    for (size_t i = 0; i < COUNT(samples); ++i) samples[i] = INT16_MAX;
+    smac_audio_init(&eng, NULL, 123);
+    smac_audio_set_lock(&eng, probe_lock, probe_unlock, &p);
+
+    /* S16: the same voice lasts across both ramps. */
+    CHECK(smac_audio_register_pcm(&eng, hash, samples, COUNT(samples), SMAC_AUDIO_SAMPLE_RATE, 1) == 0);
+    CHECK(smac_audio_play_wav_hash(&eng, hash, 0, 255) == 0);
+    CHECK(eng.mute_gain_q8 == 256u);
+    eng.muted = 1;
+    CHECK(smac_audio_mix(&eng, out, 32) == 32 && eng.mute_gain_q8 == 192u);
+    CHECK(out[0] > out[62] && out[62] > 0);
+    CHECK(smac_audio_mix(&eng, out, 100) == 100 && eng.mute_gain_q8 == 0u);
+    CHECK(out[0] > 0 && out[198] == 0 && out[199] == 0);
+    eng.muted = 0;
+    CHECK(smac_audio_mix(&eng, out, 128) == 128 && eng.mute_gain_q8 == 256u);
+    CHECK(out[254] > out[0] && out[0] > 0);
+    smac_audio_free(&eng);
+
+    /* S18: a skipped speech clip starts the tail at the last mixed level. */
+    smac_audio_init(&eng, NULL, 123);
+    smac_audio_set_lock(&eng, probe_lock, probe_unlock, &p);
+    for (size_t i = 0; i < COUNT(samples); ++i) samples[i] = 8000;
+    CHECK(smac_audio_queue_speech_pcm(&eng, hash, samples, COUNT(samples), SMAC_AUDIO_SAMPLE_RATE, 1, 0) == 0);
+    CHECK(smac_audio_mix(&eng, out, 8) == 8 && out[14] == 8000 && out[15] == 8000);
+    unsigned locks = p.locks;
+    smac_audio_skip_speech(&eng);
+    CHECK(p.locks == locks + 1u && p.locks == p.unlocks && p.depth == 0);
+    CHECK(!eng.speech_playing && eng.speech_declick_rem == 64u);
+    CHECK(smac_audio_mix(&eng, out, 64) == 64);
+    CHECK(out[0] == 8000 && out[1] == 8000 && out[126] == 0 && out[127] == 0);
+    for (size_t i = 2; i < 128; i += 2)
+        CHECK(out[i] < out[i - 2] && out[i] == out[i + 1]);
+    CHECK(eng.speech_declick_rem == 0u);
+    CHECK(smac_audio_mix(&eng, out, 1) == 1 && out[0] == 0 && out[1] == 0);
+
+    /* S17: service at most two entries, then discard a superseded theme. */
+    eng.music.active = 1u;
+    eng.music.theme_gen = eng.preload_theme_gen = 7u;
+    eng.preload_count = 3u;
+    int slots[3];
+    for (size_t i = 0; i < COUNT(slots); ++i) {
+        eng.preload_queue[i] = hash + i;
+        CHECK(smac_audio_register_pcm(&eng, hash + i, samples, 8, SMAC_AUDIO_SAMPLE_RATE, 1) == 0);
+        slots[i] = smac_audio_find_cached_sample(&eng, hash + i);
+        CHECK(slots[i] >= 0 && !eng.cache[slots[i]].pinned);
+    }
+    smac_audio_service_reloads(&eng);
+    CHECK(eng.preload_count == 1u && eng.preload_head == 2u);
+    CHECK(eng.cache[slots[0]].pinned && eng.cache[slots[1]].pinned && !eng.cache[slots[2]].pinned);
+    ++eng.music.theme_gen;
+    locks = p.locks;
+    smac_audio_service_reloads(&eng);
+    CHECK(eng.preload_count == 0u && eng.preload_head == 0u && eng.preload_theme_gen == 0u);
+    CHECK(!eng.cache[slots[2]].pinned);
+    CHECK(p.locks > locks && p.locks == p.unlocks && p.depth == 0);
+    smac_audio_free(&eng);
+    CHECK(p.locks == p.unlocks && p.depth == 0 && p.max_depth == 1);
+}
+
+static void test_smoothness_v101(void)
+{
+    check_v101_input();
+    check_v101_audio();
+}
+
 static void test_terrain_hash_unit_invariance_and_tri_parity(void)
 {
     smac_world w;
@@ -1332,6 +1465,7 @@ int main(void)
     test_trackpad_hover_and_zoom_interp();
     test_sliced_ai_and_move_fx_parity();
     test_vfs_hash_and_audio_preload();
+    test_smoothness_v101();
     test_terrain_hash_unit_invariance_and_tri_parity();
     test_cursor_coalesce_pinch_and_subpixel_pan();
     test_console_surface_and_ui_voxel_cache();

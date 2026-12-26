@@ -543,7 +543,9 @@ void smac_audio_service_reloads(smac_audio_engine *eng)
         audio_lock(eng);
         if (eng->preload_count == 0u || !eng->music.active ||
             eng->music.theme_gen != eng->preload_theme_gen) {
+            eng->preload_head = 0u;
             eng->preload_count = 0u;
+            eng->preload_theme_gen = 0u;
             audio_unlock(eng);
             break;
         }
@@ -1138,9 +1140,10 @@ static void mix_block(smac_audio_engine *eng, int16_t *out_stereo, size_t nframe
         }
 
         if (eng->speech_declick_rem > 0u) {
-            acc_l += ((int64_t)eng->speech_declick_l * eng->speech_declick_rem) / 64;
-            acc_r += ((int64_t)eng->speech_declick_r * eng->speech_declick_rem) / 64;
-            if (--eng->speech_declick_rem == 0u) {
+            unsigned gain = --eng->speech_declick_rem;
+            acc_l += ((int64_t)eng->speech_declick_l * gain) / 63;
+            acc_r += ((int64_t)eng->speech_declick_r * gain) / 63;
+            if (gain == 0u) {
                 eng->speech_declick_l = 0;
                 eng->speech_declick_r = 0;
             }

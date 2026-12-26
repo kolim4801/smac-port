@@ -106,6 +106,8 @@ int smac_platform_run(const smac_platform_cfg *cfg, uint32_t *ticks_run)
   uint32_t sink;
   uint32_t *out = ticks_run != NULL ? ticks_run : &sink;
   int quit = 0;
+  int window_minimized = 0;
+  int just_restored = 0;
   int fast_vsync_frames = 0;
   double next_deadline = 0.0;
   double last;
@@ -131,6 +133,24 @@ int smac_platform_run(const smac_platform_cfg *cfg, uint32_t *ticks_run)
     double fdt;
 
     while (SDL_PollEvent(&ev)) {
+      if (ev.type == SDL_WINDOWEVENT) {
+        switch (ev.window.event) {
+        case SDL_WINDOWEVENT_MINIMIZED:
+        case SDL_WINDOWEVENT_HIDDEN:
+          window_minimized = 1;
+          break;
+        case SDL_WINDOWEVENT_RESTORED:
+        case SDL_WINDOWEVENT_SHOWN:
+        case SDL_WINDOWEVENT_EXPOSED:
+          if (window_minimized) {
+            window_minimized = 0;
+            just_restored = 1;
+          }
+          break;
+        default:
+          break;
+        }
+      }
       if (ev.type == SDL_WINDOWEVENT &&
           (ev.window.event == SDL_WINDOWEVENT_MOVED ||
            ev.window.event == SDL_WINDOWEVENT_SIZE_CHANGED
@@ -150,12 +170,26 @@ int smac_platform_run(const smac_platform_cfg *cfg, uint32_t *ticks_run)
     if (cfg->pacing == SMAC_PACE_INSTANT) {
       fdt = tl.dt; /* deterministic: exactly one tick per frame */
     } else {
-      fdt = frame_start - last; /* consecutive frame starts */
+      if (window_minimized) {
+        next_deadline = 0.0;
+        fast_vsync_frames = 0;
+        last = smac_platform_now_s();
+        SDL_Delay(32);
+        continue;
+      }
+      if (just_restored) {
+        just_restored = 0;
+        fdt = tl.dt;
+        next_deadline = 0.0;
+        fast_vsync_frames = 0;
+      } else {
+        fdt = frame_start - last; /* consecutive frame starts */
+        if (fdt < 0.0)
+          fdt = 0.0;
+        if (fdt > SMAC_PLATFORM_MAX_FRAME_S)
+          fdt = SMAC_PLATFORM_MAX_FRAME_S;
+      }
       last = frame_start;
-      if (fdt < 0.0)
-        fdt = 0.0;
-      if (fdt > SMAC_PLATFORM_MAX_FRAME_S)
-        fdt = SMAC_PLATFORM_MAX_FRAME_S;
     }
 
     {
