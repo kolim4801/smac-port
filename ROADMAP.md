@@ -1,8 +1,8 @@
 # Roadmap — bounded implementation slices
 
-Status as of 2026-12-09. `ROADMAP.md` is the canonical tracked slice tracker.
+Status as of 2026-12-26 (v1.0.0 Stable). `ROADMAP.md` is the canonical tracked slice tracker.
 [MASTER-PLAN §8](docs/plan/MASTER-PLAN.md#8-roadmap-l0l5) owns milestone gates,
-§1 owns feature scope, and §7 owns budgets. Verification covers 52 host x86_64
+§1 owns feature scope, and §7 owns budgets. Verification covers 60 host x86_64
 CTest targets in each of Release and ASan, ARM64 cross-build + `qemu-aarch64`,
 MSI Claw `1920x1200@120Hz` Wayland/GLES2, and `check-clean`.
 
@@ -190,7 +190,7 @@ without the explicitly stated multiplayer scope qualification.
 
 ## v1.0.0 — Stable Release
 
-Twenty audit rounds hardened original SMAC/SMAX rules parity, followed by 20 rounds each of smoothness and lossless performance improvements. See the [v1.0.0 release notes](README.md#whats-new-in-v100-stable) for details and x86_64 benchmarks. Multi-platform v1.0.0 verification is pending cross-builds.
+Twenty audit rounds hardened original SMAC/SMAX rules parity, followed by 20 rounds each of smoothness and lossless performance improvements. See the [v1.0.0 release notes](README.md#whats-new-in-v100-stable) for details and x86_64 benchmarks. Verified across Linux x86_64 (60/60 CTest, ASan/UBSan/LSan 0 leaks), physical Khadas VIM1S ARM64 NEON (9-point real-Chiron benchmarks), Windows x64 (mingw-w64 + Wine), macOS arm64 (AppleClang 21.0 + sdl2-compat), and the clean-room POSIX installer (1,769-file GOG manifest verification, dry-run, prebuilt install, launch, and marker-guarded uninstall).
 
 ## v0.6.0 — Clean-room Feature Hooks
 

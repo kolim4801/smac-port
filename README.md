@@ -8,12 +8,13 @@ Linux hardware target: **Khadas VIM1S**, using GLES2 or software rendering.
 **Status (v1.0.0 — Stable).** All 10 core C11 modules (`core`, `platform`,
 `render`, `input`, `vfs`, `fmt`, `rules`, `sim`, `ui`, `audio`) plus the companion
 `smac_net` static library (`pbem`, `net_mp`, `net_client`, `net_host`, `matchmaker`) are implemented.
-Verification for `v0.3.0`:
+Verification for `v1.0.0`:
 
-- Linux `x86_64` Release: `0.3.0`, `58/58` CTest PASS (synthetic + `SMAC_TEST_DATA_DIR` owner corpus), `0` warnings; real owner Chiron `test_perf_l2`: `frame_p50=0.30ms`, `frame_p95=0.74ms`, `frame_p99=3.87ms`, `cmd_p95=0.003ms`, `round_p95=0.12ms`, `rss_mib=61.1`, `voxel_kib=147.7`. ASan/UBSan/LSan: `57/57` synthetic + `3/3` owner (`visual_parity`, `audio`, `immersion`), `0` leaks/errors. `gcc -fanalyzer` clean on new `v0.3.0` units (existing `iso_assets.c` compound-literal / `net_client.c` / `ui_hotseat.c` notes benign); `./tools/check-clean.sh` clean; `--replay 60` digest `bd2acc471cbbc983`.
-- Linux `ARM64` / Khadas VIM1S: `aarch64-linux-gnu-gcc` Release NEON (`0` warnings); physical VIM1S `--version` `0.3.0`, `test_components` `33` checks OK, `test_immersion` PASS, `--replay 60` `bd2acc471cbbc983`, live Wayland/Panfrost GLES2 `--render gles2 --ticks 30` OK (`42.9 C`). Synthetic `test_perf_l2`: `frame_p50=5.64ms`, `frame_p95=11.78ms`, `frame_p99=67.98ms` (single cold-frame spike; `p99 <= 50.0` budget tripped on uncached synthetic CPU run), `rss_mib=8.4`, `voxel_kib=21.1`. Prior `v0.2.5` owner Chiron run: `frame_p50=5.05-5.07ms`, `frame_p95=8.64-8.66ms`, `voxel_kib=147.7`, `rss_mib=42.3`, before final review-gate audio/UI/renderer polishes; `v0.2.2` 10-minute / `607s` run at `43.8 -> 44.1 C`; 60-minute soak `L4-14`/`L5-07` was subsequently verified on `v0.3.1`.
-- Windows `x64`: `x86_64-w64-mingw32-gcc` `0`-warning Release build (`-DSMAC_BUILD_TESTS=OFF`, `SDL2.dll` + system DLLs only); Wine `--version` `0.3.0` and `--headless --replay 10` `bd2acc471cbbc983` (prior `v0.2.2` real GOG SMAC/SMAX & encrypted `.smacpbem` round-trip verification).
-- macOS `arm64`: `AppleClang 21.0` Release build (`0` warnings in `src/` and `test_immersion.c`), `51/51` portable CTest PASS, `--replay 60` `bd2acc471cbbc983`; `--version` `0.3.0` and `test_components` `33` checks OK (re-verified on `mac`).
+- Linux `x86_64` Release: `1.0.0`, `60/60` CTest PASS, `0` warnings, `./tools/check-clean.sh` clean, `--replay 60` digest `bd2acc471cbbc983`; ASan/UBSan/LSan: `7/7` targeted render/UI/parity/smoothness suites PASS (`0` leaks/errors).
+- Linux `ARM64` / Khadas VIM1S: `aarch64-linux-gnu-gcc` Release NEON (`0` warnings); physical VIM1S `--version` `1.0.0`, `--replay 60` `bd2acc471cbbc983`; 9-point real-Chiron benchmark (`--ruleset smac --bench-frames 120`): `800×600` `138.17/131.09/87.43 FPS`, `1024×768` `101.16/96.08/60.92 FPS`, `1280×720` `83.36/79.31/52.99 FPS` (Classic/Enhanced/Ultra); `v0.3.1` 60-minute thermal/memory soak `L4-14`/`L5-07` verified.
+- Windows `x64`: `x86_64-w64-mingw32-gcc` `0`-warning Release build (`SDL2.dll` only + system DLLs); Wine `--version` `1.0.0` and `--headless --replay 10` `bd2acc471cbbc983`.
+- macOS `arm64`: `AppleClang 21.0` + `sdl2-compat 2.32.74` `0`-warning Release build; `--version` `1.0.0` and `--replay 60` `bd2acc471cbbc983`.
+- Clean-room POSIX installer (`tools/install.sh` + `tools/install/smacport-install.sh`): `3/3` installer tests PASS + real GOG Planetary Pack 1.1 `1,769`-file SHA-256 verification, `--dry-run`, `--prebuilt`, `launch.sh`, and marker-guarded `--uninstall`.
 - MSI Claw `1920x1200@120Hz` Wayland/GLES2 handheld testing (historical).
 
 **Scope qualification:** local hotseat (up to 7 humans mixed with AI), lossless
