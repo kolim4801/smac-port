@@ -9,7 +9,6 @@ REPO_ROOT=$(CDPATH='' cd -- "$SELF_DIR/../.." && pwd -P)
 SOURCE=
 DEST=${XDG_DATA_HOME:-$HOME/.local/share}/smacport
 BINDIR=$HOME/.local/bin
-BINDIR_EXPLICIT=0
 MANIFEST=$REPO_ROOT/manifests/gog-1.1-pracx-ddraw-en-installed.sha256
 PREBUILT=0 SKIP=0 DRY=0 UNINSTALL=0 YES=0 FULLSCREEN=0
 WIDTH=1024 HEIGHT=768 GRAPHICS=2
@@ -81,7 +80,7 @@ while [ "$#" -gt 0 ]; do
         --source|--dest|--bindir|--manifest|--resolution|--graphics)
             [ "$#" -ge 2 ] && [ -n "$2" ] || fail "$1 needs a value"
             case $1 in
-                --source) SOURCE=$2 ;; --dest) DEST=$2 ;; --bindir) BINDIR=$2; BINDIR_EXPLICIT=1 ;;
+                --source) SOURCE=$2 ;; --dest) DEST=$2 ;; --bindir) BINDIR=$2 ;;
                 --manifest) MANIFEST=$2 ;;
                 --resolution)
                     case $2 in *x*) WIDTH=${2%%x*}; HEIGHT=${2#*x} ;; *) fail 'invalid resolution' ;; esac ;;
@@ -120,15 +119,21 @@ confirm() {
     case $answer in y|Y|yes|YES) ;; *) fail 'cancelled' ;; esac
 }
 if [ "$UNINSTALL" -eq 1 ]; then
-    [ -f "$DEST/.smacport-marker" ] && [ ! -L "$DEST/.smacport-marker" ] || fail 'installation marker missing'
-    binary=$(sed -n 's/^binary=//p' "$DEST/.smacport-marker")
+    [ -f "$DEST/.smacport-marker" ] && [ ! -L "$DEST/.smacport-marker" ] || fail 'invalid installation marker'
+    binary=$(awk '
+        NR == 1 { if ($0 !~ /^smacport-[0-9]+\.[0-9]+\.[0-9]+$/) invalid = 1; next }
+        NR == 2 {
+            if ($0 !~ /^binary=\/.*\/smacport$/ || $0 ~ /\/\.\.(\/|$)/) invalid = 1
+            binary = substr($0, 8); next
+        }
+        { invalid = 1 }
+        END { if (invalid || NR < 1 || NR > 2) exit 1; print binary }
+    ' "$DEST/.smacport-marker") || fail 'invalid installation marker'
     if [ -n "$binary" ]; then
-        case $binary in /*/smacport) ;; *) fail 'invalid recorded binary' ;; esac
-        case $binary in */../*) fail 'invalid recorded binary' ;; esac
-        [ ! -L "$binary" ] || fail 'invalid recorded binary'
-        if [ "$BINDIR_EXPLICIT" -eq 1 ] && [ "$binary" != "$BINDIR/smacport" ]; then
-            fail "recorded binary $binary does not match --bindir $BINDIR"
+        if [ "$binary" != "$BINDIR/smacport" ]; then
+            fail "marker records binary $binary; pass --bindir $(dirname -- "$binary") to uninstall"
         fi
+        [ ! -L "$binary" ] || fail 'invalid recorded binary'
     fi
     if [ "$DRY" -eq 1 ]; then
         printf 'Would remove %s/gamedata, launch.sh and marker\n' "$DEST"
