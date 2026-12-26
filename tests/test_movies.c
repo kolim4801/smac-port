@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "audio/audio.h"
 #include "fmt/flc.h"
+#include "fmt/txt.h"
 #include "fmt/wve.h"
 #include "ui/movie.h"
 #include "ui/session.h"
@@ -154,6 +155,7 @@ static int test_flc_lifecycle_and_cadence(void)
     CHECK(mp.active == 0 && mp.finished == 1);
 
     CHECK(smac_movie_open_flc(&mp, buf, SMAC_MOVIE_MAX_SOURCE_BYTES + 1u) != 0);
+    CHECK(smac_movie_open_flc(&mp, buf, SMAC_FLC_MAX_FILE_BYTES + 1u) != 0);
     CHECK(smac_movie_open_wve(&mp, buf, SMAC_MOVIE_MAX_SOURCE_BYTES + 1u, NULL) != 0);
     result = 0;
 
@@ -258,10 +260,53 @@ cleanup:
     return result;
 }
 
+static int vfs_has_playable_movie(const smac_vfs *vfs, const uint64_t *hashes, size_t count)
+{
+    for (size_t i = 0; i < count; ++i) {
+        const char *path = smac_vfs_find_by_hash(vfs, hashes[i]);
+        uint8_t *buf = NULL;
+        size_t len = 0;
+        if (!path || smac_vfs_read_file(vfs, path, SMAC_MOVIE_MAX_SOURCE_BYTES,
+                                        &buf, &len) != 0) continue;
+        smac_wve exp = {0};
+        int playable = smac_wve_open(buf, len, &exp) == SMAC_WVE_OK &&
+                       smac_wve_next_frame(&exp, NULL, NULL) == SMAC_WVE_OK;
+        smac_wve_close(&exp);
+        free(buf);
+        if (playable) return 1;
+    }
+    return 0;
+}
+
+static int movie_matches_expected_vfs(const smac_session *s, const uint64_t *candidates, size_t count)
+{
+    const smac_wve *actual = &s->movie.wve;
+    if (s->movie.kind != SMAC_MOVIE_WVE || actual->has_frame != 1) return 0;
+    for (size_t i = 0; i < count; ++i) {
+        const char *path = smac_vfs_find_by_hash(s->vfs, candidates[i]);
+        uint8_t *exp_buf = NULL;
+        size_t exp_len = 0;
+        if (!path || smac_vfs_read_file(s->vfs, path, SMAC_MOVIE_MAX_SOURCE_BYTES,
+                                        &exp_buf, &exp_len) != 0) continue;
+        smac_wve exp = {0};
+        int playable = smac_wve_open(exp_buf, exp_len, &exp) == SMAC_WVE_OK &&
+                       smac_wve_next_frame(&exp, NULL, NULL) == SMAC_WVE_OK;
+        int matches = playable && actual->width == exp.width && actual->height == exp.height &&
+                      actual->expected_video_frames == exp.expected_video_frames &&
+                      memcmp(actual->rgba, exp.rgba, (size_t)exp.width * exp.height * 4u) == 0;
+        smac_wve_close(&exp);
+        free(exp_buf);
+        if (playable) return matches;
+    }
+    return 0;
+}
+
 static int test_owner_corpus_and_session(const char *owner_dir)
 {
     int result = 1;
     smac_session s = {0};
+    smac_faction *saved_custom = NULL;
+    int custom_saved = 0;
     smac_seats seats;
     smac_seats_init(&seats);
     int dev = smac_seats_register(&seats, SMAC_DEV_MOUSE_KB, "mouse+kb",
@@ -281,8 +326,11 @@ static int test_owner_corpus_and_session(const char *owner_dir)
 
     smac_rng rng_before = s.world.rng;
     if (smac_wve_available()) {
-        CHECK(smac_session_play_intro_movie(&s) == 0 ||
-              smac_session_play_project_movie(&s, 0) == 0);
+        if (vfs_has_playable_movie(s.vfs, (const uint64_t[]){SMAC_MOVIE_HASH_OPENING, SMAC_MOVIE_HASH_OPENINGX, SMAC_MOVIE_HASH_OPEN}, 3)) {
+            CHECK(smac_session_play_intro_movie(&s) == 0);
+        } else {
+            CHECK(smac_session_play_project_movie(&s, 0) == 0);
+        }
         CHECK(s.movie.active == 1);
         CHECK(smac_session_render(&s) == 0);
         smac_input_event pause_ev = {.cmd = SMAC_CMD_MENU, .device = dev};
@@ -291,11 +339,91 @@ static int test_owner_corpus_and_session(const char *owner_dir)
         smac_input_event skip_ev = {.cmd = SMAC_CMD_CANCEL, .device = dev};
         CHECK(smac_session_handle_event(&s, &seats, &skip_ev) > 0);
         CHECK(s.movie.active == 0);
+
+        const uint8_t saved_type = s.world.victory_type;
+        const uint8_t saved_faction = s.world.victory_faction;
+        const uint8_t saved_winners = s.world.victory_winners_mask;
+        const uint8_t saved_viewer = s.ui.viewer_faction;
+        char saved_stem[sizeof s.world.factions[2].file_stem];
+        memcpy(saved_stem, s.world.factions[2].file_stem, sizeof saved_stem);
+        s.ui.viewer_faction = 1;
+        const smac_faction *viewer = smac_world_faction_rules(&s.world, 1);
+        CHECK(viewer != NULL);
+        char path[sizeof viewer->file_stem + sizeof "movies/.wve"];
+        int n = snprintf(path, sizeof path, "movies/%s.wve", viewer->file_stem);
+        CHECK(n > 0 && (size_t)n < sizeof path);
+        uint64_t viewer_clip = smac_vfs_path_hash(path);
+        uint64_t defeat = (viewer->leader_gender[0] == 'F' || viewer->leader_gender[0] == 'f')
+                        ? SMAC_MOVIE_HASH_DEFEAT_W : SMAC_MOVIE_HASH_DEFEAT_M;
+        for (size_t i = 0; i < viewer->mod_count && i < SMAC_RULES_MAX_MODS; ++i)
+            if (smac_txt_ieq(viewer->mods[i].kind, "ALIEN")) defeat = SMAC_MOVIE_HASH_DEFEAT_A;
+        CHECK(SMAC_MOVIE_HASH_TRANSCEND == smac_vfs_path_hash("movies/transcend.wve"));
+        CHECK(SMAC_MOVIE_HASH_THEYTRANSCEND == smac_vfs_path_hash("movies/theytranscend.wve"));
+        s.world.victory_type = SMAC_VICTORY_TRANSCENDENCE;
+        s.world.victory_faction = 1; s.world.victory_winners_mask = (uint8_t)(1u << 1);
+        if (vfs_has_playable_movie(s.vfs, (const uint64_t[]){SMAC_MOVIE_HASH_TRANSCEND, viewer_clip}, 2)) {
+            CHECK(smac_session_play_ending_movie(&s) == 0 && s.movie.active == 1);
+            CHECK(movie_matches_expected_vfs(&s, (const uint64_t[]){
+                SMAC_MOVIE_HASH_TRANSCEND, viewer_clip}, 2));
+            smac_movie_close(&s.movie);
+        }
+        s.world.victory_faction = 2; s.world.victory_winners_mask = (uint8_t)(1u << 2);
+        if (vfs_has_playable_movie(s.vfs, (const uint64_t[]){SMAC_MOVIE_HASH_THEYTRANSCEND, defeat, SMAC_MOVIE_HASH_DEFEAT_M}, 3)) {
+            CHECK(smac_session_play_ending_movie(&s) == 0 && s.movie.active == 1);
+            CHECK(movie_matches_expected_vfs(&s, (const uint64_t[]){SMAC_MOVIE_HASH_THEYTRANSCEND, defeat, SMAC_MOVIE_HASH_DEFEAT_M}, 3));
+            smac_movie_close(&s.movie);
+        }
+        CHECK(SMAC_MOVIE_HASH_VICTORY_B == smac_vfs_path_hash("movies/close_ct.wve"));
+        CHECK(SMAC_MOVIE_HASH_VICTORY_A == smac_vfs_path_hash("movies/close_us.wve"));
+        s.world.victory_type = SMAC_VICTORY_PROGENITOR;
+        s.ui.viewer_faction = 2;
+        s.world.victory_faction = 2; s.world.victory_winners_mask = (uint8_t)(1u << 2);
+        const uint64_t caretake_clip = smac_vfs_path_hash("movies/caretake.wve");
+        const uint64_t usurper_clip = smac_vfs_path_hash("movies/usurper.wve");
+        saved_custom = s.world.custom_factions[2];
+        custom_saved = 1;
+        s.world.custom_factions[2] = NULL;
+        if (vfs_has_playable_movie(s.vfs, (const uint64_t[]){SMAC_MOVIE_HASH_VICTORY_B, caretake_clip}, 2)) {
+            strcpy(s.world.factions[2].file_stem, "caretake");
+            CHECK(smac_session_play_ending_movie(&s) == 0 && s.movie.active == 1);
+            CHECK(s.movie.wve.width > 0);
+            CHECK(movie_matches_expected_vfs(&s, (const uint64_t[]){
+                SMAC_MOVIE_HASH_VICTORY_B, caretake_clip}, 2));
+            smac_movie_close(&s.movie);
+        }
+        if (vfs_has_playable_movie(s.vfs, (const uint64_t[]){SMAC_MOVIE_HASH_VICTORY_A, usurper_clip}, 2)) {
+            strcpy(s.world.factions[2].file_stem, "usurper");
+            CHECK(smac_session_play_ending_movie(&s) == 0 && s.movie.active == 1);
+            CHECK(s.movie.wve.width > 0);
+            CHECK(movie_matches_expected_vfs(&s, (const uint64_t[]){
+                SMAC_MOVIE_HASH_VICTORY_A, usurper_clip}, 2));
+            smac_movie_close(&s.movie);
+        }
+        s.ui.viewer_faction = 1;
+        s.world.victory_type = SMAC_VICTORY_TIME;
+        s.world.victory_faction = 1; s.world.victory_winners_mask = (uint8_t)(1u << 1);
+        if (vfs_has_playable_movie(s.vfs, (const uint64_t[]){viewer_clip}, 1)) {
+            CHECK(smac_session_play_ending_movie(&s) == 0 && s.movie.active == 1);
+            CHECK(movie_matches_expected_vfs(&s, (const uint64_t[]){viewer_clip}, 1));
+            smac_movie_close(&s.movie);
+        }
+        s.world.victory_faction = 2; s.world.victory_winners_mask = (uint8_t)(1u << 2);
+        if (vfs_has_playable_movie(s.vfs, (const uint64_t[]){defeat, SMAC_MOVIE_HASH_DEFEAT_M}, 2)) {
+            CHECK(smac_session_play_ending_movie(&s) == 0 && s.movie.active == 1);
+            CHECK(movie_matches_expected_vfs(&s, (const uint64_t[]){defeat, SMAC_MOVIE_HASH_DEFEAT_M}, 2));
+            smac_movie_close(&s.movie);
+        }
+        s.world.victory_type = saved_type;
+        s.world.victory_faction = saved_faction;
+        s.world.victory_winners_mask = saved_winners;
+        s.ui.viewer_faction = saved_viewer;
+        memcpy(s.world.factions[2].file_stem, saved_stem, sizeof saved_stem);
     }
     CHECK(memcmp(&s.world.rng, &rng_before, sizeof rng_before) == 0);
     result = 0;
 
 cleanup:
+    if (custom_saved) s.world.custom_factions[2] = saved_custom;
     smac_session_close(&s);
     return result;
 }

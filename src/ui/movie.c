@@ -7,6 +7,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+_Static_assert(SMAC_MOVIE_MAX_SOURCE_BYTES <= SMAC_WVE_MAX_FILE_BYTES,
+               "WVE limit must cover movie source cap");
+
 typedef struct movie_audio_ctx {
     smac_movie_player *mp;
     uint32_t chunk_seq;
@@ -222,7 +225,7 @@ int smac_movie_open_wve(smac_movie_player *mp, const uint8_t *data, size_t len,
 
 int smac_movie_open_flc(smac_movie_player *mp, const uint8_t *data, size_t len)
 {
-    if (!mp || !data || len < SMAC_FLC_HEADER_BYTES || len > SMAC_MOVIE_MAX_SOURCE_BYTES)
+    if (!mp || !data || len < SMAC_FLC_HEADER_BYTES || len > SMAC_FLC_MAX_FILE_BYTES)
         return -1;
     smac_movie_close(mp);
 

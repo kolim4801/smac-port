@@ -11,8 +11,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#define SMAC_MOVIE_MAX_SOURCE_BYTES (64u * 1024u * 1024u)
+
 enum {
-    SMAC_MOVIE_MAX_SOURCE_BYTES = 16u * 1024u * 1024u,
     SMAC_MOVIE_MAX_FRAME_BYTES = 4u * 1024u * 1024u,
     SMAC_MOVIE_MAX_AUDIO_SCRATCH_FRAMES = 65536u,
     SMAC_MOVIE_MAX_ENTRIES = 64u,
@@ -28,6 +29,8 @@ enum {
 #define SMAC_MOVIE_HASH_DEFEAT_M   UINT64_C(0xfc1c19b3a7fb6a4a)
 #define SMAC_MOVIE_HASH_DEFEAT_W   UINT64_C(0xd66ff6dbfc7432bc)
 #define SMAC_MOVIE_HASH_DEFEAT_A   UINT64_C(0x6b0fdc35b38b1b9d)
+#define SMAC_MOVIE_HASH_TRANSCEND  UINT64_C(0xa9a2e3a9e85ee881)
+#define SMAC_MOVIE_HASH_THEYTRANSCEND UINT64_C(0x4a0cae3509c9ac87)
 
 typedef enum smac_movie_kind {
     SMAC_MOVIE_NONE = 0,

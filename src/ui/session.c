@@ -1285,25 +1285,66 @@ int smac_session_play_project_movie(smac_session *s, int32_t project_index)
     return smac_movie_open_vfs_hash(&s->movie, s->vfs, h, &s->audio);
 }
 
+static uint64_t faction_movie_hash(const smac_world *w, uint8_t fid)
+{
+    if (!w || !fid || fid >= SMAC_SIM_MAX_FACTIONS) return 0;
+    const smac_faction *fr = smac_world_faction_rules(w, fid);
+    const char *stem = fr && fr->file_stem[0] ? fr->file_stem : w->factions[fid].file_stem;
+    if (!stem[0] || !memchr(stem, '\0', SMAC_RULES_MAX_ID) || strpbrk(stem, "/\\")) return 0;
+    char path[SMAC_RULES_MAX_ID + sizeof "movies/.wve"];
+    int n = snprintf(path, sizeof path, "movies/%s.wve", stem);
+    if (n < 0 || (size_t)n >= sizeof path) return 0;
+    uint64_t hash = smac_vfs_path_hash(path);
+    if (hash == SMAC_MOVIE_HASH_VICTORY_A || hash == SMAC_MOVIE_HASH_VICTORY_B) return 0;
+    return hash;
+}
+
 int smac_session_play_ending_movie(smac_session *s)
 {
-    if (!s || !s->loaded) return -1;
-    uint64_t h;
+    if (!s || !s->loaded || s->world.victory_type == SMAC_VICTORY_NONE) return -1;
+    uint8_t fac = s->ui.viewer_faction;
+    int viewer_won = fac == 0 || (fac < SMAC_SIM_MAX_FACTIONS &&
+        (s->world.victory_faction == fac ||
+         (s->world.victory_winners_mask & (1u << fac)) != 0));
+    uint64_t hashes[3] = {0};
+    size_t nh = 0;
     if (s->world.victory_type == SMAC_VICTORY_DEFEAT ||
-        s->world.victory_type == SMAC_VICTORY_TIME ||
-        s->world.victory_type == SMAC_VICTORY_RETIREMENT) {
-        uint8_t fac = s->ui.viewer_faction;
+        s->world.victory_type == SMAC_VICTORY_RETIREMENT || !viewer_won) {
+        if (s->world.victory_type == SMAC_VICTORY_TRANSCENDENCE)
+            hashes[nh++] = SMAC_MOVIE_HASH_THEYTRANSCEND;
         const smac_faction *fr = smac_world_faction_rules(&s->world, fac);
         int is_female = fr && (fr->leader_gender[0] == 'F' || fr->leader_gender[0] == 'f');
-        if (faction_rules_are_alien(fr)) h = SMAC_MOVIE_HASH_DEFEAT_A;
-        else if (is_female) h = SMAC_MOVIE_HASH_DEFEAT_W;
-        else h = SMAC_MOVIE_HASH_DEFEAT_M;
-    } else if (s->world.victory_type == SMAC_VICTORY_CONQUEST) {
-        h = SMAC_MOVIE_HASH_VICTORY_A;
+        if (faction_rules_are_alien(fr)) {
+            hashes[nh++] = SMAC_MOVIE_HASH_DEFEAT_A;
+            hashes[nh++] = SMAC_MOVIE_HASH_DEFEAT_M;
+        } else if (is_female) {
+            hashes[nh++] = SMAC_MOVIE_HASH_DEFEAT_W;
+            hashes[nh++] = SMAC_MOVIE_HASH_DEFEAT_M;
+        } else {
+            hashes[nh++] = SMAC_MOVIE_HASH_DEFEAT_M;
+        }
     } else {
-        h = SMAC_MOVIE_HASH_VICTORY_B;
+        uint8_t wf = (s->world.victory_faction > 0 && s->world.victory_faction < SMAC_SIM_MAX_FACTIONS)
+                   ? s->world.victory_faction : fac;
+        uint64_t winner_clip = faction_movie_hash(&s->world, wf);
+        /* VICTORY_A/B are SMAX Progenitor endings (close_us/close_ct); never play them for human wins. */
+        if (s->world.victory_type == SMAC_VICTORY_TRANSCENDENCE) {
+            hashes[nh++] = SMAC_MOVIE_HASH_TRANSCEND;
+        } else if (s->world.victory_type == SMAC_VICTORY_PROGENITOR &&
+                   wf > 0 && wf < SMAC_SIM_MAX_FACTIONS) {
+            const smac_faction *wfr = smac_world_faction_rules(&s->world, wf);
+            const char *stem = (wfr && wfr->file_stem[0]) ? wfr->file_stem : s->world.factions[wf].file_stem;
+            if (smac_txt_ieq(stem, "caretake"))
+                hashes[nh++] = SMAC_MOVIE_HASH_VICTORY_B;
+            else if (smac_txt_ieq(stem, "usurper"))
+                hashes[nh++] = SMAC_MOVIE_HASH_VICTORY_A;
+        }
+        if (winner_clip) hashes[nh++] = winner_clip;
     }
-    return smac_movie_open_vfs_hash(&s->movie, s->vfs, h, &s->audio);
+    for (size_t i = 0; i < nh; ++i)
+        if (smac_movie_open_vfs_hash(&s->movie, s->vfs, hashes[i], &s->audio) == 0)
+            return 0;
+    return -1;
 }
 
 static void check_world_movie_triggers(smac_session *s)
