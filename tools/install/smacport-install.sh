@@ -253,7 +253,7 @@ LAUNCH
 chmod 0755 "$DEST/launch.sh"
 CREATED_MARKER=1
 {
-    printf '%s\n' 'smacport-1.0.2'
+    printf '%s\n' 'smacport-1.0.3'
     [ "$PREBUILT" -eq 0 ] || printf 'binary=%s/smacport\n' "$BINDIR"
 } >"$DEST/.smacport-marker"
 INSTALL_DONE=1

@@ -1,8 +1,8 @@
 # Roadmap — bounded implementation slices
 
-Status as of 2026-12-26 (v1.0.2 Stable). `ROADMAP.md` is the canonical tracked slice tracker.
+Status as of 2026-12-26 (v1.0.3 Stable). `ROADMAP.md` is the canonical tracked slice tracker.
 [MASTER-PLAN §8](docs/plan/MASTER-PLAN.md#8-roadmap-l0l5) owns milestone gates,
-§1 owns feature scope, and §7 owns budgets. Verification covers 60 host x86_64
+§1 owns feature scope, and §7 owns budgets. Verification covers 62 host x86_64
 CTest targets in each of Release and ASan, ARM64 cross-build + `qemu-aarch64`,
 MSI Claw `1920x1200@120Hz` Wayland/GLES2, and `check-clean`.
 
@@ -187,6 +187,12 @@ through all endings, all original authoring/data workflows supported, every scre
 usable with each input method, device authority proven, budgets passed on VIM1S,
 and no proprietary material distributed. A release is never called “full parity”
 without the explicitly stated multiplayer scope qualification.
+
+## v1.0.3 — Media Portability, Movie Routing & SMAX Edge-Case Parity
+
+- Updated the installer marker; enabled optional Win32 `LoadLibraryExA` libav DLL loading without bundled codec DLLs. `mp3_unavailable` and `wve_unavailable` cover safe unavailable errors; built-in fallback decoders remain open.
+- Raised the WVE source limit to 64 MiB while retaining the 16 MiB FLC limit, fixing opening movies and Transcendence, Progenitor, and Time ending routing.
+- Hardened Progenitor victory and diplomacy rules, elimination and sunspot offer handling, legacy save lookup and export loss reporting, and borehole yields, with targeted regression tests.
 
 ## v1.0.2 — Stable QA Polish
 
