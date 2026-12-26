@@ -149,3 +149,15 @@ The 60-minute sustained thermal/memory soak under `L4-14`/`L5-07` is **Verified*
 - Sustained run: `3606s`, `291/291` iterations, `failures=0`, alternating live Panfrost Wayland GLES2 (`--data-dir ... --ruleset smax --render gles2 --ticks 180 --smart-ai --bugfix-rules`) with headless `--replay 300`. All `291/291` passed with `rc_gl=0`, `warn_gl=0`, `rc_rp=0`, and `digest_ok=1` (`bd2acc471cbbc983`).
 - `thermal_zone0`: `42.7 C` (`42700`) start, `44.4 C` (`44400`) peak, `39.7 C` (`39700`) end; iteration range `40.2–44.4 C`, zero thermal throttling.
 - Memory: `MemAvailable` `1597.3 MiB` (`1597336 KiB`) start, `1581.7 MiB` (`1581692 KiB`) end, transient minimum `745.5 MiB` (`745476 KiB`); `free -m` `Mem` used range `92–257 MiB` of `1935 MiB`, zero unbounded leak.
+
+## 9. v1.0.0 Stable Physical VIM1S Benchmarks (2026-12-26)
+
+Physical Khadas VIM1S (`aarch64` NEON), Chiron `--ruleset smac --bench-frames 120`:
+
+| Resolution | Classic | Enhanced | Ultra |
+| --- | --- | --- | --- |
+| `800×600` (4:3) | `138.17 FPS` (`7.24 ms`) | `131.09 FPS` (`7.63 ms`) | `87.43 FPS` (`11.44 ms`) |
+| `1024×768` (4:3) | `101.16 FPS` (`9.89 ms`) | `96.08 FPS` (`10.41 ms`) | `60.92 FPS` (`16.42 ms`) |
+| `1280×720` (16:9) | `83.36 FPS` (`12.00 ms`) | `79.31 FPS` (`12.61 ms`) | `52.99 FPS` (`18.87 ms`) |
+
+The 100%-revealed `--generate --reveal` stress panning run at `800×600` recorded Classic `57.03 FPS` · Enhanced `50.40 FPS` · Ultra `40.36 FPS`. `--version` reported `1.0.0`, and `--replay 60` returned digest `bd2acc471cbbc983`. Temporary `/tmp/smac-v100-bench` data was deleted immediately afterwards.
