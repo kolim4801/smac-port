@@ -706,18 +706,28 @@ static void draw_tri(const canvas *c, point a, point b, point d,
     int64_t ax = b.y - d.y, bx = d.y - a.y, dx = a.y - b.y;
     int64_t ay = d.x - b.x, by = a.x - d.x, dy = b.x - a.x;
     int64_t edge_width = max(abs(b.x - d.x), abs(b.y - d.y));
-    int force_land = paint->explored && (int)min(va.contour, min(vb.contour, vd.contour)) * 16 - 26 >= 996;
+    int is_hd = paint->graphics_mode >= 1u;
+    int is_explored = paint->explored;
+    int has_grid = (edge == 0 || edge == 3) && paint->grid;
+    int has_border = (paint->border_mask & (1u << edge)) != 0;
+    int has_cursor = paint->cursor != 0;
+    int has_hover = paint->hover != 0;
+    int has_edge_fx = has_grid || has_border || has_cursor || has_hover;
+    uint32_t edge_col = has_border ? paint->edges[edge] : 0u;
+    int all_sight_255 = is_hd && va.sight_w == 255 && vb.sight_w == 255 && vd.sight_w == 255;
+    int all_exp_255 = is_hd && is_explored && va.explored_w == 255 && vb.explored_w == 255 && vd.explored_w == 255;
+    int force_land = is_explored && (int)min(va.contour, min(vb.contour, vd.contour)) * 16 - 26 >= 996;
     terrain_plane up = {0}, vp = {0}, cp = {0}, rp = {0}, sp = {0}, ep = {0}, wp = {0};
-    if (paint->explored) {
+    if (is_explored) {
         up = attribute_plane(a, b, d, 27 * 256, bu * 256, du * 256, area, left, top);
         vp = attribute_plane(a, b, d, 27 * 256, bv * 256, dv * 256, area, left, top);
         cp = attribute_plane(a, b, d, va.contour * 16, vb.contour * 16, vd.contour * 16, area, left, top);
         rp = attribute_plane(a, b, d, va.rain, vb.rain, vd.rain, area, left, top);
         sp = attribute_plane(a, b, d, va.shade, vb.shade, vd.shade, area, left, top);
     }
-    if (paint->graphics_mode >= 1u) {
-        ep = attribute_plane(a, b, d, va.explored_w, vb.explored_w, vd.explored_w, area, left, top);
-        wp = attribute_plane(a, b, d, va.sight_w, vb.sight_w, vd.sight_w, area, left, top);
+    if (is_hd) {
+        if (!all_exp_255) ep = attribute_plane(a, b, d, va.explored_w, vb.explored_w, vd.explored_w, area, left, top);
+        if (!all_sight_255) wp = attribute_plane(a, b, d, va.sight_w, vb.sight_w, vd.sight_w, area, left, top);
     }
     for (int64_t y = top; y <= bottom; ++y) {
         int64_t x_lo = 0, x_hi = right - left;
@@ -753,59 +763,69 @@ static void draw_tri(const canvas *c, point a, point b, point d,
             dash = (dash + (unsigned)(x_lo % 6)) % 6u;
             u += x_lo * up.dx; v += x_lo * vp.dx; contour += x_lo * cp.dx;
             rain += x_lo * rp.dx; shade += x_lo * sp.dx;
-            explored += x_lo * ep.dx; sight += x_lo * wp.dx;
+            if (!all_exp_255) explored += x_lo * ep.dx;
+            if (!all_sight_255) sight += x_lo * wp.dx;
             int64_t wa = wa_row + x_lo * ax;
             for (int64_t x = left + x_lo; x <= left + x_hi; ++x, ++idx) {
                 if (terrain_pixel_writable(c, idx, c->sx + x, c->sy + y)) {
                     int outer = wa < edge_width, water = 0;
                     uint32_t color = SHROUD;
-                    if (paint->explored) {
+                    if (is_explored) {
                         int tu = (int)max(0, min(55, (u + 8388608) >> 24));
                         int tv = (int)max(0, min(55, (v + 8388608) >> 24));
                         color = terrain_color(paint, tu, tv, (int)(u >> 16), (int)(v >> 16), (int)((contour + 32768) >> 16),
                             (int)max(0, min(255, (rain + 32768) >> 16)),
                             (int)max(196, min(316, (shade + 32768) >> 16)), &water, force_land);
-                        if (paint->graphics_mode >= 1u) {
+                        if (is_hd && !all_sight_255) {
                             int sw = (int)max(0, min(255, (sight + 32768) >> 16));
-                            unsigned gray = ((color >> 24) * 77u + ((color >> 16) & 255u) * 150u +
-                                             ((color >> 8) & 255u) * 29u) >> 8;
-                            uint32_t slate = ((gray * 3u / 5u) << 24) | ((gray * 3u / 4u) << 16) |
-                                             (min(255u, gray + 32u) << 8) | 255u;
-                            color = mix_rgba(color, slate, (255 - sw) * 3 / 4);
+                            if (sw < 255) {
+                                unsigned gray = ((color >> 24) * 77u + ((color >> 16) & 255u) * 150u +
+                                                 ((color >> 8) & 255u) * 29u) >> 8;
+                                uint32_t slate = ((gray * 3u / 5u) << 24) | ((gray * 3u / 4u) << 16) |
+                                                 (min(255u, gray + 32u) << 8) | 255u;
+                                color = mix_rgba(color, slate, (255 - sw) * 3 / 4);
+                            }
                         }
-                        if (outer && (edge == 0 || edge == 3) && paint->grid)
-                            color = mix_rgba(color, 0x04080EFFu, water ? 14 : 44);
-                        if (outer && (paint->border_mask & (1u << edge))) {
-                            if (dash < 3) color = paint->edges[edge];
-                            else if (dash == 3) color = mix_rgba(color, 0x04080EFFu, 112);
+                        if (outer && has_edge_fx) {
+                            if (has_grid) color = mix_rgba(color, 0x04080EFFu, water ? 14 : 44);
+                            if (has_border) {
+                                if (dash < 3) color = edge_col;
+                                else if (dash == 3) color = mix_rgba(color, 0x04080EFFu, 112);
+                            }
                         }
-                    } else if (outer && (edge == 0 || edge == 3) && paint->grid) color = SHROUD_GRID;
-                    if (paint->graphics_mode >= 1u) {
-                        int ew = paint->explored ? (int)max(0, min(255, (explored + 32768) >> 16)) : 0;
-                        if (ew < 255) {
-                            uint32_t h = (uint32_t)(c->sx + x) * 374761393u + (uint32_t)(c->sy + y) * 668265263u;
-                            h ^= h >> 13; h *= 1274126177u; h ^= h >> 16;
-                            uint32_t shroud = (h & 1023u) == 0u ? 0x7987B5FFu : 0x040712FFu;
-                            color = mix_rgba(shroud, color, ew + (ew >> 7));
+                    } else if (outer && has_edge_fx && has_grid) color = SHROUD_GRID;
+                    if (is_hd) {
+                        if (!all_exp_255) {
+                            int ew = is_explored ? (int)max(0, min(255, (explored + 32768) >> 16)) : 0;
+                            if (ew < 255) {
+                                uint32_t h = (uint32_t)(c->sx + x) * 374761393u + (uint32_t)(c->sy + y) * 668265263u;
+                                h ^= h >> 13; h *= 1274126177u; h ^= h >> 16;
+                                uint32_t shroud = (h & 1023u) == 0u ? 0x7987B5FFu : 0x040712FFu;
+                                color = mix_rgba(shroud, color, ew + (ew >> 7));
+                            }
                         }
-                        if (paint->explored && (paint->border_mask & (1u << edge)) &&
+                        if (has_border && is_explored &&
                             wa >= edge_width && wa < edge_width * 2)
-                            color = mix_rgba(color, paint->edges[edge], 48);
+                            color = mix_rgba(color, edge_col, 48);
                     }
-                    if (outer && paint->cursor) color = paint->cursor;
-                    if (outer && paint->hover) color = mix_rgba(color, paint->hover, 115);
+                    if (outer && has_edge_fx) {
+                        if (has_cursor) color = paint->cursor;
+                        if (has_hover) color = mix_rgba(color, paint->hover, 115);
+                    }
                     c->fb[idx] = color;
                     if (!c->anim_only && c->write_zrow) c->zrow[idx] = c->row;
                 }
                 wa += ax;
                 if (++dash == 6u) dash = 0u;
                 u += up.dx; v += vp.dx; contour += cp.dx; rain += rp.dx; shade += sp.dx;
-                explored += ep.dx; sight += wp.dx;
+                if (!all_exp_255) explored += ep.dx;
+                if (!all_sight_255) sight += wp.dx;
         }
         }
         wa_row += ay; wb_row += by; wd_row += dy;
         up.row += up.dy; vp.row += vp.dy; cp.row += cp.dy; rp.row += rp.dy; sp.row += sp.dy;
-        ep.row += ep.dy; wp.row += wp.dy;
+        if (!all_exp_255) ep.row += ep.dy;
+        if (!all_sight_255) wp.row += wp.dy;
     }
 }
 void smac_iso_draw_tile_preview(const smac_world *w, smac_iso_assets *assets,
