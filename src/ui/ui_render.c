@@ -502,6 +502,7 @@ static void draw_minimap_interior(canvas c, smac_ui_rect r, const smac_world *w,
             build_cache = c.assets->minimap_cache && need <= c.assets->minimap_cap;
         }
     }
+    const uint8_t *sight = (f && c.assets) ? smac_iso_get_sight_map(w, c.assets, f) : NULL;
     for (int32_t y = build_cache ? 0 : y_start; !cached && y < (build_cache ? height : y_end); ++y) {
         int32_t ty = (int32_t)((uint64_t)y * rows / height);
         int32_t odd = ty & 1;
@@ -512,7 +513,10 @@ static void draw_minimap_interior(canvas c, smac_ui_rect r, const smac_world *w,
             uint32_t color = 0x06080CFFu;
             if (!f || smac_world_tile_visible(w, tx, ty, f)) {
                 const smac_sim_tile *t = smac_world_tile_at_const(w, tx, ty);
-                int in_sight = !f || smac_world_tile_in_sight(w, tx, ty, f);
+                size_t tile_idx;
+                int in_sight = !f || (sight ?
+                    (!smac_world_tile_index(w, tx, ty, &tile_idx) && sight[tile_idx]) :
+                    smac_world_tile_in_sight(w, tx, ty, f));
                 color = t->altitude_level <= 1 ? 0x122646FFu :
                         t->altitude_level == 2 ? 0x1B395EFFu :
                         (in_sight && (t->items & SMAC_ITEM_FUNGUS)) ? 0x6E2C36FFu :
@@ -1727,7 +1731,20 @@ static void draw_base_map(canvas c, const smac_ui_layout *lay, const smac_ui_sta
     mcam.anim_tick = ui->anim_tick;
     int32_t tw = mcam.tile_w, th = mcam.tile_h;
     smac_iso_draw_rect(c.fb, c.vw, c.vh, box.x, box.y, box.w, box.h, 0x020704FFu);
-    uint32_t *mini_fb = malloc((size_t)mw * mh * sizeof(uint32_t));
+    size_t need = (size_t)mw * mh;
+    uint32_t *mini_fb = NULL;
+    if (c.assets) {
+        if (need > c.assets->mini_fb_cap) {
+            uint32_t *pixels = realloc(c.assets->mini_fb, need * sizeof *pixels);
+            if (pixels) {
+                c.assets->mini_fb = pixels;
+                c.assets->mini_fb_cap = need;
+            }
+        }
+        if (need <= c.assets->mini_fb_cap) mini_fb = c.assets->mini_fb;
+    } else {
+        mini_fb = malloc(need * sizeof *mini_fb);
+    }
     int rendered = mini_fb && !smac_iso_render_world(w, c.assets, &mcam, b->faction_id,
                                                     b->x, b->y, mini_fb, mw, mh);
     if (rendered) {
@@ -1754,7 +1771,7 @@ static void draw_base_map(canvas c, const smac_ui_layout *lay, const smac_ui_sta
                        (size_t)(right - left + 1) * sizeof *mini_fb);
         }
     }
-    free(mini_fb);
+    if (!c.assets) free(mini_fb);
     for (uint8_t i = 0; i < SMAC_SIM_BASE_RADIUS_TILES; ++i) {
         smac_ui_rect r = lay->base_slots[i];
         int32_t cx = r.x + r.w / 2, cy = r.y + r.h / 2, dx, dy;
@@ -2822,14 +2839,29 @@ static int render_split_map(canvas c, const smac_ui_state *ui, const smac_world 
 {
     unsigned left_w = c.vw / 2u;
     unsigned right_w = c.vw - left_w;
-    uint32_t *tmp_fb = calloc((size_t)right_w * c.vh, sizeof *tmp_fb);
+    if (left_w > right_w) return -1;
+    size_t need = (size_t)right_w * c.vh;
+    uint32_t *tmp_fb = NULL;
+    if (c.assets) {
+        if (need > c.assets->split_fb_cap) {
+            uint32_t *pixels = realloc(c.assets->split_fb, need * sizeof *pixels);
+            if (pixels) {
+                c.assets->split_fb = pixels;
+                c.assets->split_fb_cap = need;
+            }
+        }
+        if (need <= c.assets->split_fb_cap) tmp_fb = c.assets->split_fb;
+    } else {
+        tmp_fb = calloc(need, sizeof *tmp_fb);
+    }
     if (!tmp_fb) return -1;
+    memset(tmp_fb, 0, need * sizeof *tmp_fb);
 
     smac_iso_camera left_cam = *base_cam;
     left_cam.hover_valid = 0;
     if (smac_iso_render_world(w, c.assets, &left_cam, left_viewer,
                               ui->cursor_x, ui->cursor_y, tmp_fb, left_w, c.vh)) {
-        free(tmp_fb);
+        if (!c.assets) free(tmp_fb);
         return -1;
     }
     if (base_cam->graphics_mode >= 2u)
@@ -2896,7 +2928,7 @@ static int render_split_map(canvas c, const smac_ui_state *ui, const smac_world 
     memset(tmp_fb, 0, (size_t)right_w * c.vh * sizeof *tmp_fb);
     if (smac_iso_render_world(w, c.assets, &right_cam, right_viewer,
                               right_cursor_x, right_cursor_y, tmp_fb, right_w, c.vh)) {
-        free(tmp_fb);
+        if (!c.assets) free(tmp_fb);
         return -1;
     }
     c.assets->last_frame_has_water_anim |= water_anim;
@@ -2910,7 +2942,7 @@ static int render_split_map(canvas c, const smac_ui_state *ui, const smac_world 
     for (unsigned y = 0; y < c.vh; ++y)
         memcpy(c.fb + (size_t)y * c.vw + left_w, tmp_fb + (size_t)y * right_w,
                right_w * sizeof *tmp_fb);
-    free(tmp_fb);
+    if (!c.assets) free(tmp_fb);
 
     *right_id_out = right_id;
     return 0;

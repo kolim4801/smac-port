@@ -569,6 +569,20 @@ void smac_iso_assets_free_extra(smac_iso_assets *a)
 {
     if (!a)
         return;
+    free(a->sight_map);
+    free(a->sub_detect_map);
+    free(a->mini_fb);
+    free(a->split_fb);
+    free(a->fx_sites_x);
+    free(a->fx_sites_y);
+    free(a->fx_sites_kind);
+    a->sight_map = a->sub_detect_map = NULL;
+    a->mini_fb = a->split_fb = NULL;
+    a->fx_sites_x = a->fx_sites_y = NULL;
+    a->fx_sites_kind = NULL;
+    a->sight_map_cap = a->sub_detect_cap = a->mini_fb_cap = a->split_fb_cap = 0;
+    a->fx_sites_count = a->fx_sites_cap = 0;
+    a->sight_valid = a->sub_detect_valid = a->fx_valid = a->entity_grid_valid = 0;
     free(a->bloom_buf_a);
     free(a->bloom_buf_b);
     a->bloom_buf_a = a->bloom_buf_b = NULL;

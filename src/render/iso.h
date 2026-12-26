@@ -263,7 +263,32 @@ typedef struct smac_iso_assets {
     int32_t *tile_base_scratch;
     int32_t *tile_unit_scratch;
     size_t tile_cap;
+    uint64_t entity_grid_hash;
+    uint8_t entity_grid_viewer;
+    uint32_t entity_grid_hide_unit;
+    uint8_t entity_grid_valid;
     uint8_t scratch_enabled;
+    uint8_t *sight_map;
+    size_t sight_map_cap;
+    uint64_t sight_world_hash;
+    uint8_t sight_viewer;
+    uint8_t sight_valid;
+    uint8_t *sub_detect_map;
+    size_t sub_detect_cap;
+    uint64_t sub_detect_world_hash;
+    uint8_t sub_detect_viewer;
+    uint8_t sub_detect_valid;
+    uint32_t *mini_fb;
+    size_t mini_fb_cap;
+    uint32_t *split_fb;
+    size_t split_fb_cap;
+    int32_t *fx_sites_x;
+    int32_t *fx_sites_y;
+    uint8_t *fx_sites_kind;
+    size_t fx_sites_count, fx_sites_cap;
+    uint64_t fx_world_hash;
+    uint8_t fx_viewer;
+    uint8_t fx_valid;
     uint32_t *terrain_fb;
     int32_t *terrain_zrow;
     size_t terrain_fb_cap;
@@ -385,6 +410,8 @@ int smac_iso_prebake_idle_unit(const smac_world *w, smac_iso_assets *assets,
                                const smac_iso_camera *cam, uint8_t viewer_faction, unsigned vw, unsigned vh);
 void smac_iso_prewarm_fonts(smac_iso_assets *assets);
 uint64_t smac_iso_world_terrain_hash(const smac_world *w, uint8_t viewer_faction);
+const uint8_t *smac_iso_get_sight_map(const smac_world *w, smac_iso_assets *assets,
+                                      uint8_t viewer_faction);
 /* Renders the isometric world from viewer_faction's perspective (0 = full observer).
  * Unexplored tiles render as flat shroud (zero elevation); explored tiles outside active sight render dimmed static natural terrain only
  * (suppressing live units, bases, mutable improvements, and rival borders; L2 terrain is static, per-faction terraforming snapshots arrive in L3). */
