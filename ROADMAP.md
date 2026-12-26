@@ -188,6 +188,10 @@ usable with each input method, device authority proven, budgets passed on VIM1S,
 and no proprietary material distributed. A release is never called “full parity”
 without the explicitly stated multiplayer scope qualification.
 
+## v0.6.0 — Clean-room Feature Hooks
+
+Design Workshop supports rename, preview, queue switching and the live `NEEDS PROTOTYPE (+50%)` indicator. Orders support unit upgrades, 100% crawler cash-in, artifact link and cash-in, and Psi Gate; disbanding recovers 50% of mineral cost. Bases gain Sell Facility (once per turn) and Nerve Stapling (10 turns). Deep Pressure Hull provides submarine stealth, and all 13 remaining Secret Project hooks are implemented. All four orbital satellites are repeatable, with a 50% Space Elevator build/hurry discount and Defense Pod interception. Native save format v12 loads v4–v11 saves.
+
 ## v0.5.0 — Cinematic HD-2D Graphics
 
 Shipped the Cinematic HD-2D graphics overhaul and clean-room external HD pack loader. Physical Khadas VIM1S Ultra benchmarks exceeded 60 FPS at `800×600` and `1024×768`; at `1280×720`, Ultra measured `53.37 FPS`.

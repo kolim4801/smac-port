@@ -31,6 +31,12 @@ Both formats support verified decoding and bit-exact lossless export.
 
 - **v0.3.1 Plan-10:** Supply crawler convoy orders (`SMAC_ORDER_CONVOY_NUTRIENTS/MINERALS/ENERGY`), yield preview in Orders, `C` stack glyph, `smart_ai` automation, and native save validation.
 
+## What's New in v0.6.0
+
+- Clean-room Design Workshop rename, preview and queue switching, with a live `NEEDS PROTOTYPE (+50%)` indicator; Orders unit upgrades, 100% crawler cash-in, artifact link and cash-in, and Psi Gate; unit disband recovers 50% of mineral cost.
+- Base Sell Facility (once per turn) and Nerve Stapling (10 turns); Deep Pressure Hull submarine stealth; all 13 remaining Secret Project hooks.
+- All four repeatable orbital satellites, including the Space Elevator's 50% build/hurry discount and Defense Pod interception; native save format v12 loads v4–v11 saves.
+
 ## What's New in v0.5.0
 
 - **Cinematic HD-2D Graphics Overhaul:** Three live presets via `--graphics classic|enhanced|ultra`, `[video] graphics_mode` in `smacport.ini`, Preferences row 14 "Graphics", and the **`F10`** hotkey.
