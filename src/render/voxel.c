@@ -5,6 +5,7 @@
 #include <float.h>
 #include <math.h>
 #include <stdlib.h>
+#include <string.h>
 
 enum { MAX_PARTS = 8, CACHE_PIXEL_BUDGET = 1024 * 1024, MAX_SSAA_DIM = 256 };
 
@@ -337,10 +338,21 @@ static void downsample_2x(uint32_t *rgba, const uint32_t *ss_rgba, size_t w, siz
     }
 }
 
+/* Scratch capacities are measured in bytes. */
+static void *grow_scratch(void *buf, size_t *cap, size_t bytes)
+{
+    if (*cap >= bytes)
+        return buf;
+    void *grown = realloc(buf, bytes);
+    if (grown)
+        *cap = bytes;
+    return grown;
+}
+
 static int rasterize_parts(const smac_voxel_part *parts, size_t part_count,
                            uint32_t frame_index, float yaw_deg, uint32_t faction_rgb,
                            uint16_t sprite_w, uint16_t sprite_h, uint8_t quality,
-                           smac_voxel_sprite *out)
+                           smac_voxel_sprite *out, smac_voxel_cache *scratch)
 {
     if (!out || !has_model_frame(parts[0].cvr, frame_index) ||
         sprite_w < SMAC_VOXEL_MIN_SPRITE_DIM || sprite_w > SMAC_VOXEL_MAX_SPRITE_DIM ||
@@ -389,10 +401,18 @@ static int rasterize_parts(const smac_voxel_part *parts, size_t part_count,
     if (object_count > SMAC_CVR_MAX_OBJECTS) {
         if (object_count > SIZE_MAX / sizeof(*slices_heap))
             return -1;
-        slices_heap = malloc(object_count * sizeof(*slices_heap));
-        if (!slices_heap)
-            return -1;
-        slices = slices_heap;
+        size_t bytes = object_count * sizeof(*slices_heap);
+        if (scratch) {
+            slices = grow_scratch(scratch->scratch_slices, &scratch->scratch_slices_cap, bytes);
+            if (!slices)
+                return -1;
+            scratch->scratch_slices = slices;
+        } else {
+            slices_heap = malloc(bytes);
+            if (!slices_heap)
+                return -1;
+            slices = slices_heap;
+        }
     }
 
     size_t total_voxels = 0, slice_count = 0;
@@ -426,10 +446,18 @@ static int rasterize_parts(const smac_voxel_part *parts, size_t part_count,
     if (!total_voxels || total_voxels > SIZE_MAX / sizeof(proj_rec))
         goto fail;
     if (total_voxels > sizeof proj_stack / sizeof proj_stack[0]) {
-        proj_heap = malloc(total_voxels * sizeof(*proj_heap));
-        if (!proj_heap)
-            goto fail;
-        proj_buf = proj_heap;
+        size_t bytes = total_voxels * sizeof(*proj_heap);
+        if (scratch) {
+            proj_buf = grow_scratch(scratch->scratch_proj, &scratch->scratch_proj_cap, bytes);
+            if (!proj_buf)
+                goto fail;
+            scratch->scratch_proj = proj_buf;
+        } else {
+            proj_heap = malloc(bytes);
+            if (!proj_heap)
+                goto fail;
+            proj_buf = proj_heap;
+        }
     }
 
     ensure_trig_lut();
@@ -502,16 +530,33 @@ static int rasterize_parts(const smac_voxel_part *parts, size_t part_count,
     if (!rgba)
         goto fail;
     if (samples == 2) {
-        ss_rgba = calloc(pixels, sizeof(*ss_rgba));
+        if (scratch) {
+            size_t bytes = pixels * sizeof(*ss_rgba);
+            ss_rgba = grow_scratch(scratch->scratch_ss, &scratch->scratch_ss_cap, bytes);
+            if (ss_rgba) {
+                scratch->scratch_ss = ss_rgba;
+                memset(ss_rgba, 0, bytes);
+            }
+        } else {
+            ss_rgba = calloc(pixels, sizeof(*ss_rgba));
+        }
         if (!ss_rgba)
             goto fail;
     }
     uint32_t *render_rgba = ss_rgba ? ss_rgba : rgba;
     if (pixels > sizeof zbuf_stack / sizeof zbuf_stack[0]) {
-        zbuf_heap = malloc(pixels * sizeof(*zbuf_heap));
-        if (!zbuf_heap)
-            goto fail;
-        zbuf = zbuf_heap;
+        size_t bytes = pixels * sizeof(*zbuf_heap);
+        if (scratch) {
+            zbuf = grow_scratch(scratch->scratch_zbuf, &scratch->scratch_zbuf_cap, bytes);
+            if (!zbuf)
+                goto fail;
+            scratch->scratch_zbuf = zbuf;
+        } else {
+            zbuf_heap = malloc(bytes);
+            if (!zbuf_heap)
+                goto fail;
+            zbuf = zbuf_heap;
+        }
     }
     for (size_t i = 0; i < pixels; ++i)
         zbuf[i] = -FLT_MAX;
@@ -564,7 +609,8 @@ static int rasterize_parts(const smac_voxel_part *parts, size_t part_count,
         apply_crevice_ao(ss_rgba, zbuf, rw, rh, threshold);
         downsample_2x(rgba, ss_rgba, sprite_w, sprite_h);
     }
-    free(ss_rgba);
+    if (!scratch)
+        free(ss_rgba);
     free(zbuf_heap);
     free(proj_heap);
     free(slices_heap);
@@ -578,7 +624,8 @@ static int rasterize_parts(const smac_voxel_part *parts, size_t part_count,
     return 0;
 
 fail:
-    free(ss_rgba);
+    if (!scratch)
+        free(ss_rgba);
     free(rgba);
     free(zbuf_heap);
     free(proj_heap);
@@ -602,7 +649,7 @@ int smac_voxel_rasterize_ex(const smac_cvr *cvr, uint32_t frame_index,
 {
     const smac_voxel_part part = {.cvr = cvr};
     return rasterize_parts(&part, 1, frame_index, yaw_deg, faction_rgb,
-                           sprite_w, sprite_h, quality, out);
+                           sprite_w, sprite_h, quality, out, NULL);
 }
 
 int smac_voxel_rasterize_composite(const smac_voxel_part *parts, size_t part_count,
@@ -623,7 +670,7 @@ int smac_voxel_rasterize_composite_ex(const smac_voxel_part *parts, size_t part_
     if (!valid_parts(parts, part_count))
         return -1;
     return rasterize_parts(parts, part_count, frame_index, yaw_deg, faction_rgb,
-                           sprite_w, sprite_h, quality, out);
+                           sprite_w, sprite_h, quality, out, NULL);
 }
 
 void smac_voxel_cache_init(smac_voxel_cache *c)
@@ -638,6 +685,10 @@ void smac_voxel_cache_free(smac_voxel_cache *c)
         return;
     for (size_t i = 0; i < SMAC_VOXEL_CACHE_CAPACITY; ++i)
         smac_voxel_sprite_free(&c->entries[i].sprite);
+    free(c->scratch_slices);
+    free(c->scratch_proj);
+    free(c->scratch_ss);
+    free(c->scratch_zbuf);
     smac_voxel_cache_init(c);
 }
 
@@ -744,7 +795,7 @@ static const smac_voxel_sprite *cache_get_parts(smac_voxel_cache *c, uint64_t mo
 
     smac_voxel_sprite tmp = {0};
     if (rasterize_parts(parts, part_count, frame_index, (float)facing_octant * 45.0f,
-                        faction_rgb, sprite_w, sprite_h, quality, &tmp) != 0)
+                        faction_rgb, sprite_w, sprite_h, quality, &tmp, c) != 0)
         return NULL;
     size_t slot = unused == SMAC_VOXEL_CACHE_CAPACITY ? oldest : unused;
     smac_voxel_cache_entry *entry = &c->entries[slot];

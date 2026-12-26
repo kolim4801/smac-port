@@ -107,6 +107,7 @@ int smac_platform_run(const smac_platform_cfg *cfg, uint32_t *ticks_run)
   uint32_t *out = ticks_run != NULL ? ticks_run : &sink;
   int quit = 0;
   int fast_vsync_frames = 0;
+  double next_deadline = 0.0;
   double last;
 
   *out = 0;
@@ -176,16 +177,25 @@ int smac_platform_run(const smac_platform_cfg *cfg, uint32_t *ticks_run)
       if (cfg->present_vsync) {
         /* Guard against a driver reporting vsync without blocking. */
         if (frame_dur < display_dt * 0.75) {
-          if (fast_vsync_frames < 4)
+          if (fast_vsync_frames < 2)
             fast_vsync_frames++;
         } else {
           fast_vsync_frames = 0;
         }
       }
-      if (!cfg->present_vsync || fast_vsync_frames >= 4) {
+      if (!cfg->present_vsync || fast_vsync_frames >= 2) {
         double target_dt = cfg->present_vsync ? display_dt : tl.dt;
-        double target_end = frame_start + target_dt;
+        if (next_deadline <= 0.0 || frame_start - next_deadline > target_dt * 2.0)
+          next_deadline = frame_start + target_dt;
+        else
+          next_deadline += target_dt;
+        double target_end = next_deadline;
         double leftover = target_end - smac_platform_now_s();
+        if (leftover > target_dt * 2.0) {
+          next_deadline = frame_start + target_dt;
+          target_end = next_deadline;
+          leftover = target_dt;
+        }
         if (leftover > 0.0025)
           SDL_Delay((Uint32)((leftover - 0.0015) * 1000.0));
         double spin_start = smac_platform_now_s();
@@ -193,6 +203,8 @@ int smac_platform_run(const smac_platform_cfg *cfg, uint32_t *ticks_run)
         if (target_end < spin_limit)
           spin_limit = target_end;
         while (smac_platform_now_s() < spin_limit) { /* short sub-ms tail */ }
+      } else {
+        next_deadline = 0.0;
       }
     }
   }

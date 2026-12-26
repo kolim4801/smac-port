@@ -836,7 +836,7 @@ int smac_ui_tick_camera(smac_ui_state *ui, const smac_world *w) {
     if (ui->cam_zoom_tw > 0.0f) {
         float target = (float)(ui->cam.tile_w ? ui->cam.tile_w : SMAC_ISO_DEFAULT_TILE_W);
         ui->cam_zoom_tw += (target - ui->cam_zoom_tw) * 0.38f;
-        if (fabsf(ui->cam_zoom_tw - target) < 2.0f) {
+        if (fabsf(ui->cam_zoom_tw - target) < 1.0f) {
             ui->cam_zoom_tw = 0.0f;
             ui->cam_zoom_base_tw = 0u;
             dirty = 1;
@@ -847,8 +847,8 @@ int smac_ui_tick_camera(smac_ui_state *ui, const smac_world *w) {
     if (ui->cam_glide_x != 0.0f || ui->cam_glide_y != 0.0f) {
         ui->cam_glide_x *= 0.76f;
         ui->cam_glide_y *= 0.76f;
-        if (fabsf(ui->cam_glide_x) < 0.5f) ui->cam_glide_x = 0.0f;
-        if (fabsf(ui->cam_glide_y) < 0.5f) ui->cam_glide_y = 0.0f;
+        if (fabsf(ui->cam_glide_x) < 0.25f) ui->cam_glide_x = 0.0f;
+        if (fabsf(ui->cam_glide_y) < 0.25f) ui->cam_glide_y = 0.0f;
         dirty = 1;
     }
     if (ui->cam_glide_x == 0.0f && ui->cam_glide_y == 0.0f &&
@@ -858,8 +858,8 @@ int smac_ui_tick_camera(smac_ui_state *ui, const smac_world *w) {
         pan_float(ui, w, ui->cam_vel_x, ui->cam_vel_y);
         ui->cam_vel_x *= 0.80f;
         ui->cam_vel_y *= 0.80f;
-        if (fabsf(ui->cam_vel_x) < 0.5f) ui->cam_vel_x = 0.0f;
-        if (fabsf(ui->cam_vel_y) < 0.5f) ui->cam_vel_y = 0.0f;
+        if (fabsf(ui->cam_vel_x) < 0.25f) ui->cam_vel_x = 0.0f;
+        if (fabsf(ui->cam_vel_y) < 0.25f) ui->cam_vel_y = 0.0f;
         dirty = 1;
     }
     return dirty;

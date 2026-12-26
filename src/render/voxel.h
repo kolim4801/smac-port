@@ -68,6 +68,14 @@ typedef struct smac_voxel_cache {
     smac_voxel_cache_entry entries[SMAC_VOXEL_CACHE_CAPACITY];
     uint64_t tick;
     size_t count;
+    void *scratch_slices;
+    size_t scratch_slices_cap;
+    void *scratch_proj;
+    size_t scratch_proj_cap;
+    uint32_t *scratch_ss;
+    size_t scratch_ss_cap;
+    float *scratch_zbuf;
+    size_t scratch_zbuf_cap;
 } smac_voxel_cache;
 
 void smac_voxel_cache_init(smac_voxel_cache *c);
