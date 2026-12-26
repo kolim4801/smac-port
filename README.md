@@ -5,7 +5,7 @@ Crossfire** expansion, targeting **Linux (x86_64/ARM64), Windows x64 (`mingw-w64
 and macOS arm64 (`sdl2-compat`)**. Pure C11 and SDL2, with CMake/Ninja. Minimum
 Linux hardware target: **Khadas VIM1S**, using GLES2 or software rendering.
 
-**Status (v0.5.0).** All 10 core C11 modules (`core`, `platform`,
+**Status (v1.0.0 — Stable).** All 10 core C11 modules (`core`, `platform`,
 `render`, `input`, `vfs`, `fmt`, `rules`, `sim`, `ui`, `audio`) plus the companion
 `smac_net` static library (`pbem`, `net_mp`, `net_client`, `net_host`, `matchmaker`) are implemented.
 Verification for `v0.3.0`:
@@ -30,6 +30,18 @@ Both formats support verified decoding and bit-exact lossless export.
 **Hardware acceptance:** The `v0.2.5` physical VIM1S owner `test_perf_l2` run recorded `frame_p50=5.05-5.07ms`, `frame_p95=8.64-8.66ms`, `voxel_kib=147.7`, and `rss_mib=42.3` before review-gate polishes. The `v0.2.2` 10-minute / `607s` sustained run recorded `43.8 -> 44.1 C`, peak `44.4 C`, and `94 -> 123 MB` of `1935 MB` RAM. The `v0.3.1` (`e7e85a5`) 60-minute physical VIM1S thermal/memory soak under `L4-14`/`L5-07` is **Verified**: `3606s`, `291/291` passes, zero failures, peak `44.4 C`, and no thermal throttling or unbounded memory leak. See [VIM1S evidence](docs/VIM1S.md).
 
 - **v0.3.1 Plan-10:** Supply crawler convoy orders (`SMAC_ORDER_CONVOY_NUTRIENTS/MINERALS/ENERGY`), yield preview in Orders, `C` stack glyph, `smart_ai` automation, and native save validation.
+
+## What's New in v1.0.0 (Stable)
+
+- **Original SMAC/SMAX Parity Hardening (20 Audit Rounds):** Tree Farm and Hybrid Forest forest yields and independent/combined terraforming eco-damage reduction; Research Hospital and Nanohospital `+25%` psych, `-1` drone and cumulative genetic plague casualty halving; Genejack Factory `#RULES[11]` drones and mind-control vulnerability; Punishment Sphere mind-control resistance; Space Elevator `+100%` Economy at its host base; Clinical Immortality `+1` Talent at every base. Terrain rules include `#HELPTERRALAND2` rocky+mine+road (`+3`) and mine on mineral resource (`+1` extra), `#HELPTERRASEA2` `#RULES[57]` (`EcoEng2`) sea mining platform bonus, `#RULES[46]` forest-harvest minerals, `#RULES[26]` rough-vs-mobile defense, and `#RULES[53..55]` 2-resource caps (including Thermal Boreholes) before lifting techs.
+- **Smoothness Overhaul (20 Rounds):** Non-blocking vsync guard tightened to 2 frames with a phase-preserving deadline accumulator; gentler zoom (`1.0px`), glide (`0.25px`) and velocity (`0.25px`) settle tails; zero-alloc reusable `smac_voxel_cache` bake scratch buffers; cached `sight_map`, pooled `sub_detect_map`, `mini_fb`, `split_fb` and cached entity grid.
+- **Lossless Performance Overhaul (20 Rounds, zero quality loss):** `draw_tri()` invariant hoisting and dead fog/shroud/edge-FX skipping; division-free `postfx_scale`, `any_bloom` empty-pass skip, non-vignette row fast path, sight-map particles and 4-thread Linux `postfx` pool (`Threads::Threads`); native `SDL_PIXELFORMAT_RGBA8888` streaming uploads with automatic `RGBA32` fallback, skipping CPU byte-swaps; `soft.c` LUT shader mode 1 and division-free mode 2; `iso_text.c` opaque direct-write row fills.
+- **x86_64 real-Chiron, `1024×768` (`--bench-frames 120`):** Classic `4.25ms (235 FPS)` → `3.22ms (311 FPS)` (`+32%`) · Enhanced `5.20ms (192 FPS)` → `4.25ms (236 FPS)` (`+23%`) · Ultra `9.72ms (103 FPS)` → `6.46ms (155 FPS)` (`+51%`).
+- Linux `x86_64` Release: `1.0.0`, `0` warnings, `check-clean: clean`, `--replay 60` `bd2acc471cbbc983`; ASan/UBSan/LSan `7/7` targeted render/UI/parity/smoothness tests PASS (`0` leaks, `0` errors).
+- Physical Khadas VIM1S (`aarch64` NEON): `1.0.0`, `0`-warning cross-build, `--replay 60` `bd2acc471cbbc983`.
+- Windows `x64` (`mingw-w64` + Wine): `1.0.0`, `0`-warning cross-build, Wine `--version` `1.0.0` and `--headless --replay 10` `bd2acc471cbbc983`.
+- macOS `arm64` (`AppleClang 21.0` + `sdl2-compat 2.32.74`): `1.0.0`, `0`-warning build, `--replay 60` `bd2acc471cbbc983`.
+- Release installer/bundle QA (`tools/package-release.sh`): extracted clean tarball, verified `LICENSE`/`LEGAL.md`/`README.md`, zero proprietary files, `SHA256SUMS` verified, `--replay 10` `bd2acc471cbbc983`, clean missing-data exit, and 5-tick read-only owner-data boot with zero owner-file mutations.
 
 ## What's New in v0.6.0
 

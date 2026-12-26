@@ -29,21 +29,39 @@ struct soft_state {
   int vsync_active;
 };
 
-static uint8_t s1_lut_val(unsigned v)
-{
-  return v < 128u ? (uint8_t)(v * 90u / 100u)
-                  : (uint8_t)(v + (255u - v) * 10u / 100u);
-}
+static const uint8_t s1_lut[256] = {
+    0,   0,   1,   2,   3,   4,   5,   6,   7,   8,   9,   9,  10,  11,  12,  13,
+   14,  15,  16,  17,  18,  18,  19,  20,  21,  22,  23,  24,  25,  26,  27,  27,
+   28,  29,  30,  31,  32,  33,  34,  35,  36,  36,  37,  38,  39,  40,  41,  42,
+   43,  44,  45,  45,  46,  47,  48,  49,  50,  51,  52,  53,  54,  54,  55,  56,
+   57,  58,  59,  60,  61,  62,  63,  63,  64,  65,  66,  67,  68,  69,  70,  71,
+   72,  72,  73,  74,  75,  76,  77,  78,  79,  80,  81,  81,  82,  83,  84,  85,
+   86,  87,  88,  89,  90,  90,  91,  92,  93,  94,  95,  96,  97,  98,  99,  99,
+  100, 101, 102, 103, 104, 105, 106, 107, 108, 108, 109, 110, 111, 112, 113, 114,
+  140, 141, 142, 143, 144, 145, 146, 147, 147, 148, 149, 150, 151, 152, 153, 154,
+  155, 156, 156, 157, 158, 159, 160, 161, 162, 163, 164, 165, 165, 166, 167, 168,
+  169, 170, 171, 172, 173, 174, 174, 175, 176, 177, 178, 179, 180, 181, 182, 183,
+  183, 184, 185, 186, 187, 188, 189, 190, 191, 192, 192, 193, 194, 195, 196, 197,
+  198, 199, 200, 201, 201, 202, 203, 204, 205, 206, 207, 208, 209, 210, 210, 211,
+  212, 213, 214, 215, 216, 217, 218, 219, 219, 220, 221, 222, 223, 224, 225, 226,
+  227, 228, 228, 229, 230, 231, 232, 233, 234, 235, 236, 237, 237, 238, 239, 240,
+  241, 242, 243, 244, 245, 246, 246, 247, 248, 249, 250, 251, 252, 253, 254, 255,
+};
 
 static uint32_t apply_soft_shader_px(uint32_t px, unsigned x, unsigned y,
                                      uint8_t mode)
 {
   unsigned r = px >> 24, g = (px >> 16) & 255u, b = (px >> 8) & 255u;
   if (mode == 1) {
-    r = s1_lut_val(r); g = s1_lut_val(g); b = s1_lut_val(b);
+    r = s1_lut[r]; g = s1_lut[g]; b = s1_lut[b];
   } else if (mode == 2) {
     unsigned scale = (y & 1u) ? 199u : (x % 3u == 0u ? 240u : 255u);
-    r = (r * scale + 127u) / 255u; g = (g * scale + 127u) / 255u; b = (b * scale + 127u) / 255u;
+    unsigned p = r * scale + 128u;
+    r = (p + (p >> 8)) >> 8;
+    p = g * scale + 128u;
+    g = (p + (p >> 8)) >> 8;
+    p = b * scale + 128u;
+    b = (p + (p >> 8)) >> 8;
   }
   return (uint32_t)r << 24 | (uint32_t)g << 16 | (uint32_t)b << 8 | 0xFFu;
 }
@@ -185,7 +203,7 @@ static int soft_draw_video(void *v, const uint32_t *src_px, unsigned src_w,
       st->fb[(size_t)y * st->w + x] =
           apply_soft_shader_px(0x04070BFFu, x, y, st->shader_mode);
   st->clear = st->shader_mode == 1u ?
-      (struct smac_rgba8){ s1_lut_val(4), s1_lut_val(7), s1_lut_val(11), 255 } :
+      (struct smac_rgba8){ s1_lut[4], s1_lut[7], s1_lut[11], 255 } :
       (struct smac_rgba8){ 4, 7, 11, 255 };
   int64_t x0 = dx > 0 ? dx : 0, y0 = dy > 0 ? dy : 0;
   int64_t x1 = (int64_t)dx + dw, y1 = (int64_t)dy + dh;
@@ -252,7 +270,7 @@ static int soft_draw_video_rgba32(void *v, const uint8_t *src, unsigned src_w,
       st->fb[(size_t)y * st->w + x] =
           apply_soft_shader_px(0x04070BFFu, x, y, st->shader_mode);
   st->clear = st->shader_mode == 1u ?
-      (struct smac_rgba8){ s1_lut_val(4), s1_lut_val(7), s1_lut_val(11), 255 } :
+      (struct smac_rgba8){ s1_lut[4], s1_lut[7], s1_lut[11], 255 } :
       (struct smac_rgba8){ 4, 7, 11, 255 };
   int64_t x0 = dx > 0 ? dx : 0, y0 = dy > 0 ? dy : 0;
   int64_t x1 = (int64_t)dx + dw, y1 = (int64_t)dy + dh;

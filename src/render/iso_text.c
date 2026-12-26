@@ -408,9 +408,19 @@ void smac_iso_draw_rect(uint32_t *fb, unsigned vw, unsigned vh, int32_t x,
     if (right > vw) right = vw;
     if (bottom > vh) bottom = vh;
     if (right <= 0 || bottom <= 0 || x >= (int64_t)vw || y >= (int64_t)vh) return;
-    for (int64_t py = y < 0 ? 0 : y; py < bottom; ++py)
-        for (int64_t px = x < 0 ? 0 : x; px < right; ++px)
-            blend(&fb[(size_t)py * vw + (size_t)px], rgba);
+    if ((rgba & 255u) == 255u) {
+        for (int64_t py = y < 0 ? 0 : y; py < bottom; ++py) {
+            uint32_t *row = fb + (size_t)py * vw;
+            for (int64_t px = x < 0 ? 0 : x; px < right; ++px)
+                row[px] = rgba;
+        }
+    } else {
+        for (int64_t py = y < 0 ? 0 : y; py < bottom; ++py) {
+            uint32_t *row = fb + (size_t)py * vw;
+            for (int64_t px = x < 0 ? 0 : x; px < right; ++px)
+                blend(&row[px], rgba);
+        }
+    }
 }
 
 /* Five columns per glyph, low bit at the top. */
