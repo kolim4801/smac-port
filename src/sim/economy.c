@@ -509,6 +509,8 @@ void smac_sim_recalc_base(smac_world *w, size_t base_idx)
     if (smac_sim_faction_has_project(w, b->faction_id, "Bulk Matter Transmitter"))
         total_m += 2;
     if (f && (f->sat_hydro || f->sat_nessus || f->sat_power)) {
+        /* SMAC/SMAX rule: without Aerospace Complex or Space Elevator, halve faction
+         * satellite counts (rounded up) before capping at base population size. */
         int32_t sat_cap = b->pop_size;
         int has_aero = smac_sim_base_has_facility_named(w, b, "Aerospace Complex") ||
                        smac_sim_faction_has_project(w, b->faction_id, "Space Elevator");
