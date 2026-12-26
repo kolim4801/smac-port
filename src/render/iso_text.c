@@ -58,8 +58,6 @@ void smac_iso_assets_free(smac_iso_assets *a)
     free(a->tile_unit_scratch);
     free(a->terrain_fb);
     free(a->terrain_zrow);
-    free(a->bloom_buf_a);
-    free(a->bloom_buf_b);
     free(a->tile_vtx_cache);
     if (a->has_font) smac_ttf_close(&a->font);
     if (a->has_bold_font) smac_ttf_close(&a->bold_font);

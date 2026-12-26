@@ -569,6 +569,11 @@ void smac_iso_assets_free_extra(smac_iso_assets *a)
 {
     if (!a)
         return;
+    free(a->bloom_buf_a);
+    free(a->bloom_buf_b);
+    a->bloom_buf_a = a->bloom_buf_b = NULL;
+    a->bloom_cap = 0;
+    a->bloom_w = a->bloom_h = 0;
     clear_composite_voxels(&a->voxel_cache);
     clear_composite_voxels(&a->ui_voxel_cache);
     for (unsigned i = 0; i < SMAC_ISO_CHASSIS_CVR_COUNT; ++i) {
