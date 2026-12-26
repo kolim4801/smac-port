@@ -1295,7 +1295,12 @@ static uint64_t faction_movie_hash(const smac_world *w, uint8_t fid)
     int n = snprintf(path, sizeof path, "movies/%s.wve", stem);
     if (n < 0 || (size_t)n >= sizeof path) return 0;
     uint64_t hash = smac_vfs_path_hash(path);
-    if (hash == SMAC_MOVIE_HASH_VICTORY_A || hash == SMAC_MOVIE_HASH_VICTORY_B) return 0;
+    if (hash == SMAC_MOVIE_HASH_VICTORY_A || hash == SMAC_MOVIE_HASH_VICTORY_B ||
+        hash == SMAC_MOVIE_HASH_TRANSCEND || hash == SMAC_MOVIE_HASH_THEYTRANSCEND ||
+        hash == SMAC_MOVIE_HASH_DEFEAT_M || hash == SMAC_MOVIE_HASH_DEFEAT_W ||
+        hash == SMAC_MOVIE_HASH_DEFEAT_A || hash == SMAC_MOVIE_HASH_OPENING ||
+        hash == SMAC_MOVIE_HASH_OPENINGX || hash == SMAC_MOVIE_HASH_OPEN)
+        return 0;
     return hash;
 }
 
