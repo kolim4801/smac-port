@@ -168,9 +168,14 @@ git archive --format=tar.gz --prefix="$src_name/" HEAD >"$pkg_tmp/out/$src_name.
 package_binary() {
     pkg_name=$1
     pkg_bin=$2
-    mkdir -p "$pkg_tmp/$pkg_name/bin"
+    mkdir -p "$pkg_tmp/$pkg_name/bin" "$pkg_tmp/$pkg_name/tools/install" "$pkg_tmp/$pkg_name/manifests"
     cp "$pkg_bin" "$pkg_tmp/$pkg_name/bin/smacport"
     chmod 0755 "$pkg_tmp/$pkg_name" "$pkg_tmp/$pkg_name/bin" "$pkg_tmp/$pkg_name/bin/smacport"
+    cp "$root/tools/install.sh" "$pkg_tmp/$pkg_name/tools/install.sh"
+    cp "$root/tools/install/smacport-install.sh" "$pkg_tmp/$pkg_name/tools/install/smacport-install.sh"
+    cp "$root/manifests/gog-1.1-pracx-ddraw-en-installed.sha256" "$pkg_tmp/$pkg_name/manifests/"
+    chmod 0755 "$pkg_tmp/$pkg_name/tools" "$pkg_tmp/$pkg_name/tools/install" "$pkg_tmp/$pkg_name/manifests" "$pkg_tmp/$pkg_name/tools/install.sh" "$pkg_tmp/$pkg_name/tools/install/smacport-install.sh"
+    chmod 0644 "$pkg_tmp/$pkg_name/manifests/gog-1.1-pracx-ddraw-en-installed.sha256"
     for doc in LICENSE LICENSE-docs LEGAL.md README.md; do
         cp "$root/$doc" "$pkg_tmp/$pkg_name/$doc"
         chmod 0644 "$pkg_tmp/$pkg_name/$doc"
@@ -191,6 +196,22 @@ for pkg_name do
         grep -Fx "$pkg_name/$doc" "$pkg_tmp/listing" >/dev/null ||
             fail "$pkg_name is missing $doc"
     done
+    if [ "$pkg_name" != "$src_name" ]; then
+        for member in tools/install.sh tools/install/smacport-install.sh manifests/gog-1.1-pracx-ddraw-en-installed.sha256; do
+            grep -Fx "$pkg_name/$member" "$pkg_tmp/listing" >/dev/null ||
+                fail "$pkg_name is missing $member"
+        done
+        tar -tvzf "$pkg_tmp/out/$pkg_name.tar.gz" >"$pkg_tmp/verbose-listing"
+        awk -v prefix="$pkg_name/" '
+            $NF == prefix "tools/install.sh" || $NF == prefix "tools/install/smacport-install.sh" {
+                if ($1 != "-rwxr-xr-x") exit 1; scripts++
+            }
+            $NF == prefix "manifests/gog-1.1-pracx-ddraw-en-installed.sha256" {
+                if ($1 != "-rw-r--r--") exit 1; manifests++
+            }
+            END { if (scripts != 2 || manifests != 1) exit 1 }
+        ' "$pkg_tmp/verbose-listing" || fail "$pkg_name has incorrect installer permissions"
+    fi
     # Check directory entries too; matching is case insensitive and path anchored.
     if grep -Ei '\.(pcx|cvr|wve|flc|mp3|wav|amb|ttf|sav|sc|mp|exe|dll)(/|$)' \
         "$pkg_tmp/listing"; then
@@ -213,6 +234,10 @@ done
 mkdir "$pkg_tmp/extracted"
 tar -xzf "$pkg_tmp/out/$x86_name.tar.gz" -C "$pkg_tmp/extracted"
 cd "$pkg_tmp/extracted/$x86_name"
+./tools/install.sh --help || fail 'installer help failed'
+./tools/install.sh --dry-run --source "$pkg_tmp/extracted/$x86_name" --skip-verify --dest "$pkg_tmp/dry-dest" ||
+    fail 'installer dry run failed'
+[ ! -e "$pkg_tmp/dry-dest" ] && [ ! -L "$pkg_tmp/dry-dest" ] || fail 'installer dry run wrote destination'
 ./bin/smacport --headless --replay 10 --render soft >"$pkg_tmp/replay.out" ||
     fail 'replay check failed'
 grep -F 'digest=bd2acc471cbbc983 ok' "$pkg_tmp/replay.out" ||
