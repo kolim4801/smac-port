@@ -3021,6 +3021,8 @@ int smac_ui_render(smac_ui_state *ui, const smac_world *w, smac_iso_assets *asse
                 float a = fmaxf(0.0f, fminf(1.0f, ui->render_alpha));
                 float gx = ui->cam_glide_prev_x + (ui->cam_glide_x - ui->cam_glide_prev_x) * a;
                 float gy = ui->cam_glide_prev_y + (ui->cam_glide_y - ui->cam_glide_prev_y) * a;
+                gx -= (1.0f - a) * (float)ui->cam_pan_step_x;
+                gy -= (1.0f - a) * (float)ui->cam_pan_step_y;
                 ui->disp_glide_px_x = (int32_t)lroundf(gx);
                 ui->disp_glide_px_y = (int32_t)lroundf(gy);
             } else {

@@ -261,6 +261,7 @@ typedef struct smac_ui_state {
     float cam_glide_x, cam_glide_y, cam_glide_prev_x, cam_glide_prev_y;
     int32_t disp_glide_px_x, disp_glide_px_y;
     float cam_vel_x, cam_vel_y;
+    int32_t cam_pan_step_x, cam_pan_step_y;
     uint16_t anim_prev_progress_ms;
     uint8_t async_ai_turns;
     uint8_t ai_turn_pending;

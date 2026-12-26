@@ -512,6 +512,8 @@ static void on_render(void *user, double alpha)
                         (ui->anim_unit_id != 0 || ui->cam_glide_x != 0.0f ||
                          ui->cam_glide_y != 0.0f || ui->cam_glide_prev_x != 0.0f ||
                          ui->cam_glide_prev_y != 0.0f ||
+                         ui->cam_vel_x != 0.0f || ui->cam_vel_y != 0.0f ||
+                         ui->cam_pan_step_x != 0 || ui->cam_pan_step_y != 0 ||
                          (!gpu_zoom_on && (ui->cam_zoom_tw > 0.0f ||
                                                     ui->cam_zoom_prev_tw > 0.0f)));
     if ((a->dirty || interp_active) && smac_session_render_interp(&a->session, alpha) == 0) {

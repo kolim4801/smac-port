@@ -290,13 +290,22 @@ static void handover_sync(struct smac_input *in)
   }
 }
 
-/* Deadzone-normalized stick deflection (shared by the axis-state store and
- * the per-tick hold-to-move pass). */
-static float pad_norm(Sint16 value)
+static void pad_norm_2d(Sint16 ax, Sint16 ay, float *ox, float *oy)
 {
-  if (value > -SMAC_PAD_DEADZONE && value < SMAC_PAD_DEADZONE)
-    return 0.0f;
-  return (float)value / 32767.0f;
+  float fx = (float)ax;
+  float fy = (float)ay;
+  float mag = hypotf(fx, fy);
+  if (mag <= (float)SMAC_PAD_DEADZONE) {
+    *ox = 0.0f;
+    *oy = 0.0f;
+    return;
+  }
+  float t = (mag - (float)SMAC_PAD_DEADZONE) / (32767.0f - (float)SMAC_PAD_DEADZONE);
+  if (t > 1.0f)
+    t = 1.0f;
+  float s = t * (0.4f + 0.6f * t);
+  *ox = (fx / mag) * s;
+  *oy = (fy / mag) * s;
 }
 
 /* ---- per-family translation ------------------------------------------------ */
@@ -384,9 +393,23 @@ static void mouse_move(struct smac_input *in, Sint32 x, Sint32 y)
       in->drag_ly = in->drag_y0;
     }
     if (in->drag_active) {
-      queue_event(in, idx, SMAC_CMD_PAN, in->cursor_x, in->cursor_y,
-                  -(in->cursor_x - in->drag_lx),
-                  -(in->cursor_y - in->drag_ly), 0.0f);
+      float pdx = -(in->cursor_x - in->drag_lx);
+      float pdy = -(in->cursor_y - in->drag_ly);
+      smac_input_event *tail = in->count > 0
+        ? &in->queue[(in->head + in->count - 1u) % SMAC_INPUT_QUEUE_CAP] : NULL;
+      if (tail && tail->cmd == SMAC_CMD_PAN && tail->device == idx &&
+          tail->player == in->seats.dev[idx].player &&
+          tail->epoch == in->seats.epoch &&
+          tail->instance == in->seats.dev[idx].instance &&
+          tail->generation == in->seats.dev[idx].generation) {
+        tail->x = in->cursor_x;
+        tail->y = in->cursor_y;
+        tail->dx += pdx;
+        tail->dy += pdy;
+      } else {
+        queue_event(in, idx, SMAC_CMD_PAN, in->cursor_x, in->cursor_y,
+                    pdx, pdy, 0.0f);
+      }
       in->drag_lx = in->cursor_x;
       in->drag_ly = in->cursor_y;
     }
@@ -1034,10 +1057,8 @@ void smac_input_poll(struct smac_input *in)
       pad_state_clear(in, i);
       continue;
     }
-    lx = pad_norm(in->pad[i].ax_lx);
-    ly = pad_norm(in->pad[i].ax_ly);
-    rx = pad_norm(in->pad[i].ax_rx);
-    ry = pad_norm(in->pad[i].ax_ry);
+    pad_norm_2d(in->pad[i].ax_lx, in->pad[i].ax_ly, &lx, &ly);
+    pad_norm_2d(in->pad[i].ax_rx, in->pad[i].ax_ry, &rx, &ry);
     if (lx != 0.0f || ly != 0.0f) {
       /* Deltas are the ACTUAL movement (pre/post clamp), as in mouse_move:
        * a deflection pushing past a window edge reports the real shift. */

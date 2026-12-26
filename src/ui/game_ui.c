@@ -289,6 +289,7 @@ static void clear_smooth_state(smac_ui_state *ui) {
     ui->cam_glide_prev_x = ui->cam_glide_prev_y = 0.0f;
     ui->disp_glide_px_x = ui->disp_glide_px_y = 0;
     ui->cam_vel_x = ui->cam_vel_y = 0.0f;
+    ui->cam_pan_step_x = ui->cam_pan_step_y = 0;
     ui->pan_rem_x = ui->pan_rem_y = 0.0f;
     ui->cam_zoom_base_tw = 0u;
     ui->cam_zoom_tw = ui->cam_zoom_prev_tw = ui->cam_zoom_anchor_x = ui->cam_zoom_anchor_y = 0.0f;
@@ -806,7 +807,10 @@ static void pan(smac_iso_camera *cam, const smac_world *w, int32_t dx, int32_t d
     cam->center_x = smac_world_wrap_x(w, (int32_t)(new_x % w->axis_x));
     cam->center_y = (int32_t)new_y;
 }
-static void pan_float(smac_ui_state *ui, const smac_world *w, float dx, float dy) {
+static void pan_float(smac_ui_state *ui, const smac_world *w, float dx, float dy,
+                      int32_t *out_ix, int32_t *out_iy) {
+    if (out_ix) *out_ix = 0;
+    if (out_iy) *out_iy = 0;
     if (!ui || !w || !isfinite(dx) || !isfinite(dy)) return;
     ui->pan_rem_x += dx;
     ui->pan_rem_y += dy;
@@ -814,9 +818,54 @@ static void pan_float(smac_ui_state *ui, const smac_world *w, float dx, float dy
     int32_t iy = (int32_t)lroundf(ui->pan_rem_y);
     ui->pan_rem_x -= (float)ix;
     ui->pan_rem_y -= (float)iy;
-    if (ix || iy) pan(&ui->cam, w, ix, iy);
+    if (ix || iy) {
+        int32_t old_cx = ui->cam.center_x, old_cy = ui->cam.center_y;
+        int32_t old_px = ui->cam.pan_px_x, old_py = ui->cam.pan_px_y;
+        pan(&ui->cam, w, ix, iy);
+        int32_t tw = ui->cam.tile_w ? ui->cam.tile_w : SMAC_ISO_DEFAULT_TILE_W;
+        int32_t th = ui->cam.tile_h ? ui->cam.tile_h : SMAC_ISO_DEFAULT_TILE_H;
+        int64_t adx = ((int64_t)ui->cam.center_x - old_cx) * (tw / 2) + ((int64_t)ui->cam.pan_px_x - old_px);
+        int64_t ady = ((int64_t)ui->cam.center_y - old_cy) * (th / 2) + ((int64_t)ui->cam.pan_px_y - old_py);
+        if (w->axis_x >= 2 && (w->axis_x % 2u) == 0u) {
+            int64_t wrap_px = (int64_t)(w->axis_x / 2u) * tw;
+            adx %= wrap_px;
+            if (adx >= (wrap_px + 1) / 2) adx -= wrap_px;
+            else if (adx < -(wrap_px / 2)) adx += wrap_px;
+        }
+        if (out_ix) *out_ix = (int32_t)adx;
+        if (out_iy) *out_iy = (int32_t)ady;
+    }
+}
+static int update_pointer_hover(smac_ui_state *ui, const smac_world *w, int32_t px, int32_t py) {
+    int32_t hx = 0, hy = 0;
+    int valid = 0;
+    if (ui->cam_smooth_enabled && ui->screen == SMAC_UI_SCREEN_MAP && !ui->radial_open &&
+        !ui->cheat_sheet_open && !ui->editor_paint_mode && !ui->ai_turn_pending) {
+        smac_ui_layout lay;
+        smac_ui_compute_layout_for_ui(ui, ui->viewport_w, ui->viewport_h, &lay);
+        int32_t bx = px, by = py;
+        smac_ui_unzoom_map_point(ui, &lay, ui->viewport_w, ui->viewport_h, px, py, &bx, &by);
+        if (px >= 0 && px < (int32_t)ui->viewport_w && py >= 0 && py < (int32_t)ui->viewport_h &&
+            bx >= 0 && bx < (int32_t)ui->viewport_w && by >= lay.top_bar.h && by < lay.bottom_bar.y &&
+            !(!split_active(ui, ui->viewport_w) && ui->show_minimap && smac_ui_rect_contains(&lay.minimap, bx, by))) {
+            smac_iso_camera cam;
+            unsigned pick_vw = ui->viewport_w;
+            if (split_active(ui, ui->viewport_w))
+                pick_vw /= 2u;
+            smac_ui_display_camera(ui, &lay, ui->viewport_w, ui->viewport_h, &cam);
+            if (bx < (int32_t)pick_vw)
+                valid = smac_iso_pick_tile(w, &cam, ui->viewer_faction, pick_vw, ui->viewport_h, bx, by, &hx, &hy) == 0;
+        }
+    }
+    int changed = valid != ui->hover_valid || (valid && (hx != ui->hover_x || hy != ui->hover_y));
+    ui->hover_valid = (uint8_t)valid;
+    if (valid) { ui->hover_x = hx; ui->hover_y = hy; }
+    return changed;
 }
 int smac_ui_tick_camera(smac_ui_state *ui, const smac_world *w) {
+    /* Redraw when the last interpolated pan step expires. */
+    int dirty = ui->cam_pan_step_x != 0 || ui->cam_pan_step_y != 0;
+    ui->cam_pan_step_x = ui->cam_pan_step_y = 0;
     ui->cam_zoom_prev_tw = ui->cam_zoom_tw;
     ui->cam_glide_prev_x = ui->cam_glide_x;
     ui->cam_glide_prev_y = ui->cam_glide_y;
@@ -832,7 +881,6 @@ int smac_ui_tick_camera(smac_ui_state *ui, const smac_world *w) {
         return 0;
     }
 
-    int dirty = 0;
     if (ui->cam_zoom_tw > 0.0f) {
         float target = (float)(ui->cam.tile_w ? ui->cam.tile_w : SMAC_ISO_DEFAULT_TILE_W);
         ui->cam_zoom_tw += (target - ui->cam_zoom_tw) * 0.38f;
@@ -855,13 +903,18 @@ int smac_ui_tick_camera(smac_ui_state *ui, const smac_world *w) {
         ui->cam_glide_prev_x == 0.0f && ui->cam_glide_prev_y == 0.0f)
         ui->disp_glide_px_x = ui->disp_glide_px_y = 0;
     if (ui->cam_vel_x != 0.0f || ui->cam_vel_y != 0.0f) {
-        pan_float(ui, w, ui->cam_vel_x, ui->cam_vel_y);
+        int32_t ix = 0, iy = 0;
+        pan_float(ui, w, ui->cam_vel_x, ui->cam_vel_y, &ix, &iy);
+        ui->cam_pan_step_x = ix;
+        ui->cam_pan_step_y = iy;
         ui->cam_vel_x *= 0.80f;
         ui->cam_vel_y *= 0.80f;
         if (fabsf(ui->cam_vel_x) < 0.25f) ui->cam_vel_x = 0.0f;
         if (fabsf(ui->cam_vel_y) < 0.25f) ui->cam_vel_y = 0.0f;
         dirty = 1;
     }
+    if ((dirty || ui->cam_zoom_tw > 0.0f) && ui->cursor_from_pointer)
+        dirty |= update_pointer_hover(ui, w, ui->pointer_x, ui->pointer_y);
     return dirty;
 }
 static void emit_setup_faction_audio(smac_ui_state *ui, const smac_rules *rules, uint8_t slot)
@@ -1141,32 +1194,8 @@ static int handle_active_screen_event(smac_ui_state *ui, smac_world *w, smac_sea
         ui->pointer_x = (int32_t)ev->x; ui->pointer_y = (int32_t)ev->y;
         ui->cursor_from_pointer = 1;
         ui->pointer_device = ev->device;
-        if (ev->cmd == SMAC_CMD_CURSOR) {
-            int32_t hx = 0, hy = 0, px = (int32_t)ev->x, py = (int32_t)ev->y;
-            int valid = 0;
-            if (ui->cam_smooth_enabled && ui->screen == SMAC_UI_SCREEN_MAP && !ui->radial_open &&
-                !ui->cheat_sheet_open && !ui->editor_paint_mode && !ui->ai_turn_pending) {
-                smac_ui_layout lay;
-                smac_ui_compute_layout_for_ui(ui, ui->viewport_w, ui->viewport_h, &lay);
-                int32_t bx = px, by = py;
-                smac_ui_unzoom_map_point(ui, &lay, ui->viewport_w, ui->viewport_h, px, py, &bx, &by);
-                if (px >= 0 && px < (int32_t)ui->viewport_w && py >= 0 && py < (int32_t)ui->viewport_h &&
-                    bx >= 0 && bx < (int32_t)ui->viewport_w && by >= lay.top_bar.h && by < lay.bottom_bar.y &&
-                    !(!split_active(ui, ui->viewport_w) && ui->show_minimap && smac_ui_rect_contains(&lay.minimap, bx, by))) {
-                    smac_iso_camera cam;
-                    unsigned pick_vw = ui->viewport_w;
-                    if (split_active(ui, ui->viewport_w))
-                        pick_vw /= 2u;
-                    smac_ui_display_camera(ui, &lay, ui->viewport_w, ui->viewport_h, &cam);
-                    if (bx < (int32_t)pick_vw)
-                        valid = smac_iso_pick_tile(w, &cam, ui->viewer_faction, pick_vw, ui->viewport_h, bx, by, &hx, &hy) == 0;
-                }
-            }
-            int changed = valid != ui->hover_valid || (valid && (hx != ui->hover_x || hy != ui->hover_y));
-            ui->hover_valid = (uint8_t)valid;
-            if (valid) { ui->hover_x = hx; ui->hover_y = hy; }
-            return changed;
-        }
+        if (ev->cmd == SMAC_CMD_CURSOR)
+            return update_pointer_hover(ui, w, (int32_t)ev->x, (int32_t)ev->y);
     } else if (ev->device != ui->pointer_device) {
         ui->cursor_from_pointer = 0;
         ui->pointer_device = -1;
@@ -1251,10 +1280,23 @@ static int handle_active_screen_event(smac_ui_state *ui, smac_world *w, smac_sea
         if (ui->selected_unit_id) { ui->selected_unit_id = 0; return 1; }
         return 0;
     case SMAC_CMD_PAN:
-        pan_float(ui, w, ev->dx, ev->dy);
+        pan_float(ui, w, ev->dx, ev->dy, NULL, NULL);
         if (ui->cam_smooth_enabled) {
-            ui->cam_vel_x = fminf(32.0f, fmaxf(-32.0f, ev->dx * 0.5f));
-            ui->cam_vel_y = fminf(32.0f, fmaxf(-32.0f, ev->dy * 0.5f));
+            float tvx = ev->dx * 0.5f;
+            float tvy = ev->dy * 0.5f;
+            float vx = ui->cam_vel_x * 0.45f + tvx * 0.55f;
+            float vy = ui->cam_vel_y * 0.45f + tvy * 0.55f;
+            if (!isfinite(vx) || !isfinite(vy)) {
+                vx = vy = 0.0f;
+            } else {
+                float mag = hypotf(vx, vy);
+                if (mag > 32.0f) {
+                    vx *= 32.0f / mag;
+                    vy *= 32.0f / mag;
+                }
+            }
+            ui->cam_vel_x = vx;
+            ui->cam_vel_y = vy;
         }
         return 1;
     case SMAC_CMD_ZOOM: case SMAC_CMD_ZOOM_IN: case SMAC_CMD_ZOOM_OUT: {
