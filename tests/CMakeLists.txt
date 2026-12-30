@@ -470,3 +470,9 @@ target_link_libraries(test_graphics_hd PRIVATE
   smac_input smac_platform smac_core ${SMAC_MATH_LIB})
 add_test(NAME graphics_hd COMMAND test_graphics_hd)
 set_tests_properties(graphics_hd PROPERTIES TIMEOUT 180)
+
+if(SMAC_BUILD_INSTALLER)
+  add_executable(test_setup_gui test_setup_gui.c)
+  add_test(NAME setup_gui COMMAND test_setup_gui $<TARGET_FILE:smacport-setup-gui>)
+  set_tests_properties(setup_gui PROPERTIES SKIP_RETURN_CODE 77 ENVIRONMENT "TMPDIR=/srv/storage/tmp")
+endif()

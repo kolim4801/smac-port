@@ -1,0 +1,8 @@
+Alpha Centauri Native Port: 1-click setup
+
+1. Launch bin\smacport-setup-gui.exe. It opens automatically after setup.
+2. The wizard detects your GOG Alpha Centauri game data. If it cannot find
+   it, browse to the folder. Keep your GOG installation intact.
+3. Choose your settings, click Install Now, then Finish & Launch.
+
+Next time, run Play.bat to play or Setup.bat to change settings.

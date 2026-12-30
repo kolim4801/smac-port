@@ -2,7 +2,7 @@
 # smacport build: C11, CMake + Ninja, family warn level (swat3-port L0-1 style).
 # The src/ tree mirrors MASTER-PLAN.md §3 1:1 — one static lib per module.
 cmake_minimum_required(VERSION 3.20)
-project(smacport VERSION 1.0.3 LANGUAGES C)
+project(smacport VERSION 1.0.4 LANGUAGES C)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -18,6 +18,7 @@ else()
   set(SMAC_MATH_LIB m)
 endif()
 option(SMAC_BUILD_TESTS "Build smacport CTest suite" ON)
+option(SMAC_BUILD_INSTALLER "Build graphical 1-click setup wizard" ON)
 
 option(SMAC_SANITIZE "ASan+UBSan" OFF)
 
@@ -451,6 +452,22 @@ target_link_libraries(smacport PRIVATE
   smac_render smac_fmt smac_vfs smac_input ${SMAC_MATH_LIB})
 if(MINGW)
   target_link_options(smacport PRIVATE -static-libgcc)
+endif()
+
+if(SMAC_BUILD_INSTALLER)
+  add_executable(smacport-setup-gui
+    installer/gogsetup/gogsetup_core.c installer/gogsetup/gogsetup_ui.c
+    installer/gogsetup/gogsetup_wizard.c installer/smac_setup_spec.c)
+  target_compile_definitions(smacport-setup-gui PRIVATE SMAC_SETUP_VERSION="${PROJECT_VERSION}")
+  target_link_libraries(smacport-setup-gui PRIVATE PkgConfig::SDL2)
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    find_package(Threads REQUIRED)
+    target_link_libraries(smacport-setup-gui PRIVATE Threads::Threads)
+  endif()
+  if(WIN32)
+    target_link_options(smacport-setup-gui PRIVATE -mwindows -static-libgcc)
+    target_link_libraries(smacport-setup-gui PRIVATE ole32 uuid shell32 advapi32)
+  endif()
 endif()
 
 add_executable(smac_inspect tools/smac_inspect.c)
